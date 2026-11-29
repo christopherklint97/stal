@@ -16,7 +16,7 @@ import {
 	generateComeback,
 	MAIN_LIFTS,
 	type MainLift,
-	weeklyGroupSets,
+	sessionGroupSets,
 } from "#/engine/comeback.ts";
 import { DEFAULT_SETTINGS } from "#/engine/settings.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
@@ -229,7 +229,11 @@ function NewProgramme() {
 					</p>
 					<ol className="mt-3 space-y-1 text-sm">
 						{plan.weeks.map((w) => {
-							const sets = weeklyGroupSets(w);
+							// Direct sets per group (the programme page counts the same way).
+							const sets: Record<string, number> = {};
+							for (const s of w.sessions)
+								for (const [g, n] of Object.entries(sessionGroupSets(s)))
+									sets[g] = (sets[g] ?? 0) + n;
 							return (
 								<li key={w.week} className="flex justify-between gap-2">
 									<span>

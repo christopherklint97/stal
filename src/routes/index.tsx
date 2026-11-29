@@ -177,11 +177,8 @@ function ProgrammeToday({
 				<h2 className="mt-2 font-bold text-2xl">{next.name}</h2>
 				<ul className="mt-3 space-y-2">
 					{next.exercises.map((e) => (
-						<li
-							key={e.id}
-							className="flex items-baseline justify-between gap-3"
-						>
-							<span className="min-w-0 truncate font-medium">
+						<li key={e.id} className="min-w-0">
+							<span className="block truncate font-medium">
 								{e.supersetGroup && (
 									<span className="mr-1.5 rounded bg-muted px-1.5 text-xs">
 										{e.supersetGroup}
@@ -189,7 +186,7 @@ function ProgrammeToday({
 								)}
 								{exercises.get(e.exerciseId)?.name ?? e.exerciseId}
 							</span>
-							<span className="shrink-0 text-muted-foreground text-sm">
+							<span className="block text-muted-foreground text-sm">
 								<PrescriptionText e={e} />
 							</span>
 						</li>

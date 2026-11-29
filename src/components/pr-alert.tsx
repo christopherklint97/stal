@@ -40,9 +40,12 @@ export function PrAlertBanner() {
 						{t.pr.title}
 					</span>
 					<span className="block truncate font-medium text-sm">
-						{alert.exerciseName} · {value}
+						{alert.exerciseName}
+					</span>
+					<span className="block font-semibold text-base">
+						{value}
 						{delta != null && delta > 0
-							? ` (+${fmt.kg(Math.round(delta * 10) / 10)})`
+							? ` ${format(t.pr.delta, { value: fmt.kg(Math.round(delta * 10) / 10) })}`
 							: ""}
 					</span>
 				</span>

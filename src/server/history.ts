@@ -209,7 +209,11 @@ export function listHistory(
 			volumeKg: work.reduce((v, x) => v + (x.weightKg ?? 0) * (x.reps ?? 0), 0),
 			prs: prCounts.get(s.id) ?? 0,
 			exercises: entries
-				.filter((e) => e.sessionId === s.id)
+				.filter(
+					(e) =>
+						e.sessionId === s.id &&
+						work.some((x) => x.sessionExerciseId === e.id),
+				)
 				.map((e) => {
 					const mine = work.filter((x) => x.sessionExerciseId === e.id);
 					const top = mine.reduce<(typeof mine)[number] | null>(

@@ -14,7 +14,7 @@ function niceTicks(min: number, max: number, count = 4): number[] {
 	const step =
 		[1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? raw;
 	const out: number[] = [];
-	for (let v = Math.ceil(min / step) * step; v <= max + 1e-9; v += step)
+	for (let v = Math.floor(min / step) * step; v < max + step - 1e-9; v += step)
 		out.push(Math.round(v * 100) / 100);
 	return out;
 }
@@ -85,7 +85,7 @@ export function LineChart({
 					aria-label={title}
 					onPointerDown={pick}
 					onPointerMove={pick}
-					onPointerLeave={() => setHover(null)}
+					onPointerLeave={(e) => e.pointerType === "mouse" && setHover(null)}
 				>
 					{ticks.map((v) => (
 						<g key={v}>
@@ -234,7 +234,8 @@ export function BarChart({
 						<span
 							className={cn(
 								"w-full max-w-8 rounded-t",
-								selected != null && selected !== b.key && "opacity-45",
+								selected === b.key &&
+									"outline-2 outline-offset-2 outline-foreground",
 							)}
 							style={{
 								height: `${Math.max(2, (b.value / max) * 100)}px`,

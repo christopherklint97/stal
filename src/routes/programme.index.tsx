@@ -159,13 +159,13 @@ function ProgrammeView({ programme }: { programme: ProgrammeDto }) {
 									</Link>
 								)}
 							</div>
-							<ul className="mt-2 space-y-1 text-sm">
+							<ul className="mt-2 space-y-2 text-sm">
 								{s.exercises.map((e) => (
-									<li key={e.id} className="flex justify-between gap-3">
-										<span className="min-w-0 truncate">
+									<li key={e.id}>
+										<span className="block truncate">
 											{exercises.get(e.exerciseId)?.name ?? e.exerciseId}
 										</span>
-										<span className="shrink-0 text-muted-foreground">
+										<span className="block text-muted-foreground text-xs">
 											<PrescriptionText e={e} />
 										</span>
 									</li>

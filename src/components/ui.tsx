@@ -63,7 +63,9 @@ export function PageHeader({
 	return (
 		<header className="flex items-end justify-between gap-3 px-4 pt-4 pb-3">
 			<div className="min-w-0">
-				<h1 className="truncate font-bold text-2xl tracking-tight">{title}</h1>
+				<h1 className="line-clamp-2 break-words font-bold text-2xl tracking-tight">
+					{title}
+				</h1>
 				{subtitle && (
 					<p className="mt-0.5 text-muted-foreground text-sm">{subtitle}</p>
 				)}
@@ -174,7 +176,7 @@ export function Segmented<T extends string | number>({
 					className={cn(
 						"min-h-11 flex-1 rounded-lg px-2 font-semibold text-sm",
 						o.value === value
-							? "bg-card text-foreground shadow-sm"
+							? "bg-primary text-primary-foreground shadow-sm"
 							: "text-muted-foreground",
 					)}
 				>

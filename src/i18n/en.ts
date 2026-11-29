@@ -30,8 +30,8 @@ export const en = {
 		label: "Rest timer",
 		done: "Rest over",
 		skip: "Skip",
-		pushBestEffort: "Backup notification on (best effort)",
-		pushOff: "Keep the app open: notifications are off",
+		pushBestEffort: "Backup alert on",
+		pushOff: "Keep the app open",
 	},
 	pr: {
 		title: "New personal record",
@@ -39,6 +39,7 @@ export const en = {
 		weight: "Heaviest {value} kg",
 		reps: "{value} kg × {reps}",
 		volume: "Set volume {value} kg",
+		delta: "(+{value} kg)",
 	},
 	prKind: {
 		e1rm: "Est. 1RM",
@@ -240,6 +241,7 @@ export const en = {
 			"This workout is not on the server yet, or the server can't be reached.",
 		unfinished: "Not finished",
 		prs: "{n|1 record|# records}",
+		prMore: "{label} + {n} more",
 		loadMore: "Show older",
 		duration: "Time",
 		sets: "Sets",

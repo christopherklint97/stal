@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Trophy, WifiOff } from "lucide-react";
 import { Button, Card, EmptyState, PageHeader } from "#/components/ui.tsx";
 import { SET_TYPE_SHORT } from "#/components/workout/set-row.tsx";
+import { PR_PRIORITY } from "#/engine/records.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import type { SessionDetail } from "#/lib/api-types.ts";
 import { outbox, refresh, scheduleFlush } from "#/lib/app-store.ts";
@@ -31,7 +32,16 @@ function SessionPage() {
 		);
 	if (!data) return null;
 	const { session, entries, prs } = data;
-	const prBySet = new Map(prs.map((p) => [p.setLogId, p]));
+	// One badge per set: its headline record (e1RM first), plus how many more it set.
+	const prBySet = new Map<string, { kind: string; more: number }>();
+	for (const kind of PR_PRIORITY)
+		for (const p of prs.filter((x) => x.kind === kind)) {
+			const cur = prBySet.get(p.setLogId);
+			prBySet.set(
+				p.setLogId,
+				cur ? { ...cur, more: cur.more + 1 } : { kind, more: 0 },
+			);
+		}
 	const done = entries
 		.flatMap((e) => e.sets)
 		.filter((s) => s.setType !== "warmup");
@@ -79,54 +89,61 @@ function SessionPage() {
 						{format(t.history.prs, { n: prs.length })}
 					</p>
 				)}
-				{entries.map((e) => (
-					<Card key={e.id}>
-						<Link
-							to="/exercises/$id"
-							params={{ id: e.exerciseId }}
-							className="font-semibold text-primary-ink"
-						>
-							{e.name}
-						</Link>
-						<ol className="mt-2 space-y-1">
-							{e.sets.map((s, i) => {
-								const pr = prBySet.get(s.id);
-								return (
-									<li
-										key={s.id}
-										className="tabular flex items-center gap-3 text-sm"
-									>
-										<span className="w-6 text-muted-foreground">
-											{SET_TYPE_SHORT[s.setType] || i + 1}
-										</span>
-										<span className="font-medium">
-											{fmt.kg(s.weightKg)} kg × {s.reps ?? "–"}
-										</span>
-										{s.rpe != null && (
-											<span className="text-muted-foreground">
-												{format(t.common.rpe, { n: s.rpe })}
+				{entries
+					.filter((e) => e.sets.length > 0)
+					.map((e) => (
+						<Card key={e.id}>
+							<Link
+								to="/exercises/$id"
+								params={{ id: e.exerciseId }}
+								className="font-semibold text-primary-ink"
+							>
+								{e.name}
+							</Link>
+							<ol className="mt-2 space-y-1">
+								{e.sets.map((s, i) => {
+									const pr = prBySet.get(s.id);
+									return (
+										<li
+											key={s.id}
+											className="tabular flex items-center gap-3 text-sm"
+										>
+											<span className="w-6 text-muted-foreground">
+												{SET_TYPE_SHORT[s.setType] || i + 1}
 											</span>
-										)}
-										{s.rir != null && (
-											<span className="text-muted-foreground">
-												{format(t.common.rir, { n: s.rir })}
+											<span className="font-medium">
+												{fmt.kg(s.weightKg)} kg × {s.reps ?? "–"}
 											</span>
-										)}
-										{pr && (
-											<span className="ml-auto inline-flex items-center gap-1 font-semibold text-primary-ink text-xs">
-												<Trophy className="size-3.5" aria-hidden />
-												{t.prKind[pr.kind as keyof typeof t.prKind] ?? pr.kind}
-											</span>
-										)}
-									</li>
-								);
-							})}
-						</ol>
-						{e.notes && (
-							<p className="mt-2 text-muted-foreground text-sm">{e.notes}</p>
-						)}
-					</Card>
-				))}
+											{s.rpe != null && (
+												<span className="text-muted-foreground">
+													{format(t.common.rpe, { n: s.rpe })}
+												</span>
+											)}
+											{s.rir != null && (
+												<span className="text-muted-foreground">
+													{format(t.common.rir, { n: s.rir })}
+												</span>
+											)}
+											{pr && (
+												<span className="ml-auto inline-flex items-center gap-1 font-semibold text-primary-ink text-xs">
+													<Trophy className="size-3.5" aria-hidden />
+													{format(pr.more > 0 ? t.history.prMore : "{label}", {
+														label:
+															t.prKind[pr.kind as keyof typeof t.prKind] ??
+															pr.kind,
+														n: pr.more,
+													})}
+												</span>
+											)}
+										</li>
+									);
+								})}
+							</ol>
+							{e.notes && (
+								<p className="mt-2 text-muted-foreground text-sm">{e.notes}</p>
+							)}
+						</Card>
+					))}
 				{session.notes && (
 					<Card>
 						<p className="text-sm whitespace-pre-wrap">{session.notes}</p>
