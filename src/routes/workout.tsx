@@ -1,0 +1,324 @@
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { Dumbbell, Plus } from "lucide-react";
+import { useMemo, useState } from "react";
+import { SyncStatus } from "#/components/sync-status.tsx";
+import {
+	Button,
+	buttonClass,
+	EmptyState,
+	Field,
+	inputClass,
+	Sheet,
+} from "#/components/ui.tsx";
+import { EntryCard } from "#/components/workout/entry-card.tsx";
+import { EntryMenu } from "#/components/workout/entry-menu.tsx";
+import { ExercisePicker } from "#/components/workout/exercise-picker.tsx";
+import { SetMenu } from "#/components/workout/set-menu.tsx";
+import { WarmupSheet } from "#/components/workout/warmup-sheet.tsx";
+import { headline } from "#/engine/records.ts";
+import { useNow } from "#/hooks/use-now.ts";
+import { fmt, format, useT } from "#/i18n/index.ts";
+import type { ActiveSession } from "#/lib/api-types.ts";
+import {
+	commit,
+	getState,
+	showPr,
+	startTimer,
+	stopTimer,
+	useApp,
+	workoutCtx,
+} from "#/lib/app-store.ts";
+import { unlockAudio } from "#/lib/beep.ts";
+import { useExerciseMap } from "#/lib/hooks.ts";
+import {
+	addExercise,
+	addSet,
+	addWarmups,
+	deleteSet,
+	discardSession,
+	finishSession,
+	prsFor,
+	removeExercise,
+	restAfter,
+	type Step,
+	setsOf,
+	swapExercise,
+	toggleComplete,
+	updateEntry,
+	updateSession,
+	updateSet,
+} from "#/lib/workout.ts";
+
+export const Route = createFileRoute("/workout")({ component: WorkoutPage });
+
+/** Run a transition on the latest state (taps can arrive faster than renders). */
+function apply(fn: (s: ActiveSession) => Step | null) {
+	const s = getState().active;
+	if (!s) return null;
+	const step = fn(s);
+	if (step) void commit(step);
+	return step;
+}
+
+function WorkoutPage() {
+	const t = useT();
+	const ready = useApp((s) => s.ready);
+	const active = useApp((s) => s.active);
+	const boot = useApp((s) => s.boot);
+	const exercises = useExerciseMap();
+	const navigate = useNavigate();
+	const now = useNow(30_000);
+	const [setMenu, setSetMenu] = useState<string | null>(null);
+	const [entryMenu, setEntryMenu] = useState<string | null>(null);
+	const [warmupFor, setWarmupFor] = useState<string | null>(null);
+	const [picker, setPicker] = useState<
+		{ mode: "add" } | { mode: "swap"; entryId: string } | null
+	>(null);
+	const [finishing, setFinishing] = useState(false);
+
+	const entries = useMemo(
+		() => [...(active?.entries ?? [])].sort((a, b) => a.position - b.position),
+		[active?.entries],
+	);
+
+	if (!ready) return null;
+	if (!active || !boot)
+		return (
+			<EmptyState
+				icon={<Dumbbell className="size-8" />}
+				title={t.workout.noneTitle}
+				body={t.workout.noneBody}
+			>
+				<Link to="/" className={buttonClass("primary", "lg")}>
+					{t.common.backToToday}
+				</Link>
+			</EmptyState>
+		);
+
+	const name = (exerciseId: string) =>
+		exercises.get(exerciseId)?.name ?? exerciseId;
+	const doneSets = active.sets.filter(
+		(s) => s.completedAt != null && s.setType !== "warmup",
+	);
+	const openSets = active.sets.filter((s) => s.completedAt == null).length;
+	const selectedSet = active.sets.find((s) => s.id === setMenu) ?? null;
+	const selectedEntry = active.entries.find((e) => e.id === entryMenu) ?? null;
+	const warmupEntry = active.entries.find((e) => e.id === warmupFor) ?? null;
+
+	function complete(setId: string) {
+		unlockAudio();
+		const s = getState().active;
+		const b = getState().boot;
+		if (!s || !b) return;
+		const step = toggleComplete(s, setId, Date.now());
+		void commit(step);
+		if (!step.completed) return;
+		const set = step.state.sets.find((x) => x.id === setId);
+		if (!set) return;
+		const hit = headline(prsFor(step.state, b, setId));
+		if (hit)
+			showPr({
+				id: setId,
+				exerciseName: name(set.exerciseId),
+				hit,
+				weightKg: set.weightKg ?? 0,
+				reps: set.reps ?? 0,
+			});
+		const rest = restAfter(step.state, setId);
+		if (rest.seconds > 0)
+			void startTimer(rest.seconds, name(set.exerciseId), s.session.id);
+	}
+
+	function supersetNext(entryId: string) {
+		const entry = entries.find((e) => e.id === entryId);
+		if (!entry?.supersetGroup) return null;
+		const group = entries.filter(
+			(e) => e.supersetGroup === entry.supersetGroup,
+		);
+		const i = group.findIndex((e) => e.id === entryId);
+		return i >= 0 && i < group.length - 1
+			? name(group[i + 1].exerciseId)
+			: null;
+	}
+
+	return (
+		<>
+			<header className="flex items-center gap-2 px-4 pt-4 pb-3">
+				<div className="min-w-0 flex-1">
+					<h1 className="truncate font-bold text-2xl tracking-tight">
+						{active.session.title}
+					</h1>
+					<p className="tabular text-muted-foreground text-sm">
+						{fmt.duration(now - active.session.startedAt)} ·{" "}
+						{format(t.workout.setsDone, { n: doneSets.length })}
+					</p>
+				</div>
+				<SyncStatus />
+				<Button variant="primary" onClick={() => setFinishing(true)}>
+					{t.workout.finish}
+				</Button>
+			</header>
+			<div className="space-y-3 px-3">
+				{entries.length === 0 && (
+					<p className="px-2 py-6 text-center text-muted-foreground">
+						{t.workout.emptyHint}
+					</p>
+				)}
+				{entries.map((entry) => (
+					<EntryCard
+						key={entry.id}
+						entry={entry}
+						exercise={exercises.get(entry.exerciseId)}
+						sets={setsOf(active, entry.id)}
+						last={boot.lastPerformance[entry.exerciseId]}
+						supersetNext={supersetNext(entry.id)}
+						onSetChange={(setId, patch) =>
+							apply((s) => updateSet(s, setId, patch, Date.now()))
+						}
+						onToggle={complete}
+						onSetMenu={setSetMenu}
+						onAddSet={() => apply((s) => addSet(s, entry.id, Date.now()))}
+						onMenu={() => setEntryMenu(entry.id)}
+					/>
+				))}
+				<Button
+					size="lg"
+					className="w-full"
+					onClick={() => setPicker({ mode: "add" })}
+				>
+					<Plus className="size-5" aria-hidden />
+					{t.workout.addExercise}
+				</Button>
+				<Field label={t.workout.sessionNote} className="pt-2">
+					<textarea
+						className={`${inputClass} h-20 py-2`}
+						maxLength={2000}
+						value={active.session.notes}
+						onChange={(e) =>
+							apply((s) =>
+								updateSession(s, { notes: e.target.value }, Date.now()),
+							)
+						}
+					/>
+				</Field>
+			</div>
+
+			<SetMenu
+				key={selectedSet?.id ?? "none"}
+				set={selectedSet}
+				open={selectedSet != null}
+				onOpenChange={(o) => !o && setSetMenu(null)}
+				onChange={(patch) =>
+					selectedSet &&
+					apply((s) => updateSet(s, selectedSet.id, patch, Date.now()))
+				}
+				onDelete={() => {
+					if (selectedSet)
+						apply((s) => deleteSet(s, selectedSet.id, Date.now()));
+					setSetMenu(null);
+				}}
+			/>
+			<EntryMenu
+				entry={selectedEntry}
+				name={selectedEntry ? name(selectedEntry.exerciseId) : ""}
+				open={selectedEntry != null}
+				onOpenChange={(o) => !o && setEntryMenu(null)}
+				onWarmup={() => {
+					setWarmupFor(entryMenu);
+					setEntryMenu(null);
+				}}
+				onSwap={() => {
+					if (entryMenu) setPicker({ mode: "swap", entryId: entryMenu });
+					setEntryMenu(null);
+				}}
+				onChange={(patch) =>
+					selectedEntry &&
+					apply((s) => updateEntry(s, selectedEntry.id, patch, Date.now()))
+				}
+				onRemove={() => {
+					if (selectedEntry)
+						apply((s) => removeExercise(s, selectedEntry.id, Date.now()));
+					setEntryMenu(null);
+				}}
+			/>
+			<WarmupSheet
+				open={warmupEntry != null}
+				onOpenChange={(o) => !o && setWarmupFor(null)}
+				session={active}
+				entry={warmupEntry}
+				exercise={
+					warmupEntry ? exercises.get(warmupEntry.exerciseId) : undefined
+				}
+				exercises={exercises}
+				settings={boot.settings}
+				e1rmKg={
+					warmupEntry
+						? (boot.recentE1rms[warmupEntry.exerciseId]?.at(-1) ?? null)
+						: null
+				}
+				onAdd={(sets) =>
+					warmupEntry &&
+					apply((s) => addWarmups(s, warmupEntry.id, sets, Date.now()))
+				}
+			/>
+			<ExercisePicker
+				open={picker != null}
+				onOpenChange={(o) => !o && setPicker(null)}
+				title={
+					picker?.mode === "swap" ? t.workout.swapTitle : t.workout.addExercise
+				}
+				onPick={(e) => {
+					const ctx = workoutCtx();
+					if (!ctx || !picker) return;
+					if (picker.mode === "add") apply((s) => addExercise(s, ctx, e.id));
+					else apply((s) => swapExercise(s, ctx, picker.entryId, e.id));
+				}}
+			/>
+			<Sheet
+				open={finishing}
+				onOpenChange={setFinishing}
+				title={t.workout.finishTitle}
+			>
+				<div className="space-y-3">
+					<p className="text-sm">
+						{format(t.workout.finishSummary, { n: doneSets.length })}
+						{openSets > 0 &&
+							` ${format(t.workout.finishDrops, { n: openSets })}`}
+					</p>
+					<Button
+						variant="primary"
+						size="lg"
+						className="w-full"
+						onClick={() => {
+							const s = getState().active;
+							if (!s) return;
+							setFinishing(false);
+							void stopTimer({ cancelPush: true });
+							void commit(finishSession(s, Date.now())).then(() =>
+								navigate({ to: "/history/$id", params: { id: s.session.id } }),
+							);
+						}}
+					>
+						{t.workout.finishConfirm}
+					</Button>
+					<Button
+						variant="danger"
+						className="w-full"
+						onClick={() => {
+							if (!window.confirm(t.workout.discardConfirm)) return;
+							const s = getState().active;
+							if (!s) return;
+							setFinishing(false);
+							void stopTimer({ cancelPush: true });
+							void commit(discardSession(s, Date.now())).then(() =>
+								navigate({ to: "/" }),
+							);
+						}}
+					>
+						{t.workout.discard}
+					</Button>
+				</div>
+			</Sheet>
+		</>
+	);
+}

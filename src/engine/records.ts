@@ -31,6 +31,8 @@ export type PrSet = {
 export type Bests = {
 	/** Qualifying sets seen so far; PRs need history to beat. */
 	count: number;
+	/** The first session with a qualifying set: it sets the baseline, so it has no PRs. */
+	firstSessionId: string | null;
 	e1rm: number | null;
 	weight: number | null;
 	volume: number | null;
@@ -48,7 +50,14 @@ export type PrHit = {
 const EPS = 0.001;
 
 export function emptyBests(): Bests {
-	return { count: 0, e1rm: null, weight: null, volume: null, reps: {} };
+	return {
+		count: 0,
+		firstSessionId: null,
+		e1rm: null,
+		weight: null,
+		volume: null,
+		reps: {},
+	};
 }
 
 /** Done, not a warm-up, with a load and reps. Bodyweight sets without load are skipped. */
@@ -65,7 +74,12 @@ export function qualifies(set: PrSet): boolean {
 
 /** What this set beats. Nothing until there is history: the first session sets the baseline. */
 export function prsForSet(bests: Bests, set: PrSet): PrHit[] {
-	if (!qualifies(set) || bests.count === 0) return [];
+	if (
+		!qualifies(set) ||
+		bests.count === 0 ||
+		set.sessionId === bests.firstSessionId
+	)
+		return [];
 	const w = set.weightKg as number;
 	const r = set.reps as number;
 	const hits: PrHit[] = [];
@@ -98,6 +112,7 @@ export function applySet(bests: Bests, set: PrSet): Bests {
 	if (r <= REP_PR_MAX && (reps[r] == null || w > reps[r])) reps[r] = w;
 	return {
 		count: bests.count + 1,
+		firstSessionId: bests.firstSessionId ?? set.sessionId,
 		e1rm: est != null ? Math.max(bests.e1rm ?? 0, est) : bests.e1rm,
 		weight: Math.max(bests.weight ?? 0, w),
 		volume: Math.max(bests.volume ?? 0, w * r),

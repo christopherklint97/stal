@@ -1,0 +1,364 @@
+import { describe, expect, test } from "bun:test";
+import { emptyBests } from "#/engine/records.ts";
+import { DEFAULT_SETTINGS } from "#/engine/settings.ts";
+import type { ExerciseSummary, RoutineDto } from "./api-types.ts";
+import {
+	addSet,
+	addWarmups,
+	type Ctx,
+	finishSession,
+	foldSession,
+	prsFor,
+	restAfter,
+	setsOf,
+	startSession,
+	swapExercise,
+	toggleComplete,
+	updateSet,
+} from "./workout.ts";
+
+const ex = (
+	id: string,
+	loadType: ExerciseSummary["loadType"],
+	mechanic = "compound",
+): ExerciseSummary => ({
+	id,
+	name: id,
+	category: "strength",
+	equipment: null,
+	loadType,
+	mechanic,
+	primary: [],
+	secondary: [],
+	custom: false,
+	archived: false,
+});
+
+let now = 1_000_000;
+const tick = () => {
+	now += 1000;
+	return now;
+};
+const ctx = (over: Partial<Ctx> = {}): Ctx => ({
+	now: tick(),
+	tz: "UTC",
+	settings: DEFAULT_SETTINGS,
+	exercises: new Map(
+		[
+			ex("Bench", "barbell"),
+			ex("DB_Press", "dumbbell"),
+			ex("Curl", "dumbbell", "isolation"),
+			ex("Pushdown", "cable", "isolation"),
+		].map((e) => [e.id, e]),
+	),
+	lastPerformance: {
+		Curl: {
+			sessionId: "old",
+			startedAt: 1,
+			sets: [
+				{ setType: "working", weightKg: 12, reps: 12, rpe: null, rir: null },
+				{ setType: "working", weightKg: 12, reps: 10, rpe: null, rir: null },
+			],
+		},
+	},
+	recentE1rms: {},
+	baselineE1rm: { Bench: 100 },
+	loadMultiplier: 1,
+	...over,
+});
+
+const routine: RoutineDto = {
+	id: "r1",
+	name: "Upper",
+	notes: "",
+	programmeId: null,
+	week: null,
+	day: null,
+	exercises: [
+		{
+			id: "a",
+			exerciseId: "Bench",
+			position: 0,
+			supersetGroup: null,
+			sets: 3,
+			repMin: 6,
+			repMax: 8,
+			targetRir: 3,
+			targetLoadKg: null,
+			restSeconds: 180,
+			warmup: true,
+			role: "main",
+			notes: "",
+		},
+		{
+			id: "b",
+			exerciseId: "Curl",
+			position: 1,
+			supersetGroup: "A",
+			sets: 2,
+			repMin: 10,
+			repMax: 12,
+			targetRir: 2,
+			targetLoadKg: null,
+			restSeconds: 90,
+			warmup: false,
+			role: "accessory",
+			notes: "",
+		},
+		{
+			id: "c",
+			exerciseId: "Pushdown",
+			position: 2,
+			supersetGroup: "A",
+			sets: 2,
+			repMin: 10,
+			repMax: 12,
+			targetRir: 2,
+			targetLoadKg: null,
+			restSeconds: 90,
+			warmup: false,
+			role: "accessory",
+			notes: "",
+		},
+	],
+};
+
+describe("workout", () => {
+	test("start: ghost values from the baseline, last time, or nothing", () => {
+		const { state, changes } = startSession(ctx(), {
+			routine,
+			title: "Upper",
+			programmeId: null,
+		});
+		expect(changes.filter((c) => c.kind === "set")).toHaveLength(7);
+		const [bench, curl, push] = state.entries;
+		// 100 e1RM, 8 reps at 3 RIR: 100 / 1.3667 = 73.2 → rounded down to 72.5
+		expect(
+			setsOf(state, bench.id).map((s) => [s.targetWeightKg, s.targetReps]),
+		).toEqual([
+			[72.5, 8],
+			[72.5, 8],
+			[72.5, 8],
+		]);
+		// no e1RM history: last session's sets
+		expect(
+			setsOf(state, curl.id).map((s) => [s.targetWeightKg, s.targetReps]),
+		).toEqual([
+			[12, 12],
+			[12, 10],
+		]);
+		expect(
+			setsOf(state, push.id).map((s) => [s.targetWeightKg, s.targetReps]),
+		).toEqual([
+			[null, 12],
+			[null, 12],
+		]);
+	});
+
+	test("one tap completes with the ghost values; again undoes; typed values win", () => {
+		let { state } = startSession(ctx(), {
+			routine,
+			title: "Upper",
+			programmeId: null,
+		});
+		const first = setsOf(state, state.entries[0].id)[0];
+		let step = toggleComplete(state, first.id, 5);
+		expect(step.completed).toBe(true);
+		expect(step.state.sets.find((s) => s.id === first.id)).toMatchObject({
+			weightKg: 72.5,
+			reps: 8,
+			completedAt: 5,
+		});
+		step = toggleComplete(step.state, first.id, 6);
+		expect(step.completed).toBe(false);
+		state = updateSet(step.state, first.id, { reps: 6, rpe: 8 }, 7).state;
+		state = toggleComplete(state, first.id, 8).state;
+		expect(state.sets.find((s) => s.id === first.id)).toMatchObject({
+			reps: 6,
+			rpe: 8,
+			completedAt: 8,
+		});
+		// no reps known at all: can't complete
+		const empty = {
+			...state,
+			sets: state.sets.map((s) =>
+				s.id === first.id
+					? { ...s, reps: null, targetReps: null, completedAt: null }
+					: s,
+			),
+		};
+		expect(toggleComplete(empty, first.id, 9).changes).toEqual([]);
+	});
+
+	test("one tap adds a set like the last one", () => {
+		const { state } = startSession(ctx(), {
+			routine,
+			title: "Upper",
+			programmeId: null,
+		});
+		const bench = state.entries[0];
+		const done = updateSet(
+			state,
+			setsOf(state, bench.id)[2].id,
+			{ weightKg: 75, reps: 7 },
+			10,
+		).state;
+		const { state: next, changes } = addSet(done, bench.id, 11);
+		const added = setsOf(next, bench.id)[3];
+		expect(added).toMatchObject({
+			position: 3,
+			targetWeightKg: 75,
+			targetReps: 7,
+			setType: "working",
+			completedAt: null,
+		});
+		expect(changes).toHaveLength(1);
+	});
+
+	test("warm-ups go before the working sets", () => {
+		const { state } = startSession(ctx(), {
+			routine,
+			title: "Upper",
+			programmeId: null,
+		});
+		const bench = state.entries[0];
+		const next = addWarmups(
+			state,
+			bench.id,
+			[
+				{ weightKg: 20, reps: 8 },
+				{ weightKg: 40, reps: 5 },
+			],
+			12,
+		).state;
+		expect(setsOf(next, bench.id).map((s) => [s.setType, s.position])).toEqual([
+			["warmup", 0],
+			["warmup", 1],
+			["working", 2],
+			["working", 3],
+			["working", 4],
+		]);
+	});
+
+	test("superset: no rest until the last exercise of the round", () => {
+		const { state } = startSession(ctx(), {
+			routine,
+			title: "Upper",
+			programmeId: null,
+		});
+		const [bench, curl, push] = state.entries;
+		expect(restAfter(state, setsOf(state, bench.id)[0].id).seconds).toBe(180);
+		expect(restAfter(state, setsOf(state, curl.id)[0].id).seconds).toBe(0);
+		expect(restAfter(state, setsOf(state, push.id)[0].id).seconds).toBe(90);
+	});
+
+	test("swap mid-session: done sets stay, the rest move to the new exercise", () => {
+		let { state } = startSession(ctx(), {
+			routine,
+			title: "Upper",
+			programmeId: null,
+		});
+		const bench = state.entries[0];
+		state = toggleComplete(state, setsOf(state, bench.id)[0].id, 20).state;
+		const { state: next, changes } = swapExercise(
+			state,
+			ctx(),
+			bench.id,
+			"DB_Press",
+		);
+		expect(next.entries.map((e) => [e.exerciseId, e.position])).toEqual([
+			["Bench", 0],
+			["DB_Press", 1],
+			["Curl", 2],
+			["Pushdown", 3],
+		]);
+		expect(next.entries[1].replacedExerciseId).toBe("Bench");
+		expect(setsOf(next, bench.id)).toHaveLength(1);
+		expect(setsOf(next, next.entries[1].id)).toHaveLength(2);
+		expect(
+			changes.filter((c) => c.kind === "set" && c.row.deletedAt != null),
+		).toHaveLength(2);
+		// Nothing done yet: the original entry goes away entirely.
+		const fresh = startSession(ctx(), {
+			routine,
+			title: "Upper",
+			programmeId: null,
+		}).state;
+		const swapped = swapExercise(fresh, ctx(), fresh.entries[0].id, "DB_Press");
+		expect(swapped.state.entries[0].exerciseId).toBe("DB_Press");
+		expect(swapped.changes[0]).toMatchObject({
+			kind: "entry",
+			row: { exerciseId: "Bench" },
+		});
+		expect(swapped.changes[0].row.deletedAt).not.toBeNull();
+	});
+
+	test("in-session PRs count this session's earlier sets", () => {
+		let { state } = startSession(ctx(), {
+			routine,
+			title: "Upper",
+			programmeId: null,
+		});
+		const bench = state.entries[0];
+		const [s1, s2] = setsOf(state, bench.id);
+		const boot = {
+			bests: {
+				Bench: {
+					...emptyBests(),
+					count: 4,
+					firstSessionId: "old",
+					e1rm: 90,
+					weight: 70,
+					volume: 560,
+					reps: { 8: 70 },
+				},
+			},
+		};
+		state = toggleComplete(state, s1.id, 30).state; // 72.5 × 8
+		expect(
+			prsFor(state, boot, s1.id)
+				.map((p) => p.kind)
+				.sort(),
+		).toEqual(["e1rm", "reps", "volume", "weight"]);
+		state = toggleComplete(state, s2.id, 31).state; // same again: not a PR any more
+		expect(prsFor(state, boot, s2.id)).toEqual([]);
+	});
+
+	test("a finished session updates the offline copy: ghosts, e1RMs, bests, programme", () => {
+		let { state } = startSession(ctx(), {
+			routine,
+			title: "Upper",
+			programmeId: null,
+		});
+		state = toggleComplete(state, state.sets[0].id, 60).state; // bench 72.5 × 8
+		const done = finishSession(state, 70).state;
+		const boot = {
+			lastPerformance: {},
+			recentE1rms: { Bench: [80, 85] },
+			bests: {},
+			programme: null,
+			activeSession: done,
+		} as unknown as Parameters<typeof foldSession>[0];
+		const next = foldSession(boot, done);
+		expect(next.lastPerformance.Bench.sets).toEqual([
+			{ setType: "working", weightKg: 72.5, reps: 8, rpe: null, rir: null },
+		]);
+		expect(next.recentE1rms.Bench).toEqual([80, 85, 91.8]);
+		expect(next.bests.Bench.weight).toBe(72.5);
+		expect(next.activeSession).toBeNull();
+	});
+
+	test("finish drops sets that were never done", () => {
+		let { state } = startSession(ctx(), {
+			routine,
+			title: "Upper",
+			programmeId: null,
+		});
+		state = toggleComplete(state, state.sets[0].id, 40).state;
+		const { state: done, changes } = finishSession(state, 50);
+		expect(done.session.endedAt).toBe(50);
+		expect(done.sets).toHaveLength(1);
+		expect(changes.at(-1)?.kind).toBe("session");
+		expect(changes.filter((c) => c.kind === "set")).toHaveLength(6);
+	});
+});

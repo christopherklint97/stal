@@ -9,13 +9,14 @@ import {
 } from "./records.ts";
 
 let n = 0;
+// Each set in its own session unless a test says otherwise.
 const set = (
 	weightKg: number,
 	reps: number,
 	over: Partial<PrSet> = {},
 ): PrSet => ({
 	id: `s${++n}`,
-	sessionId: "a",
+	sessionId: `session-${n}`,
 	weightKg,
 	reps,
 	setType: "working",
@@ -26,6 +27,11 @@ const set = (
 describe("PR detection", () => {
 	test("the first session only sets the baseline", () => {
 		expect(prsForSet(emptyBests(), set(100, 5))).toEqual([]);
+		const first = applySet(emptyBests(), set(100, 5, { sessionId: "first" }));
+		expect(prsForSet(first, set(110, 5, { sessionId: "first" }))).toEqual([]);
+		expect(prsForSet(first, set(110, 5, { sessionId: "second" }))).not.toEqual(
+			[],
+		);
 	});
 
 	test("heavier weight is a weight, e1RM and volume PR", () => {
