@@ -33,19 +33,16 @@ export type WarmupInput = {
 export type WarmupSet = { weightKg: number; reps: number; pct: number | null };
 export type WarmupPlan = { general: boolean; sets: WarmupSet[] };
 
-/** n items from `list`, spread evenly and always including the last (heaviest). */
-export function evenlySpaced<T>(list: readonly T[], n: number): T[] {
-	const L = list.length;
-	if (n >= L) return [...list];
-	if (n <= 0) return [];
-	const out: T[] = [];
-	for (let i = 0; i < n; i++) {
-		const idx = Math.round(((i + 1) * L) / n) - 1;
-		const item = list[Math.min(L - 1, Math.max(0, idx))];
-		if (out[out.length - 1] !== item) out.push(item);
-	}
-	return out;
+/** Reps for a warm-up at `pct` of the working weight: those of the nearest STEPS entry. */
+export function repsAt(pct: number): number {
+	let best = STEPS[0];
+	for (const step of STEPS)
+		if (Math.abs(step[0] - pct) < Math.abs(best[0] - pct)) best = step;
+	return best[1];
 }
+
+/** No ramp jump bigger than this share of the working weight. */
+export const MAX_JUMP_PCT = 0.15;
 
 export function warmupPlan(
 	input: WarmupInput,
@@ -72,26 +69,37 @@ export function warmupPlan(
 	}
 
 	const B = minLoad(input.loadType, settings);
-	// §1.5 rule 2: step 20 kg lower body, 15 kg upper body barbell; 25 % of W otherwise.
-	const step =
-		input.loadType === "barbell" ? (input.lowerBody ? 20 : 15) : 0.25 * W;
-	const n = Math.min(5, Math.max(1, Math.ceil((W - B) / step)));
-	// §1.5 rule 3: the 90 % step only if working reps ≤ 3 or W ≥ ~85 % of e1RM.
+	const barbell = input.loadType === "barbell";
+	// §1.5 rule 3: the 90 % step only if working reps ≤ 3 or W ≥ ~85 % of e1RM; otherwise the
+	// ramp tops out at 85 %.
 	const max = input.e1rmKg ?? e1rm(W, input.workingReps) ?? W;
-	const allowed = STEPS.filter(
-		([pct]) => !(pct === 0.9 && input.workingReps > 3 && W < 0.85 * max),
-	);
-	const chosen = evenlySpaced(allowed, n);
-	if (input.loadType === "barbell" && B < W) {
+	const topPct = input.workingReps <= 3 || W >= 0.85 * max ? 0.9 : 0.85;
+	// Barbell ramps start from the empty bar; others from ~40 % (STEPS[0]).
+	const start = barbell ? B : Math.max(B, STEPS[0][0] * W);
+	const top = topPct * W;
+	if (barbell && B < W)
 		plan.sets.push({
 			weightKg: B,
 			reps: input.firstOfSession ? 8 : 5,
 			pct: null,
 		});
-	}
-	for (const [pct, reps] of chosen) {
-		const load = round(Math.max(B, pct * W));
-		if (load > B && load < W) plan.sets.push({ weightKg: load, reps, pct });
+	if (top > start) {
+		// §1.5 rule 2 sets the jump size (20 kg lower-body barbell, 15 kg upper-body barbell,
+		// 25 % of W otherwise), capped at 5 sets. Design choice: also cap each jump at 15 % of W,
+		// and space the steps evenly from the start to the top step instead of picking from the
+		// fixed list, which leaves big gaps when fewer than 5 steps are taken.
+		const kgStep = barbell ? (input.lowerBody ? 20 : 15) : 0.25 * W;
+		const jump = Math.min(kgStep, MAX_JUMP_PCT * W);
+		const n = Math.min(5, Math.max(1, Math.ceil((top - start) / jump)));
+		// Non-barbell ramps include their 40 % start as the first set.
+		for (let i = barbell ? 1 : 0; i <= n; i++) {
+			const target = start + ((top - start) * i) / n;
+			const pct = Math.round((target / W) * 100) / 100;
+			const load = round(target);
+			// The bar itself is already the first set of a barbell ramp.
+			if (load < W && (!barbell || load > B))
+				plan.sets.push({ weightKg: load, reps: repsAt(pct), pct });
+		}
 	}
 	// Dedupe consecutive equal loads (rounding can merge steps); keep the later, lower-rep one.
 	plan.sets = plan.sets.filter(

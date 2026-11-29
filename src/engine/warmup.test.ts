@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_SETTINGS } from "./settings.ts";
-import { evenlySpaced, type WarmupInput, warmupPlan } from "./warmup.ts";
+import { repsAt, type WarmupInput, warmupPlan } from "./warmup.ts";
 
 const S = DEFAULT_SETTINGS;
 const squat = (over: Partial<WarmupInput> = {}): WarmupInput => ({
@@ -14,14 +14,12 @@ const squat = (over: Partial<WarmupInput> = {}): WarmupInput => ({
 	...over,
 });
 
-describe("evenlySpaced", () => {
-	test("always ends on the heaviest step", () => {
-		const list = [1, 2, 3, 4, 5];
-		expect(evenlySpaced(list, 1)).toEqual([5]);
-		expect(evenlySpaced(list, 2)).toEqual([3, 5]);
-		expect(evenlySpaced(list, 3)).toEqual([2, 3, 5]);
-		expect(evenlySpaced(list, 5)).toEqual(list);
-		expect(evenlySpaced(list, 9)).toEqual(list);
+describe("repsAt", () => {
+	test("takes the reps of the nearest STEPS entry", () => {
+		expect(repsAt(0.4)).toBe(5);
+		expect(repsAt(0.64)).toBe(3);
+		expect(repsAt(0.85)).toBe(2);
+		expect(repsAt(0.9)).toBe(1);
 	});
 });
 
@@ -30,9 +28,9 @@ describe("warmupPlan", () => {
 		const plan = warmupPlan(squat(), S);
 		expect(plan.general).toBe(true);
 		expect(plan.sets[0]).toEqual({ weightKg: 20, reps: 8, pct: null });
-		// (140 − 20) / 20 = 6 → capped at 5 ramp sets; 5 reps at ≥ 85 % e1RM keeps the 90 % step
+		// (126 − 20) / 20 → 6, capped at 5 ramp sets; 5 reps at ≥ 85 % e1RM tops out at 90 %
 		const loads = plan.sets.map((s) => s.weightKg);
-		expect(loads).toEqual([20, 55, 77.5, 97.5, 112.5, 125]);
+		expect(loads).toEqual([20, 40, 62.5, 82.5, 105, 125]);
 		for (let i = 1; i < loads.length; i++)
 			expect(loads[i]).toBeGreaterThan(loads[i - 1]);
 		expect(Math.max(...loads)).toBeLessThan(140);
@@ -41,29 +39,54 @@ describe("warmupPlan", () => {
 			if (s.weightKg > 0.6 * 140) expect(s.reps).toBeLessThanOrEqual(5);
 	});
 
-	test("upper-body steps are 15 kg; the 90 % step is dropped for sets of 8 far from max", () => {
+	test("62.5 kg bench for 8: even steps up to ~85 %, no 90 % step", () => {
 		const plan = warmupPlan(
 			squat({
-				workingKg: 60,
+				workingKg: 62.5,
 				workingReps: 8,
 				lowerBody: false,
 				firstOfSession: false,
 			}),
 			S,
 		);
-		// n = ceil(40 / 15) = 3 from [40, 55, 70, 80] → 40, 70, 80 %; empty bar ×5 (not first)
-		expect(plan.sets).toEqual([
-			{ weightKg: 20, reps: 5, pct: null },
-			{ weightKg: 25, reps: 5, pct: 0.4 },
-			{ weightKg: 42.5, reps: 3, pct: 0.7 },
-			{ weightKg: 47.5, reps: 2, pct: 0.8 },
+		expect(plan.sets.map((s) => [s.weightKg, s.reps])).toEqual([
+			[20, 5],
+			[27.5, 5],
+			[37.5, 4],
+			[45, 3],
+			[52.5, 2],
 		]);
 		expect(plan.general).toBe(false);
 	});
 
-	test("a working weight near the bar gets one ramp set", () => {
+	// Regression: the ramp once went 20, 25, 45, 50 for a 62.5 kg bench (a 20 kg jump, top at 80 %).
+	for (const [workingKg, workingReps, lowerBody] of [
+		[40, 8, false],
+		[62.5, 8, false],
+		[100, 5, false],
+		[100, 8, true],
+		[180, 5, true],
+		[180, 3, false],
+	] as const) {
+		test(`${workingKg} kg × ${workingReps}: no jump over 20 %, top step 80–92 %`, () => {
+			const loads = warmupPlan(
+				squat({ workingKg, workingReps, lowerBody }),
+				S,
+			).sets.map((s) => s.weightKg);
+			expect(loads[0]).toBe(20);
+			for (let i = 1; i < loads.length; i++) {
+				expect(loads[i]).toBeGreaterThan(loads[i - 1]);
+				expect(loads[i] - loads[i - 1]).toBeLessThanOrEqual(0.2 * workingKg);
+			}
+			const top = loads[loads.length - 1] / workingKg;
+			expect(top).toBeGreaterThanOrEqual(0.8);
+			expect(top).toBeLessThanOrEqual(0.92);
+		});
+	}
+
+	test("a working weight near the bar gets small steps", () => {
 		const plan = warmupPlan(squat({ workingKg: 30, lowerBody: false }), S);
-		expect(plan.sets.map((s) => s.weightKg)).toEqual([20, 27.5]);
+		expect(plan.sets.map((s) => s.weightKg)).toEqual([20, 22.5, 27.5]);
 	});
 
 	test("an already-warm muscle gets one set at ~60 %", () => {
@@ -87,7 +110,7 @@ describe("warmupPlan", () => {
 		expect(plan.sets).toEqual([{ weightKg: 20, reps: 10, pct: 0.5 }]);
 	});
 
-	test("dumbbells: steps of 25 % of the working weight, no empty-bar set", () => {
+	test("dumbbells: even steps from ~40 %, no empty-bar set", () => {
 		const plan = warmupPlan(
 			squat({
 				workingKg: 36,
@@ -98,8 +121,8 @@ describe("warmupPlan", () => {
 			S,
 		);
 		expect(plan.sets.every((s) => s.pct !== null)).toBe(true);
-		// n = ceil((36 − 2) / 9) = 4 → 40, 55, 70, 80 % in 2 kg steps
-		expect(plan.sets.map((s) => s.weightKg)).toEqual([14, 20, 26, 28]);
+		// 40 % → 85 % in jumps of at most 15 % of W, rounded to 2 kg
+		expect(plan.sets.map((s) => s.weightKg)).toEqual([14, 20, 26, 30]);
 	});
 
 	test("no working weight, no ramp", () => {
