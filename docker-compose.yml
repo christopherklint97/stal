@@ -1,0 +1,28 @@
+services:
+  app:
+    # scripts/deploy.sh pulls the CI-built ghcr.io/<owner>/stal:sha-<commit> image and tags it
+    # stal:latest; `build` is only an emergency fallback (slow on a Raspberry Pi).
+    build: .
+    image: stal:latest
+    pull_policy: never
+    container_name: stal
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      NODE_ENV: production
+    volumes:
+      - ./data:/data
+      # AUTH_TRANSPORT=socket: the app listens on ./run/stal.sock for Tailscale Serve.
+      - ./run:/run/stal
+    ports:
+      # Loopback only. In socket mode this port answers nothing but /api/health.
+      - "127.0.0.1:3290:3000"
+    cpus: "0.75"
+    mem_limit: 384m
+    memswap_limit: 512m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
