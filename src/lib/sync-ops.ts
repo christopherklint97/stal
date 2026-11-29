@@ -1,0 +1,100 @@
+// The write protocol between the phone and the server. Workout data is written on the phone
+// first (IndexedDB outbox, src/lib/outbox.ts) and sent here as whole-row upserts. Ids are made
+// on the phone, so a retried op is harmless; `updatedAt` (phone clock) decides
+// last-writer-wins; deletes are upserts with `deletedAt` set.
+import { z } from "zod";
+
+export const SET_TYPES = [
+	"warmup",
+	"working",
+	"drop",
+	"amrap",
+	"failure",
+] as const;
+export type SetType = (typeof SET_TYPES)[number];
+
+const id = z.string().min(1).max(64);
+const ms = z.number().int().min(0).max(8_640_000_000_000);
+const kg = z.number().min(0).max(1000);
+const text = (max: number) => z.string().max(max);
+
+export const sessionRow = z.object({
+	id,
+	routineId: id.nullable(),
+	programmeId: id.nullable(),
+	title: text(120),
+	startedAt: ms,
+	endedAt: ms.nullable(),
+	tz: text(64),
+	notes: text(4000),
+	sessionRpe: z.number().min(0).max(10).nullable(),
+	updatedAt: ms,
+	deletedAt: ms.nullable(),
+});
+
+export const entryRow = z.object({
+	id,
+	sessionId: id,
+	exerciseId: id,
+	position: z.number().int().min(0).max(1000),
+	supersetGroup: text(8).nullable(),
+	restSeconds: z.number().int().min(0).max(3600),
+	notes: text(2000),
+	replacedExerciseId: id.nullable(),
+	targetSets: z.number().int().min(0).max(50).nullable(),
+	targetRepMin: z.number().int().min(0).max(1000).nullable(),
+	targetRepMax: z.number().int().min(0).max(1000).nullable(),
+	targetRir: z.number().min(0).max(10).nullable(),
+	targetLoadKg: kg.nullable(),
+	updatedAt: ms,
+	deletedAt: ms.nullable(),
+});
+
+export const setRow = z.object({
+	id,
+	sessionId: id,
+	sessionExerciseId: id,
+	exerciseId: id,
+	position: z.number().int().min(0).max(1000),
+	setType: z.enum(SET_TYPES),
+	weightKg: kg.nullable(),
+	reps: z.number().int().min(0).max(1000).nullable(),
+	rpe: z.number().min(1).max(10).nullable(),
+	rir: z.number().min(0).max(10).nullable(),
+	completedAt: ms.nullable(),
+	notes: text(2000),
+	targetReps: z.number().int().min(0).max(1000).nullable(),
+	targetWeightKg: kg.nullable(),
+	targetRir: z.number().min(0).max(10).nullable(),
+	updatedAt: ms,
+	deletedAt: ms.nullable(),
+});
+
+export type SessionRow = z.infer<typeof sessionRow>;
+export type EntryRow = z.infer<typeof entryRow>;
+export type SetRow = z.infer<typeof setRow>;
+
+export const syncOp = z.discriminatedUnion("kind", [
+	z.object({ opId: id, kind: z.literal("session"), row: sessionRow }),
+	z.object({ opId: id, kind: z.literal("entry"), row: entryRow }),
+	z.object({ opId: id, kind: z.literal("set"), row: setRow }),
+]);
+export type SyncOp = z.infer<typeof syncOp>;
+export type OpKind = SyncOp["kind"];
+
+export const SYNC_BATCH_MAX = 200;
+export const syncRequest = z.object({
+	ops: z.array(z.unknown()).max(SYNC_BATCH_MAX),
+});
+
+/**
+ * ok: stored, or stale and ignored (a newer version was already stored).
+ * rejected: can never be applied (invalid, or its parent is unknown); the phone keeps it aside.
+ * retry: the server failed; the phone sends it again later.
+ */
+export type OpResult =
+	| { opId: string; status: "ok" }
+	| { opId: string; status: "rejected"; error: string }
+	| { opId: string; status: "retry" };
+
+export type SyncResponse = { results: OpResult[] };

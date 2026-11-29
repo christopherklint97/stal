@@ -1,0 +1,165 @@
+// Applies the phone's queued writes (src/lib/sync-ops.ts). Each op is validated and applied on
+// its own, so one bad op can't block the rest of the queue; the phone keeps rejected ones.
+import { eq } from "drizzle-orm";
+import { db } from "#/db/index.ts";
+import {
+	exercises,
+	sessionExercises,
+	sessions,
+	setLogs,
+} from "#/db/schema/index.ts";
+import { e1rmOfSet, round1 } from "#/engine/e1rm.ts";
+import {
+	type OpKind,
+	type OpResult,
+	type SyncOp,
+	syncOp,
+} from "#/lib/sync-ops.ts";
+import { rebuildRecords } from "./records.ts";
+
+/** Parents first: a set may arrive in the same batch as its session and entry. */
+const KIND_ORDER: Record<OpKind, number> = { session: 0, entry: 1, set: 2 };
+
+class Rejected extends Error {}
+
+function isNewer(incoming: number, stored: number | undefined) {
+	return stored === undefined || incoming >= stored;
+}
+
+function applyOp(op: SyncOp, touched: Set<string>): void {
+	if (op.kind === "session") {
+		const r = op.row;
+		const cur = db
+			.select({ u: sessions.updatedAt })
+			.from(sessions)
+			.where(eq(sessions.id, r.id))
+			.get();
+		if (!isNewer(r.updatedAt, cur?.u)) return;
+		db.insert(sessions)
+			.values(r)
+			.onConflictDoUpdate({ target: sessions.id, set: r })
+			.run();
+		// Deleting or restoring a session changes which sets count.
+		for (const s of db
+			.selectDistinct({ exerciseId: setLogs.exerciseId })
+			.from(setLogs)
+			.where(eq(setLogs.sessionId, r.id))
+			.all())
+			touched.add(s.exerciseId);
+		return;
+	}
+	if (op.kind === "entry") {
+		const r = op.row;
+		const session = db
+			.select({ id: sessions.id })
+			.from(sessions)
+			.where(eq(sessions.id, r.sessionId))
+			.get();
+		if (!session) throw new Rejected("unknown session");
+		if (
+			!db
+				.select({ id: exercises.id })
+				.from(exercises)
+				.where(eq(exercises.id, r.exerciseId))
+				.get()
+		)
+			throw new Rejected("unknown exercise");
+		const cur = db
+			.select({
+				u: sessionExercises.updatedAt,
+				sessionId: sessionExercises.sessionId,
+			})
+			.from(sessionExercises)
+			.where(eq(sessionExercises.id, r.id))
+			.get();
+		if (cur && cur.sessionId !== r.sessionId)
+			throw new Rejected("entry moved session");
+		if (!isNewer(r.updatedAt, cur?.u)) return;
+		db.insert(sessionExercises)
+			.values(r)
+			.onConflictDoUpdate({ target: sessionExercises.id, set: r })
+			.run();
+		touched.add(r.exerciseId);
+		return;
+	}
+	const r = op.row;
+	const entry = db
+		.select({
+			sessionId: sessionExercises.sessionId,
+			exerciseId: sessionExercises.exerciseId,
+		})
+		.from(sessionExercises)
+		.where(eq(sessionExercises.id, r.sessionExerciseId))
+		.get();
+	if (!entry) throw new Rejected("unknown entry");
+	if (entry.sessionId !== r.sessionId || entry.exerciseId !== r.exerciseId)
+		throw new Rejected("set does not match its entry");
+	const cur = db
+		.select({ u: setLogs.updatedAt, exerciseId: setLogs.exerciseId })
+		.from(setLogs)
+		.where(eq(setLogs.id, r.id))
+		.get();
+	if (!isNewer(r.updatedAt, cur?.u)) return;
+	const est =
+		r.completedAt != null && r.setType !== "warmup" ? e1rmOfSet(r) : null;
+	const row = { ...r, e1rmKg: est == null ? null : round1(est) };
+	db.insert(setLogs)
+		.values(row)
+		.onConflictDoUpdate({ target: setLogs.id, set: row })
+		.run();
+	touched.add(r.exerciseId);
+	if (cur) touched.add(cur.exerciseId);
+}
+
+type Parsed = { opId: string; i: number } & (
+	| { op: SyncOp }
+	| { error: string }
+);
+
+function opIdOf(item: unknown, i: number): string {
+	const v =
+		item && typeof item === "object"
+			? (item as { opId?: unknown }).opId
+			: undefined;
+	return typeof v === "string" && v ? v : `#${i}`;
+}
+
+export function applyOps(raw: readonly unknown[]): OpResult[] {
+	const parsed: Parsed[] = raw.map((item, i) => {
+		const res = syncOp.safeParse(item);
+		const opId = opIdOf(item, i);
+		return res.success
+			? { opId, i, op: res.data }
+			: { opId, i, error: res.error.issues[0]?.message ?? "invalid" };
+	});
+	const results = new Map<string, OpResult>();
+	const touched = new Set<string>();
+	const valid: { opId: string; i: number; op: SyncOp }[] = [];
+	for (const p of parsed) {
+		if ("op" in p) valid.push(p);
+		else
+			results.set(p.opId, {
+				opId: p.opId,
+				status: "rejected",
+				error: `invalid: ${p.error}`,
+			});
+	}
+	valid.sort(
+		(a, b) => KIND_ORDER[a.op.kind] - KIND_ORDER[b.op.kind] || a.i - b.i,
+	);
+	for (const { opId, op } of valid) {
+		try {
+			db.transaction(() => applyOp(op, touched));
+			results.set(opId, { opId, status: "ok" });
+		} catch (err) {
+			if (err instanceof Rejected) {
+				results.set(opId, { opId, status: "rejected", error: err.message });
+			} else {
+				console.error("[sync] op failed", op.kind, err);
+				results.set(opId, { opId, status: "retry" });
+			}
+		}
+	}
+	for (const exerciseId of touched) rebuildRecords(exerciseId);
+	return parsed.map((p) => results.get(p.opId) as OpResult);
+}

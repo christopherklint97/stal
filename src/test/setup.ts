@@ -15,4 +15,5 @@ const statements = await generateSQLiteMigration(
 	await generateSQLiteDrizzleJson(schema as Record<string, unknown>),
 );
 for (const sql of statements) sqlite.exec(sql);
+
 export {};

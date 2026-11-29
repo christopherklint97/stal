@@ -1,4 +1,4 @@
-// Exercise library: seeded from free-exercise-db (Unlicense, see data/free-exercise-db/NOTICE.md)
+// Exercise library: seeded from free-exercise-db (Unlicense, see vendor/free-exercise-db/NOTICE.md)
 // plus the owner's custom exercises.
 import { index, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { bool, createdAt, json, updatedAt } from "./helpers.ts";
