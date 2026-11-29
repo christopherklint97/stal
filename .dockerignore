@@ -1,0 +1,16 @@
+.git
+node_modules
+.output
+.tanstack
+.nitro
+data
+run
+dev.db*
+.env
+.env.*
+e2e
+test-results
+playwright-report
+docs
+*.md
+LICENSE

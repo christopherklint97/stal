@@ -1,0 +1,7 @@
+// Each area owns one schema file; re-export it here.
+// Later phases add their own tables when they need them (runs, pain check-ins, mobility tests,
+// AI drafts); nothing here is created ahead of time.
+export * from "./catalogue.ts";
+export * from "./logging.ts";
+export * from "./planning.ts";
+export * from "./platform.ts";

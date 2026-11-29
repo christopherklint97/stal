@@ -1,0 +1,130 @@
+// Workouts as logged. Ids are generated on the phone (UUIDv7) so offline writes are idempotent;
+// `updatedAt` is the phone's clock and decides last-writer-wins on sync; deletes are soft so a
+// late upsert can't resurrect a deleted row.
+import {
+	index,
+	integer,
+	real,
+	sqliteTable,
+	text,
+} from "drizzle-orm/sqlite-core";
+import { exercises } from "./catalogue.ts";
+import { createdAt, ms } from "./helpers.ts";
+import { programmes, routines } from "./planning.ts";
+
+export const sessions = sqliteTable(
+	"session",
+	{
+		id: text("id").primaryKey(),
+		/** The routine or planned session it was started from (planned-vs-actual). */
+		routineId: text("routine_id").references(() => routines.id, {
+			onDelete: "set null",
+		}),
+		programmeId: text("programme_id").references(() => programmes.id, {
+			onDelete: "set null",
+		}),
+		title: text("title").notNull(),
+		/** strength (Phase 3 adds run and mobility sessions). */
+		kind: text("kind").notNull().default("strength"),
+		/** manual (logged in the app); later imports add e.g. garmin. */
+		source: text("source").notNull().default("manual"),
+		startedAt: ms("started_at").notNull(),
+		endedAt: ms("ended_at"),
+		tz: text("tz").notNull().default("UTC"),
+		notes: text("notes").notNull().default(""),
+		/** Session RPE (CR-10), optional. */
+		sessionRpe: real("session_rpe"),
+		updatedAt: ms("updated_at").notNull(),
+		deletedAt: ms("deleted_at"),
+		createdAt: createdAt(),
+	},
+	(t) => [index("session_started_idx").on(t.startedAt)],
+);
+
+export const sessionExercises = sqliteTable(
+	"session_exercise",
+	{
+		id: text("id").primaryKey(),
+		sessionId: text("session_id")
+			.notNull()
+			.references(() => sessions.id, { onDelete: "cascade" }),
+		exerciseId: text("exercise_id")
+			.notNull()
+			.references(() => exercises.id),
+		position: integer("position").notNull(),
+		supersetGroup: text("superset_group"),
+		restSeconds: integer("rest_seconds").notNull().default(120),
+		notes: text("notes").notNull().default(""),
+		/** Set when the exercise was swapped mid-session: what the plan had. */
+		replacedExerciseId: text("replaced_exercise_id"),
+		/** The prescription it was started with (planned side of planned-vs-actual). */
+		targetSets: integer("target_sets"),
+		targetRepMin: integer("target_rep_min"),
+		targetRepMax: integer("target_rep_max"),
+		targetRir: real("target_rir"),
+		targetLoadKg: real("target_load_kg"),
+		updatedAt: ms("updated_at").notNull(),
+		deletedAt: ms("deleted_at"),
+	},
+	(t) => [index("session_exercise_session_idx").on(t.sessionId)],
+);
+
+export const setLogs = sqliteTable(
+	"set_log",
+	{
+		id: text("id").primaryKey(),
+		sessionId: text("session_id")
+			.notNull()
+			.references(() => sessions.id, { onDelete: "cascade" }),
+		sessionExerciseId: text("session_exercise_id")
+			.notNull()
+			.references(() => sessionExercises.id, { onDelete: "cascade" }),
+		exerciseId: text("exercise_id")
+			.notNull()
+			.references(() => exercises.id),
+		position: integer("position").notNull(),
+		/** warmup | working | drop | amrap | failure */
+		setType: text("set_type").notNull().default("working"),
+		weightKg: real("weight_kg"),
+		reps: integer("reps"),
+		rpe: real("rpe"),
+		rir: real("rir"),
+		/** Null until the set is done. */
+		completedAt: ms("completed_at"),
+		notes: text("notes").notNull().default(""),
+		targetReps: integer("target_reps"),
+		targetWeightKg: real("target_weight_kg"),
+		targetRir: real("target_rir"),
+		/** Derived on write (src/engine/e1rm.ts). */
+		e1rmKg: real("e1rm_kg"),
+		updatedAt: ms("updated_at").notNull(),
+		deletedAt: ms("deleted_at"),
+	},
+	(t) => [
+		index("set_log_session_idx").on(t.sessionId),
+		index("set_log_exercise_idx").on(t.exerciseId, t.completedAt),
+	],
+);
+
+/** PR events, rebuilt per exercise from its sets whenever they change (src/server/records.ts). */
+export const personalRecords = sqliteTable(
+	"personal_record",
+	{
+		id: text("id").primaryKey(),
+		exerciseId: text("exercise_id")
+			.notNull()
+			.references(() => exercises.id, { onDelete: "cascade" }),
+		/** e1rm | weight | reps (best weight for exactly `reps`) | volume (weight x reps) */
+		kind: text("kind").notNull(),
+		reps: integer("reps"),
+		value: real("value").notNull(),
+		previousValue: real("previous_value"),
+		weightKg: real("weight_kg").notNull(),
+		setLogId: text("set_log_id")
+			.notNull()
+			.references(() => setLogs.id, { onDelete: "cascade" }),
+		sessionId: text("session_id").notNull(),
+		achievedAt: integer("achieved_at").notNull(),
+	},
+	(t) => [index("personal_record_exercise_idx").on(t.exerciseId, t.kind)],
+);
