@@ -180,30 +180,37 @@ function NewProgramme() {
 									{t.lift[lift]}
 								</legend>
 								<div className="grid grid-cols-3 gap-2">
-									<input
-										aria-label={`${t.lift[lift]} kg`}
-										placeholder="kg"
-										inputMode="decimal"
-										className={inputClass}
-										value={d.weightKg}
-										onChange={(e) => set({ weightKg: e.target.value })}
-									/>
-									<input
-										aria-label={`${t.lift[lift]} ${t.workout.colReps}`}
-										placeholder={t.workout.colReps}
-										inputMode="numeric"
-										className={inputClass}
-										value={d.reps}
-										onChange={(e) => set({ reps: e.target.value })}
-									/>
-									<input
-										aria-label={`${t.lift[lift]} RPE`}
-										placeholder={t.programmeNew.rpeOptional}
-										inputMode="decimal"
-										className={inputClass}
-										value={d.rpe}
-										onChange={(e) => set({ rpe: e.target.value })}
-									/>
+									{(
+										[
+											[
+												"weightKg",
+												t.programmeNew.weightLabel,
+												"decimal",
+												"100",
+											],
+											["reps", t.programmeNew.repsLabel, "numeric", ""],
+											[
+												"rpe",
+												t.programmeNew.rpeLabel,
+												"decimal",
+												t.programmeNew.optional,
+											],
+										] as const
+									).map(([key, label, mode, hint]) => (
+										<label key={key} className="block">
+											<span className="mb-1 block font-medium text-muted-foreground text-xs">
+												{label}
+											</span>
+											<input
+												aria-label={`${t.lift[lift]} ${label}`}
+												placeholder={hint || undefined}
+												inputMode={mode}
+												className={inputClass}
+												value={d[key]}
+												onChange={(e) => set({ [key]: e.target.value })}
+											/>
+										</label>
+									))}
 								</div>
 								{invalid && (
 									<p className="mt-1 text-destructive text-xs">

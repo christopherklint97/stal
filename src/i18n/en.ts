@@ -180,7 +180,10 @@ export const en = {
 		baselines: "Recent lifts (optional)",
 		baselinesHelp:
 			"A set you could do today: weight × reps, and RPE if you know it. Leave blank to calibrate in the first session.",
-		rpeOptional: "RPE",
+		weightLabel: "kg",
+		repsLabel: "Reps",
+		rpeLabel: "RPE",
+		optional: "optional",
 		baselineInvalid: "Enter kg and 1–20 reps (RPE 5–10).",
 		startE1rm: "Starting estimate: {kg} kg e1RM",
 		previewWeeks: "{n} weeks",
