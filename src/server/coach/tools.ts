@@ -13,10 +13,10 @@ import { e1rmPoints, type LiftState } from "#/engine/progression.ts";
 import { readinessLevel, readinessScore } from "#/engine/readiness.ts";
 import { liftTrend, plateauCheck, projectE1rm } from "#/engine/trend.ts";
 import type { DraftPayload } from "#/engine/validate.ts";
-import type { EngineDto, ProgrammeDto } from "#/lib/api-types.ts";
+import type { EngineDto, HealthDto, ProgrammeDto } from "#/lib/api-types.ts";
 import { ctxFor, prescriptionFor } from "#/lib/workout.ts";
 import { mineAnd } from "../context.ts";
-import { createDraft, draftPayload } from "../drafts.ts";
+import { createDraft, draftPayload, validateCtx } from "../drafts.ts";
 import {
 	engineState,
 	exerciseInfos,
@@ -25,6 +25,7 @@ import {
 	weeklyVolume,
 } from "../engine.ts";
 import { listExercises } from "../exercises.ts";
+import { healthToday } from "../health.ts";
 import { activeConfig, activeProgramme } from "../programme.ts";
 import { countedSets } from "../records.ts";
 import { getSettings } from "../settings.ts";
@@ -51,6 +52,8 @@ export type CoachData = {
 	engine: EngineDto;
 	infos: ReturnType<typeof exerciseInfos>;
 	name: (id: string) => string;
+	/** The Health & energy week; null for the strength-first goal. */
+	health: HealthDto | null;
 };
 
 export function loadCoachData(now = Date.now()): CoachData {
@@ -71,17 +74,18 @@ export function loadCoachData(now = Date.now()): CoachData {
 		engine,
 		infos,
 		name: (id) => infos.get(id)?.name ?? id,
+		health: healthToday(now),
 	};
 }
 
-type ToolCtx = { data: CoachData; conversationId: string | null };
-type Tool = {
+export type ToolCtx = { data: CoachData; conversationId: string | null };
+export type Tool = {
 	spec: ToolSpec;
 	write?: boolean;
 	run: (args: Record<string, unknown>, ctx: ToolCtx) => unknown;
 };
 
-const fn = (
+export const fn = (
 	name: string,
 	description: string,
 	properties: Record<string, unknown> = {},
@@ -398,7 +402,7 @@ function search(args: { query?: string; group?: string }, { data }: ToolCtx) {
 
 // --- write tools (drafts) -----------------------------------------------------------------
 
-function propose(payload: unknown, rationale: unknown, ctx: ToolCtx) {
+export function propose(payload: unknown, rationale: unknown, ctx: ToolCtx) {
 	const parsed = draftPayload.safeParse(payload);
 	if (!parsed.success)
 		return {
@@ -409,6 +413,8 @@ function propose(payload: unknown, rationale: unknown, ctx: ToolCtx) {
 		payload: parsed.data as DraftPayload,
 		rationale: String(rationale ?? "").slice(0, 600),
 		conversationId: ctx.conversationId,
+		// Health drafts check against the week as of this turn.
+		...(ctx.data.health ? { ctx: validateCtx(undefined, ctx.data.now) } : {}),
 	});
 	return {
 		draftId: d.id,
@@ -434,7 +440,7 @@ const itemSchema = {
 	required: ["exerciseId", "sets", "repMin", "repMax", "targetRir"],
 	additionalProperties: false,
 };
-const rationale = {
+export const rationale = {
 	type: "string",
 	description: "One or two sentences for the user: why.",
 };
@@ -691,8 +697,13 @@ export const TOOLS: Record<string, Tool> = {
 
 export const TOOL_SPECS = Object.values(TOOLS).map((t) => t.spec);
 
-export function runTool(name: string, rawArgs: string, ctx: ToolCtx): unknown {
-	const tool = TOOLS[name];
+export function runTool(
+	name: string,
+	rawArgs: string,
+	ctx: ToolCtx,
+	tools: Record<string, Tool> = TOOLS,
+): unknown {
+	const tool = tools[name];
 	if (!tool) return { error: `Unknown tool ${name}` };
 	let args: Record<string, unknown>;
 	try {

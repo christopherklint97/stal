@@ -132,6 +132,124 @@ function runAnswer(p: RunPlan): string {
 	return lines.join("\n\n");
 }
 
+type Week = {
+	targets: { movementMinutes: number; strengthSessions: number };
+	done: { movementMinutes: number; strengthSessions: number };
+	nextUp: string | null;
+	queue: {
+		id: string;
+		kind: string;
+		what: string;
+		minutes: number;
+		day: string;
+		status: string;
+	}[];
+};
+
+const WHAT_SV: Record<string, string> = {
+	brisk_walk: "en rask promenad",
+	cycling: "en cykeltur",
+	swimming: "simning",
+	dancing: "dans",
+	hiking: "en vandring",
+	mobility: "rörlighet",
+};
+const WHAT_EN: Record<string, string> = {
+	brisk_walk: "a brisk walk",
+	cycling: "a bike ride",
+	mobility: "mobility",
+};
+const DAY_SV: Record<string, string> = {
+	Mon: "måndag",
+	Tue: "tisdag",
+	Wed: "onsdag",
+	Thu: "torsdag",
+	Fri: "fredag",
+	Sat: "lördag",
+	Sun: "söndag",
+};
+
+/** The Health & energy coach: plain, warm, from get_week / get_checkins. */
+function healthAnswer(
+	sv: boolean,
+	q: string,
+	names: string[],
+	last: Record<string, unknown>,
+): ChatResponse {
+	if (names.length === 0) {
+		if (/trött|energi|orkar|tired|energy|sleep|sömn/.test(q))
+			return call("get_checkins", { days: 7 });
+		return call("get_week");
+	}
+	const lastName = names.at(-1);
+	if (lastName === "get_checkins") {
+		const c = last as {
+			averages: { energy: number | null; sleep: number | null };
+			lowEnergyDaysLast14: number;
+		};
+		const e = c.averages.energy;
+		const first =
+			e == null
+				? sv
+					? "Tack för att du säger till. Gör gärna dagens incheckning, så kan planen ta hänsyn till hur du mår."
+					: "Thanks for telling me. Do today's check-in and the plan can take how you feel into account."
+				: sv
+					? `Din energi har legat på ungefär ${String(e).replace(".", ",")} av 5 den senaste veckan.`
+					: `Your energy has been around ${e} out of 5 this past week.`;
+		return say(
+			sv
+				? `${first} Låga dagar är helt okej: då kan du välja 10-minutersversionen, en lugn promenad eller vila, det som känns rätt.\n\nEn kort promenad i dagsljus brukar vara ett bra val för både energi och sömn.`
+				: `${first} Low days are fine: pick the 10-minute version, an easy walk or rest, whatever feels right.\n\nA short walk in daylight is often a good choice for both energy and sleep.`,
+		);
+	}
+	if (lastName === "propose_short_version")
+		return say(
+			sv
+				? "Jag har gjort ett utkast: nästa styrkepass blir 10-minutersversionen, fyra övningar två varv. Titta på det nedan och genomför det om det passar."
+				: "I've drafted it: the next strength session becomes the 10-minute version, four exercises, two rounds. Have a look below and apply it if it suits you.",
+		);
+	const w = last as Week;
+	const next = w.queue.find((i) => i.id === w.nextUp);
+	if (
+		/10 min|kort|short|ont om tid|busy/.test(q) &&
+		next?.kind === "strength" &&
+		!names.includes("propose_short_version")
+	)
+		return call("propose_short_version", {
+			itemId: next.id,
+			rationale: sv
+				? "En kort runda räknas också och håller igång vanan."
+				: "A short round still counts and keeps the habit going.",
+		});
+	const what = (i: Week["queue"][number]) =>
+		i.kind === "strength"
+			? sv
+				? `styrkepass ${i.what.replace("strength ", "")}`
+				: `strength ${i.what.replace("strength ", "")}`
+			: ((sv ? WHAT_SV : WHAT_EN)[i.what] ?? i.what.replace("_", " "));
+	const s = w.done.strengthSessions;
+	const lines = sv
+		? [
+				s > 0
+					? `Snyggt, ${s} av ${w.targets.strengthSessions} styrkepass är redan gjorda den här veckan, och ${w.done.movementMinutes} av ${w.targets.movementMinutes} rörelseminuter.`
+					: `Den här veckan siktar planen på ${w.targets.strengthSessions} korta styrkepass och ${w.targets.movementMinutes} rörelseminuter. Allt räknas, även korta promenader.`,
+				next
+					? `Härnäst: ${what(next)}, cirka ${next.minutes} minuter (förslagsvis ${DAY_SV[next.day] ?? next.day}).`
+					: "Allt i veckans lista är gjort. Vila gärna, eller ta en lugn promenad om du har lust.",
+				"Har du en trött dag kan du köra 10-minutersversionen i stället. Säg till om du vill flytta något.",
+			]
+		: [
+				s > 0
+					? `Nice, ${s} of ${w.targets.strengthSessions} strength sessions done this week, and ${w.done.movementMinutes} of ${w.targets.movementMinutes} movement minutes.`
+					: `This week the plan aims for ${w.targets.strengthSessions} short strength sessions and ${w.targets.movementMinutes} movement minutes. It all counts, short walks too.`,
+				next
+					? `Next up: ${what(next)}, about ${next.minutes} minutes (${next.day} suggested).`
+					: "Everything on this week's list is done. Rest, or take an easy walk if you feel like it.",
+				"On a tired day, the 10-minute version works too. Tell me if you'd like to move something.",
+			];
+	return say(lines.join("\n\n"));
+}
+
 export const fixtureChat: ChatFn = async (req) => {
 	if (req.json) {
 		const facts = JSON.parse(
@@ -165,6 +283,11 @@ export const fixtureChat: ChatFn = async (req) => {
 			: [],
 	);
 
+	const health = (req.tools ?? []).some((t) => t.function.name === "get_week");
+	if (health || names.includes("get_week") || names.includes("get_checkins")) {
+		const sv = /reply in Swedish/.test(text(req.messages[0]));
+		return healthAnswer(sv, q, names, tools.at(-1)?.body ?? {});
+	}
 	if (names.length === 0) {
 		if (/\b(run|runs|running|jog|knee|5k|10k|marathon)\b/.test(q))
 			return call("get_run_plan");

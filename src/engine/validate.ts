@@ -23,6 +23,12 @@
 // - Swaps stay within the same muscle group.
 import { type Group, MAX_SETS_PER_SLOT, type Phase } from "./comeback.ts";
 import { groupWeights } from "./groups.ts";
+import {
+	type HealthCtx,
+	type HealthDraftPayload,
+	isHealthDraft,
+	validateHealthDraft,
+} from "./health/drafts.ts";
 import { loadsSpine, type Region, regionCovers } from "./red-flags.ts";
 import type { RunnerAdd } from "./run/strength.ts";
 import {
@@ -119,7 +125,9 @@ export type DraftPayload =
 	| { kind: "days_per_week"; days: number }
 	/** Runner-strength accessories the engine adds to build weeks (run/strength.ts). */
 	| { kind: "runner_strength"; adds: RunnerAdd[] }
-	| RunDraftPayload;
+	| RunDraftPayload
+	/** Health & energy goal (health/drafts.ts). */
+	| HealthDraftPayload;
 
 export type DraftKind = DraftPayload["kind"];
 
@@ -149,6 +157,8 @@ export type ValidateCtx = {
 	painFlags: readonly { region: Region; level: "red" | "amber" }[];
 	/** The run plan's facts for running drafts; null without a run plan. */
 	run?: RunCtx | null;
+	/** The Health & energy week for health drafts; null for other goals. */
+	health?: HealthCtx | null;
 };
 
 /** One edit to one routine exercise, for the server to write. */
@@ -493,6 +503,8 @@ export function validateDraft(
 		payload.kind === "run_type"
 	)
 		return validateRunDraft(payload, ctx.run ?? null);
+	if (isHealthDraft(payload))
+		return validateHealthDraft(payload, ctx.health ?? null);
 
 	if (payload.kind === "new_routine") {
 		const name = payload.name.trim();

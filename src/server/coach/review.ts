@@ -14,6 +14,7 @@ import { tr } from "#/i18n/locale.ts";
 import { currentUser, mine, mineAnd, uid } from "../context.ts";
 import { activePainFlags, weeklyVolume } from "../engine.ts";
 import { coachFixtures } from "../env.ts";
+import { goalOf } from "../health.ts";
 import { runReview } from "../run/plan.ts";
 import { ungroundedNumbers } from "./agent.ts";
 import {
@@ -340,6 +341,8 @@ function localTime(now: number, tz: string): { weekday: number; hour: number } {
  */
 export async function maybeScheduledReview(now = Date.now()): Promise<boolean> {
 	if (!coachEnabled() || !coachSettings().weeklyReviewAuto) return false;
+	// The weekly review reads lifting numbers; the Health & energy week has its own Today view.
+	if (goalOf().goal === "health") return false;
 	const tz =
 		db
 			.select({ tz: sessions.tz })
