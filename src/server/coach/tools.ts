@@ -1,7 +1,9 @@
 // Coach tools. Read tools return summaries and engine numbers, never raw dumps (03 §2.3). Write
 // tools only create drafts: the engine validates them and the user applies or rejects them in
-// the app; the model can never change the plan itself.
-import { and, asc, gte, isNotNull, isNull } from "drizzle-orm";
+// the app; the model can never change the plan itself. Every tool reads only the current
+// user's data (src/server/context.ts), and drafts belong to the current user.
+import { asc, gte, isNotNull, isNull } from "drizzle-orm";
+
 import { z } from "zod";
 import { db } from "#/db/index.ts";
 import { sessions } from "#/db/schema/index.ts";
@@ -13,6 +15,7 @@ import { liftTrend, plateauCheck, projectE1rm } from "#/engine/trend.ts";
 import type { DraftPayload } from "#/engine/validate.ts";
 import type { EngineDto, ProgrammeDto } from "#/lib/api-types.ts";
 import { ctxFor, prescriptionFor } from "#/lib/workout.ts";
+import { mineAnd } from "../context.ts";
 import { createDraft, draftPayload } from "../drafts.ts";
 import {
 	engineState,
@@ -158,7 +161,8 @@ function history(args: { weeks?: number }, { data }: ToolCtx) {
 			.select({ id: sessions.id, title: sessions.title })
 			.from(sessions)
 			.where(
-				and(
+				mineAnd(
+					sessions,
 					isNull(sessions.deletedAt),
 					isNotNull(sessions.endedAt),
 					gte(sessions.startedAt, from),
@@ -335,7 +339,8 @@ function checkins(args: { days?: number }, { data }: ToolCtx) {
 		})
 		.from(sessions)
 		.where(
-			and(
+			mineAnd(
+				sessions,
 				isNull(sessions.deletedAt),
 				isNotNull(sessions.muscleFeedback),
 				gte(sessions.startedAt, data.now - days * DAY),

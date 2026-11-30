@@ -32,6 +32,7 @@ import {
 } from "./run/validate-run.ts";
 import type { LoadType } from "./settings.ts";
 import { DEFAULT_RIR, MAX_JUMP } from "./suggest.ts";
+import { groupName, num, regionName, tr } from "./text.ts";
 import { BOUNDS, MAJOR, type MuscleMap } from "./volume.ts";
 
 export const MAX_REPS = 30;
@@ -211,7 +212,10 @@ function checkItem(
 	if (!Number.isInteger(it.sets) || it.sets < 1 || it.sets > MAX_SETS_PER_SLOT)
 		v(
 			"sets_range",
-			`${ex.name}: sets must be 1–${MAX_SETS_PER_SLOT} per session.`,
+			tr({
+				en: `${ex.name}: sets must be 1–${MAX_SETS_PER_SLOT} per session.`,
+				sv: `${ex.name}: 1–${MAX_SETS_PER_SLOT} set per pass.`,
+			}),
 		);
 	if (
 		!Number.isInteger(it.repMin) ||
@@ -220,26 +224,47 @@ function checkItem(
 		it.repMax > MAX_REPS ||
 		it.repMin > it.repMax
 	)
-		v("reps_range", `${ex.name}: reps must be 1–${MAX_REPS} with min ≤ max.`);
+		v(
+			"reps_range",
+			tr({
+				en: `${ex.name}: reps must be 1–${MAX_REPS} with min ≤ max.`,
+				sv: `${ex.name}: reps ska vara 1–${MAX_REPS}, med min ≤ max.`,
+			}),
+		);
 	if (it.targetRir != null && it.targetRir < minRir(ex))
 		v(
 			"rir_floor",
-			`${ex.name}: keep at least ${minRir(ex)} rep${minRir(ex) === 1 ? "" : "s"} in reserve${SPINAL.test(ex.id) ? " on spine-loading lifts" : " on compound lifts"}.`,
+			tr({
+				en: `${ex.name}: keep at least ${minRir(ex)} rep${minRir(ex) === 1 ? "" : "s"} in reserve${SPINAL.test(ex.id) ? " on spine-loading lifts" : " on compound lifts"}.`,
+				sv: `${ex.name}: spara minst ${minRir(ex)} ${minRir(ex) === 1 ? "rep" : "reps"} kvar${SPINAL.test(ex.id) ? " i lyft som belastar ryggen" : " i basövningar"}.`,
+			}),
 		);
 	if (it.targetLoadKg != null) {
 		const last = ctx.lastTopKg(it.exerciseId);
 		if (last == null)
 			v(
 				"load_no_history",
-				`${ex.name}: no logged sets to base a fixed load on; leave the load to the engine.`,
+				tr({
+					en: `${ex.name}: no logged sets to base a fixed load on; leave the load to the engine.`,
+					sv: `${ex.name}: inga loggade set att basera en fast vikt på; låt motorn välja vikt.`,
+				}),
 			);
 		else if (it.targetLoadKg > last * (1 + MAX_JUMP) + 1e-9)
 			v(
 				"load_jump",
-				`${ex.name}: ${it.targetLoadKg} kg is more than ${Math.round(MAX_JUMP * 100)} % over the last top set (${last} kg).`,
+				tr({
+					en: `${ex.name}: ${it.targetLoadKg} kg is more than ${Math.round(MAX_JUMP * 100)} % over the last top set (${last} kg).`,
+					sv: `${ex.name}: ${num(it.targetLoadKg)} kg är mer än ${Math.round(MAX_JUMP * 100)} % över senaste toppsetet (${num(last)} kg).`,
+				}),
 			);
 		if (it.targetLoadKg <= 0 || it.targetLoadKg > 500)
-			v("load_range", `${ex.name}: load must be between 0 and 500 kg.`);
+			v(
+				"load_range",
+				tr({
+					en: `${ex.name}: load must be between 0 and 500 kg.`,
+					sv: `${ex.name}: vikten ska vara mellan 0 och 500 kg.`,
+				}),
+			);
 	}
 }
 
@@ -287,7 +312,10 @@ function checkVolume(
 					if (na > nb)
 						push(
 							"volume_ramp_in",
-							`${g}: ${na} direct sets in ramp-in week ${wa.week} is more than its planned ${nb}; the ramp-in stays as planned.`,
+							tr({
+								en: `${g}: ${na} direct sets in ramp-in week ${wa.week} is more than its planned ${nb}; the ramp-in stays as planned.`,
+								sv: `${groupName(g, true)}: ${num(na)} direkta set i upptrappningsvecka ${wa.week} är fler än planerade ${num(nb)}; upptrappningen följer planen.`,
+							}),
 						);
 					continue;
 				}
@@ -297,12 +325,18 @@ function checkVolume(
 				if (na > hi && na > nb)
 					push(
 						"volume_max",
-						`${g}: ${na} direct sets a week is over the ${hi}-set ceiling.`,
+						tr({
+							en: `${g}: ${na} direct sets a week is over the ${hi}-set ceiling.`,
+							sv: `${groupName(g, true)}: ${num(na)} direkta set i veckan är över taket på ${hi} set.`,
+						}),
 					);
 				if (na < lo && na < nb)
 					push(
 						"volume_min",
-						`${g}: ${na} direct sets a week is under the ${lo}-set floor.`,
+						tr({
+							en: `${g}: ${na} direct sets a week is under the ${lo}-set floor.`,
+							sv: `${groupName(g, true)}: ${num(na)} direkta set i veckan är under golvet på ${lo} set.`,
+						}),
 					);
 			}
 		}
@@ -314,7 +348,10 @@ function checkVolume(
 				if (n > MAX_SESSION_GROUP_SETS && n > (b[g] ?? 0))
 					push(
 						"session_volume",
-						`${g}: ${n} direct sets in one session is over ${MAX_SESSION_GROUP_SETS}; spread them over the week.`,
+						tr({
+							en: `${g}: ${n} direct sets in one session is over ${MAX_SESSION_GROUP_SETS}; spread them over the week.`,
+							sv: `${groupName(g, true)}: ${num(n)} direkta set i ett pass är över ${MAX_SESSION_GROUP_SETS}; sprid ut dem över veckan.`,
+						}),
 					);
 		}
 	}
@@ -416,7 +453,10 @@ export function validateDraft(
 		if (!ex) {
 			violations.push({
 				code: "unknown_exercise",
-				message: `Unknown exercise "${id}".`,
+				message: tr({
+					en: `Unknown exercise "${id}".`,
+					sv: `Okänd övning "${id}".`,
+				}),
 				exerciseId: id,
 			});
 			return null;
@@ -424,7 +464,10 @@ export function validateDraft(
 		if (ex.category && NOT_PLANNED.has(ex.category)) {
 			violations.push({
 				code: "not_strength",
-				message: `${ex.name} is ${ex.category}; only strength training can be planned for now.`,
+				message: tr({
+					en: `${ex.name} is ${ex.category}; only strength training can be planned for now.`,
+					sv: `${ex.name} är inte styrketräning (${ex.category}); bara styrkeövningar kan planeras än så länge.`,
+				}),
 				exerciseId: id,
 			});
 			return null;
@@ -433,7 +476,10 @@ export function validateDraft(
 		if (ex.archived && !inPlan) {
 			violations.push({
 				code: "archived_exercise",
-				message: `${ex.name} is archived.`,
+				message: tr({
+					en: `${ex.name} is archived.`,
+					sv: `${ex.name} är dold.`,
+				}),
 				exerciseId: id,
 			});
 			return null;
@@ -453,7 +499,10 @@ export function validateDraft(
 		if (name.length < 1 || name.length > 60)
 			violations.push({
 				code: "name",
-				message: "Routine name must be 1–60 characters.",
+				message: tr({
+					en: "Routine name must be 1–60 characters.",
+					sv: "Rutinens namn ska vara 1–60 tecken.",
+				}),
 			});
 		if (
 			payload.exercises.length < 1 ||
@@ -461,7 +510,10 @@ export function validateDraft(
 		)
 			violations.push({
 				code: "exercise_count",
-				message: `A routine needs 1–${MAX_ROUTINE_EXERCISES} exercises.`,
+				message: tr({
+					en: `A routine needs 1–${MAX_ROUTINE_EXERCISES} exercises.`,
+					sv: `En rutin behöver 1–${MAX_ROUTINE_EXERCISES} övningar.`,
+				}),
 			});
 		for (const it of payload.exercises) {
 			const ex = known(it.exerciseId);
@@ -473,8 +525,14 @@ export function validateDraft(
 					code: f.level === "red" ? "pain_red" : "pain_amber",
 					message:
 						f.level === "red"
-							? `${ex.name} trains your ${f.region}, which has an active pain flag. Get it checked first.`
-							: `${ex.name} trains your ${f.region}, which has an active pain flag; no added work there until it's cleared.`,
+							? tr({
+									en: `${ex.name} trains your ${f.region}, which has an active pain flag. Get it checked first.`,
+									sv: `${ex.name} belastar ${regionName(f.region)}, som har en aktiv smärtflagga. Låt någon kolla det först.`,
+								})
+							: tr({
+									en: `${ex.name} trains your ${f.region}, which has an active pain flag; no added work there until it's cleared.`,
+									sv: `${ex.name} belastar ${regionName(f.region)}, som har en aktiv smärtflagga; inget extra arbete där förrän den är borttagen.`,
+								}),
 					exerciseId: ex.id,
 				});
 			changes.push({
@@ -490,19 +548,27 @@ export function validateDraft(
 			if (n > MAX_SESSION_GROUP_SETS)
 				violations.push({
 					code: "session_volume",
-					message: `${g}: ${n} direct sets in one session is over ${MAX_SESSION_GROUP_SETS}.`,
+					message: tr({
+						en: `${g}: ${n} direct sets in one session is over ${MAX_SESSION_GROUP_SETS}.`,
+						sv: `${groupName(g, true)}: ${num(n)} direkta set i ett pass är över ${MAX_SESSION_GROUP_SETS}.`,
+					}),
 				});
 		if (ctx.plan?.deloadRecommended)
 			violations.push({
 				code: "deload_pending",
-				message:
-					"A deload is recommended right now; nothing adds work until it's done.",
+				message: tr({
+					en: "A deload is recommended right now; nothing adds work until it's done.",
+					sv: "En deload rekommenderas just nu; inget extra arbete läggs till förrän den är klar.",
+				}),
 			});
 		else if (
 			ctx.plan?.weeks.find((w) => w.week === ctx.plan?.currentWeek)?.deload
 		)
 			warnings.push(
-				"You're in a deload week: save this for after it, it isn't scheduled.",
+				tr({
+					en: "You're in a deload week: save this for after it, it isn't scheduled.",
+					sv: "Du är i en deloadvecka: spara det här till efteråt, det är inte inplanerat.",
+				}),
 			);
 		return done();
 	}
@@ -511,7 +577,10 @@ export function validateDraft(
 	if (!plan) {
 		violations.push({
 			code: "no_programme",
-			message: "There is no active programme to change.",
+			message: tr({
+				en: "There is no active programme to change.",
+				sv: "Det finns inget aktivt program att ändra.",
+			}),
 		});
 		return done();
 	}
@@ -520,7 +589,10 @@ export function validateDraft(
 		if (payload.adds.length === 0)
 			violations.push({
 				code: "no_change",
-				message: "The plan already trains everything running needs.",
+				message: tr({
+					en: "The plan already trains everything running needs.",
+					sv: "Planen tränar redan allt som löpningen behöver.",
+				}),
 			});
 		const after = addToPlan(plan, payload.adds);
 		const seen = new Set<string>();
@@ -533,25 +605,37 @@ export function validateDraft(
 			if (!w || !s)
 				violations.push({
 					code: "not_in_plan",
-					message: `Week ${a.week}: that session isn't in the remaining plan.`,
+					message: tr({
+						en: `Week ${a.week}: that session isn't in the remaining plan.`,
+						sv: `Vecka ${a.week}: det passet finns inte i resten av planen.`,
+					}),
 					exerciseId: ex.id,
 				});
 			else if (w.phase !== "build" || w.deload)
 				violations.push({
 					code: "not_build_week",
-					message: `Week ${a.week} is a ${w.deload ? "deload" : "ramp-in"} week and keeps its planned volume.`,
+					message: tr({
+						en: `Week ${a.week} is a ${w.deload ? "deload" : "ramp-in"} week and keeps its planned volume.`,
+						sv: `Vecka ${a.week} är en ${w.deload ? "deloadvecka" : "upptrappningsvecka"} och behåller sin planerade volym.`,
+					}),
 					exerciseId: ex.id,
 				});
 			else if (s.exercises.some((e) => e.exerciseId === ex.id))
 				violations.push({
 					code: "duplicate",
-					message: `${ex.name} is already in ${s.title} (week ${w.week}).`,
+					message: tr({
+						en: `${ex.name} is already in ${s.title} (week ${w.week}).`,
+						sv: `${ex.name} finns redan i ${s.title} (vecka ${w.week}).`,
+					}),
 					exerciseId: ex.id,
 				});
 			else if (s.exercises.length >= MAX_ROUTINE_EXERCISES)
 				violations.push({
 					code: "exercise_count",
-					message: `${s.title} (week ${w.week}) already has ${MAX_ROUTINE_EXERCISES} exercises.`,
+					message: tr({
+						en: `${s.title} (week ${w.week}) already has ${MAX_ROUTINE_EXERCISES} exercises.`,
+						sv: `${s.title} (vecka ${w.week}) har redan ${MAX_ROUTINE_EXERCISES} övningar.`,
+					}),
 					exerciseId: ex.id,
 				});
 			if (seen.has(ex.id)) continue;
@@ -560,7 +644,10 @@ export function validateDraft(
 			for (const f of flagsCovering(ex, ctx))
 				violations.push({
 					code: f.level === "red" ? "pain_red" : "pain_amber",
-					message: `${ex.name} trains your ${f.region}, which has an active pain flag; no added work there until it's cleared.`,
+					message: tr({
+						en: `${ex.name} trains your ${f.region}, which has an active pain flag; no added work there until it's cleared.`,
+						sv: `${ex.name} belastar ${regionName(f.region)}, som har en aktiv smärtflagga; inget extra arbete där förrän den är borttagen.`,
+					}),
 					exerciseId: ex.id,
 				});
 			changes.push({
@@ -574,12 +661,17 @@ export function validateDraft(
 		if (plan.deloadRecommended)
 			violations.push({
 				code: "deload_pending",
-				message:
-					"A deload is recommended right now; nothing adds work until it's done.",
+				message: tr({
+					en: "A deload is recommended right now; nothing adds work until it's done.",
+					sv: "En deload rekommenderas just nu; inget extra arbete läggs till förrän den är klar.",
+				}),
 			});
 		checkVolume(plan, after, ctx, violations);
 		warnings.push(
-			"Leg sets go up, so running holds its weekly time for the week they start (one at a time).",
+			tr({
+				en: "Leg sets go up, so running holds its weekly time for the week they start (one at a time).",
+				sv: "Benseten ökar, så löpningen håller sin veckotid den vecka de börjar (en i taget).",
+			}),
 		);
 		return done();
 	}
@@ -589,26 +681,40 @@ export function validateDraft(
 		if (!Number.isInteger(d) || d < 3 || d > 6)
 			violations.push({
 				code: "days_range",
-				message: "Programmes run 3–6 days a week.",
+				message: tr({
+					en: "Programmes run 3–6 days a week.",
+					sv: "Program går 3–6 dagar i veckan.",
+				}),
 			});
 		else if (d === plan.daysPerWeek)
 			violations.push({
 				code: "no_change",
-				message: `The plan already runs ${d} days a week.`,
+				message: tr({
+					en: `The plan already runs ${d} days a week.`,
+					sv: `Planen har redan ${d} dagar i veckan.`,
+				}),
 			});
 		const future = plan.weeks.filter((w) => w.week > plan.currentWeek);
 		if (future.length === 0)
 			violations.push({
 				code: "no_weeks_left",
-				message:
-					"No weeks left after this one; start the next block with the new day count instead.",
+				message: tr({
+					en: "No weeks left after this one; start the next block with the new day count instead.",
+					sv: "Inga veckor kvar efter den här; starta nästa block med det nya antalet dagar i stället.",
+				}),
 			});
 		else {
 			warnings.push(
-				`Applies from week ${plan.currentWeek + 1}; this week stays as planned and deload weeks stay where they are.`,
+				tr({
+					en: `Applies from week ${plan.currentWeek + 1}; this week stays as planned and deload weeks stay where they are.`,
+					sv: `Gäller från vecka ${plan.currentWeek + 1}; den här veckan följer planen och deloadveckor ligger kvar där de är.`,
+				}),
 			);
 			warnings.push(
-				"Earlier exercise changes to those weeks are replaced by the new split.",
+				tr({
+					en: "Earlier exercise changes to those weeks are replaced by the new split.",
+					sv: "Tidigare övningsändringar i de veckorna ersätts av det nya upplägget.",
+				}),
 			);
 		}
 		changes.push({
@@ -628,7 +734,10 @@ export function validateDraft(
 		if (from.id === to.id)
 			violations.push({
 				code: "no_change",
-				message: "That's the same exercise.",
+				message: tr({
+					en: "That's the same exercise.",
+					sv: "Det är samma övning.",
+				}),
 			});
 		const shared = directGroups(from).filter((g) =>
 			directGroups(to).includes(g),
@@ -636,7 +745,10 @@ export function validateDraft(
 		if (shared.length === 0)
 			violations.push({
 				code: "swap_group",
-				message: `${to.name} doesn't train the same muscle group as ${from.name}.`,
+				message: tr({
+					en: `${to.name} doesn't train the same muscle group as ${from.name}.`,
+					sv: `${to.name} tränar inte samma muskelgrupp som ${from.name}.`,
+				}),
 				exerciseId: to.id,
 			});
 		// More demanding: isolation → compound, or anything → spine-loading.
@@ -644,31 +756,46 @@ export function validateDraft(
 		if (harder && plan.deloadRecommended)
 			violations.push({
 				code: "deload_pending",
-				message: `A deload is recommended right now; ${to.name} is more demanding than ${from.name}, so it waits until the deload is done.`,
+				message: tr({
+					en: `A deload is recommended right now; ${to.name} is more demanding than ${from.name}, so it waits until the deload is done.`,
+					sv: `En deload rekommenderas just nu; ${to.name} är tyngre än ${from.name}, så bytet får vänta tills deloaden är klar.`,
+				}),
 				exerciseId: to.id,
 			});
 		for (const f of flagsCovering(to, ctx))
 			if (f.level === "red")
 				violations.push({
 					code: "pain_red",
-					message: `${to.name} trains your ${f.region}, which has an active pain flag.`,
+					message: tr({
+						en: `${to.name} trains your ${f.region}, which has an active pain flag.`,
+						sv: `${to.name} belastar ${regionName(f.region)}, som har en aktiv smärtflagga.`,
+					}),
 					exerciseId: to.id,
 				});
 			else if (harder)
 				violations.push({
 					code: "pain_amber",
-					message: `${to.name} trains your ${f.region}, which has an active pain flag, and is more demanding than ${from.name}; not until it's cleared.`,
+					message: tr({
+						en: `${to.name} trains your ${f.region}, which has an active pain flag, and is more demanding than ${from.name}; not until it's cleared.`,
+						sv: `${to.name} belastar ${regionName(f.region)}, som har en aktiv smärtflagga, och är tyngre än ${from.name}; inte förrän den är borttagen.`,
+					}),
 					exerciseId: to.id,
 				});
 			else
 				warnings.push(
-					`${to.name} trains your ${f.region}; you mentioned pain there recently.`,
+					tr({
+						en: `${to.name} trains your ${f.region}; you mentioned pain there recently.`,
+						sv: `${to.name} belastar ${regionName(f.region)}; du nämnde nyligen smärta där.`,
+					}),
 				);
 		const res = applyToPlan(plan, payload, ctx);
 		if (res.edits.length === 0)
 			violations.push({
 				code: "not_in_plan",
-				message: `${from.name} isn't in the remaining plan.`,
+				message: tr({
+					en: `${from.name} isn't in the remaining plan.`,
+					sv: `${from.name} finns inte i resten av planen.`,
+				}),
 				exerciseId: from.id,
 			});
 		for (const w of res.plan.weeks)
@@ -676,14 +803,22 @@ export function validateDraft(
 				if (s.exercises.filter((e) => e.exerciseId === to.id).length > 1)
 					violations.push({
 						code: "duplicate",
-						message: `${to.name} is already in ${s.title} (week ${w.week}).`,
+						message: tr({
+							en: `${to.name} is already in ${s.title} (week ${w.week}).`,
+							sv: `${to.name} finns redan i ${s.title} (vecka ${w.week}).`,
+						}),
 						exerciseId: to.id,
 					});
 		const rirRaised = res.edits.some(
 			(e) => e.after.targetRir !== e.before.targetRir,
 		);
 		if (rirRaised)
-			warnings.push(`${to.name} keeps at least ${minRir(to)} reps in reserve.`);
+			warnings.push(
+				tr({
+					en: `${to.name} keeps at least ${minRir(to)} reps in reserve.`,
+					sv: `${to.name} behåller minst ${minRir(to)} reps kvar.`,
+				}),
+			);
 		checkVolume(plan, res.plan, ctx, violations);
 		changes.push({
 			exerciseId: from.id,
@@ -702,18 +837,27 @@ export function validateDraft(
 	if (FIELDS.every((f) => c[f] === undefined))
 		violations.push({
 			code: "no_change",
-			message: "The draft changes nothing.",
+			message: tr({
+				en: "The draft changes nothing.",
+				sv: "Utkastet ändrar ingenting.",
+			}),
 		});
 	const res = applyToPlan(plan, payload, ctx);
 	if (res.edits.length === 0 && res.skippedDeloadSessions === 0)
 		violations.push({
 			code: "not_in_plan",
-			message: `${ex.name} isn't in the remaining plan.`,
+			message: tr({
+				en: `${ex.name} isn't in the remaining plan.`,
+				sv: `${ex.name} finns inte i resten av planen.`,
+			}),
 			exerciseId: ex.id,
 		});
 	if (res.skippedDeloadSessions > 0)
 		warnings.push(
-			`${res.skippedDeloadSessions} deload-week session${res.skippedDeloadSessions === 1 ? "" : "s"} keep${res.skippedDeloadSessions === 1 ? "s" : ""} the reduced plan.`,
+			tr({
+				en: `${res.skippedDeloadSessions} deload-week session${res.skippedDeloadSessions === 1 ? "" : "s"} keep${res.skippedDeloadSessions === 1 ? "s" : ""} the reduced plan.`,
+				sv: `${res.skippedDeloadSessions} pass i deloadveckor behåller den lättare planen.`,
+			}),
 		);
 	const checked = new Set<string>();
 	for (const e of res.edits) {
@@ -727,14 +871,19 @@ export function validateDraft(
 		if (plan.deloadRecommended)
 			violations.push({
 				code: "deload_pending",
-				message:
-					"A deload is recommended right now; nothing adds work until it's done.",
+				message: tr({
+					en: "A deload is recommended right now; nothing adds work until it's done.",
+					sv: "En deload rekommenderas just nu; inget extra arbete läggs till förrän den är klar.",
+				}),
 				exerciseId: ex.id,
 			});
 		for (const f of flagsCovering(ex, ctx))
 			violations.push({
 				code: f.level === "red" ? "pain_red" : "pain_amber",
-				message: `${ex.name} trains your ${f.region}, which has an active pain flag; no increases there until it's cleared.`,
+				message: tr({
+					en: `${ex.name} trains your ${f.region}, which has an active pain flag; no increases there until it's cleared.`,
+					sv: `${ex.name} belastar ${regionName(f.region)}, som har en aktiv smärtflagga; inga ökningar där förrän den är borttagen.`,
+				}),
 				exerciseId: ex.id,
 			});
 	}

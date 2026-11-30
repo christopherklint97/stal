@@ -4,6 +4,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Page } from "@playwright/test";
+import { signIn } from "./shots-login.ts";
 
 const BASE = process.env.BASE ?? "http://127.0.0.1:3297";
 const THEME = process.env.THEME === "light" ? "light" : "dark";
@@ -127,6 +128,7 @@ await context.addInitScript(
 );
 const page = await context.newPage();
 page.on("dialog", (d) => void d.accept());
+await signIn(page);
 const write = { headers: { origin: new URL(BASE).origin } };
 
 // 1. First start: no programme yet.
@@ -165,7 +167,11 @@ const ops = [
 		[45, [10, 10, 10]],
 	]),
 ];
-const res = await page.request.post("/api/sync", { ...write, data: { ops } });
+const me = (await (await page.request.get("/api/me")).json()) as { id: string };
+const res = await page.request.post("/api/sync", {
+	...write,
+	data: { ops, userId: me.id },
+});
 if (!res.ok()) throw new Error(`seed failed: ${res.status()}`);
 await page.reload();
 await page.getByRole("button", { name: "Start workout" }).waitFor();

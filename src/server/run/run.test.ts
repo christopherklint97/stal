@@ -11,6 +11,7 @@ import { healthMetrics, painFlags, runs } from "#/db/schema/index.ts";
 import { localDay } from "#/engine/run/days.ts";
 import { matchRun } from "#/engine/run/dedupe.ts";
 import type { RunDetailDto, RunDto, RunningDto } from "#/lib/api-types.ts";
+import { asUser, createTestUser, headersFor } from "#/test/users.ts";
 import { handleApi } from "../api.ts";
 import { env } from "../env.ts";
 import {
@@ -29,8 +30,12 @@ import {
 	syncGarmin,
 } from "./garmin.ts";
 
-const ORIGIN = "https://stal.example.ts.net";
-const call = async <T = unknown>(
+// The owner (the Garmin key is theirs) and a second account.
+const owner = createTestUser("run-owner", "owner");
+const member = createTestUser("run-member");
+
+const callAs = async <T = unknown>(
+	user: typeof owner,
 	method: string,
 	path: string,
 	data?: unknown,
@@ -38,7 +43,7 @@ const call = async <T = unknown>(
 	const res = await handleApi(
 		new Request(`http://127.0.0.1:3290${path}`, {
 			method,
-			headers: { origin: ORIGIN },
+			headers: headersFor(user),
 			body: data === undefined ? undefined : JSON.stringify(data),
 		}),
 	);
@@ -48,6 +53,8 @@ const call = async <T = unknown>(
 		res,
 	};
 };
+const call = <T = unknown>(method: string, path: string, data?: unknown) =>
+	callAs<T>(owner, method, path, data);
 
 const fixture = new Uint8Array(
 	readFileSync(join(import.meta.dir, "../../test/fixtures/synthetic-run.fit")),
@@ -109,7 +116,10 @@ type UploadResult = {
 	reason?: string;
 };
 
-async function upload(files: { name: string; data: Uint8Array }[]) {
+async function upload(
+	files: { name: string; data: Uint8Array }[],
+	user = owner,
+) {
 	const form = new FormData();
 	form.set("tz", "Europe/Stockholm");
 	for (const f of files)
@@ -117,7 +127,7 @@ async function upload(files: { name: string; data: Uint8Array }[]) {
 	const res = await handleApi(
 		new Request("http://127.0.0.1:3290/api/runs/upload", {
 			method: "POST",
-			headers: { origin: ORIGIN },
+			headers: headersFor(user),
 			body: form,
 		}),
 	);
@@ -315,7 +325,7 @@ describe("upload hardening", () => {
 		handleApi(
 			new Request("http://127.0.0.1:3290/api/runs/upload", {
 				method: "POST",
-				headers: { origin: ORIGIN, ...headers },
+				headers: headersFor(owner, headers),
 				body,
 			}),
 		);
@@ -417,10 +427,9 @@ describe("upload hardening", () => {
 		const streamed = await handleApi(
 			new Request("http://127.0.0.1:3290/api/runs/upload", {
 				method: "POST",
-				headers: {
-					origin: ORIGIN,
+				headers: headersFor(owner, {
 					"content-type": "multipart/form-data; boundary=x",
-				},
+				}),
 				body: stream,
 				duplex: "half",
 			} as RequestInit),
@@ -611,6 +620,67 @@ describe("runs API", () => {
 	});
 });
 
+describe("two users", () => {
+	test("runs, files, check-ins and plans are per user; another user's id is a plain 404", async () => {
+		const mine = await call<RunDto>("POST", "/api/runs", {
+			date: "2026-02-03T08:00",
+			tz: "Europe/Stockholm",
+			distanceKm: 3,
+			durationMin: 20,
+		});
+		expect(mine.status).toBe(200);
+		const missing = crypto.randomUUID();
+		const asMember = (method: string, path: string, data?: unknown) =>
+			callAs(member, method, path, data);
+		for (const [method, path, data] of [
+			["GET", "/api/runs/:id"],
+			["PATCH", "/api/runs/:id", { notes: "mine now" }],
+			["DELETE", "/api/runs/:id"],
+			["POST", "/api/runs/:id/checkin", { kind: "after_run", score: 8 }],
+			["GET", "/api/runs/:id/file"],
+		] as [string, string, unknown?][]) {
+			const theirs = await asMember(
+				method,
+				path.replace(":id", mine.data.id),
+				data,
+			);
+			const none = await asMember(method, path.replace(":id", missing), data);
+			expect([method, path, theirs.status]).toEqual([method, path, 404]);
+			expect(theirs.data).toEqual(none.data);
+		}
+		// Nothing of the owner's shows up in the member's lists or plan.
+		const list = await asMember("GET", "/api/runs");
+		expect(JSON.stringify(list.data)).not.toContain(mine.data.id);
+		const running = await asMember("GET", "/api/running");
+		expect((running.data as RunningDto).plan ?? null).toBeNull();
+		// The owner's run is untouched.
+		const still = await call<RunDetailDto>("GET", `/api/runs/${mine.data.id}`);
+		expect(still.data.notes).toBe("");
+		expect(still.data.checkins).toEqual([]);
+		await call("DELETE", `/api/runs/${mine.data.id}`);
+	});
+
+	test("FIT dedupe is per user: the same file is new for another account", async () => {
+		const a = await upload([{ name: "run.fit", data: fixture }]);
+		expect(a.data[0].status).toMatch(/created|duplicate/);
+		const b = await upload([{ name: "run.fit", data: fixture }], member);
+		expect(b.data[0]).toMatchObject({ status: "created" });
+		expect(b.data[0].runId).not.toBe(a.data[0].runId);
+		const again = await upload([{ name: "x.fit", data: fixture }], member);
+		expect(again.data[0]).toMatchObject({
+			status: "duplicate",
+			runId: b.data[0].runId,
+		});
+		const theirs = db
+			.select()
+			.from(runs)
+			.where(eq(runs.id, b.data[0].runId as string))
+			.get();
+		expect(theirs?.userId).toBe(member.id);
+		await callAs(member, "DELETE", `/api/runs/${b.data[0].runId}`);
+	});
+});
+
 describe("run plan API", () => {
 	test("setup needs the readiness checks; a too-early race is refused", async () => {
 		const today = new Date().toISOString().slice(0, 10);
@@ -669,6 +739,7 @@ describe("run plan API", () => {
 		const res = await handleApi(
 			new Request(
 				`http://127.0.0.1:3290/api/running/planned/${encodeURIComponent(run.key)}/workout.fit`,
+				{ headers: headersFor(owner) },
 			),
 		);
 		expect(res.status).toBe(200);
@@ -761,7 +832,7 @@ describe("Garmin Personal API adapter (fake network)", () => {
 				]);
 			return new Response(null, { status: 404 });
 		});
-		const status = await syncGarmin();
+		const status = await asUser(owner, () => syncGarmin());
 		console.error = origError;
 		expect(status.lastError).toBeNull();
 		expect(status.activities).toBe(1);
@@ -796,13 +867,63 @@ describe("Garmin Personal API adapter (fake network)", () => {
 		expect(localDay(start, "UTC")).toBeGreaterThan(0);
 	});
 
+	test("Garmin is the owner's: a member sees it as not configured, with none of the owner's data", async () => {
+		let fetched = 0;
+		setGarminFetch(async () => {
+			fetched++;
+			return new Response(null, { status: 500 });
+		});
+		const info = await callAs<{
+			status: { configured: boolean; activities: number; metrics: number };
+			health: { latest: unknown }[];
+		}>(member, "GET", "/api/garmin");
+		expect(info.status).toBe(200);
+		expect(info.data.status).toMatchObject({
+			configured: false,
+			lastAttemptAt: null,
+			lastSuccessAt: null,
+			activities: 0,
+			metrics: 0,
+		});
+		expect(info.data.health.every((h) => h.latest === null)).toBe(true);
+		const sync = await callAs<{ status: { configured: boolean } }>(
+			member,
+			"POST",
+			"/api/garmin/sync",
+		);
+		expect(sync.data.status.configured).toBe(false);
+		expect(fetched).toBe(0);
+		const coach = await callAs<{ garminData: boolean }>(
+			member,
+			"GET",
+			"/api/coach",
+		);
+		expect(coach.data.garminData).toBe(false);
+		// The imported run and metrics belong to the owner.
+		const run = db.select().from(runs).where(eq(runs.externalId, "42")).get();
+		expect(run?.userId).toBe(owner.id);
+		const metricOwners = new Set(
+			db
+				.select()
+				.from(healthMetrics)
+				.all()
+				.map((m) => m.userId),
+		);
+		expect([...metricOwners]).toEqual([owner.id]);
+		const own = await call<{ status: { configured: boolean } }>(
+			"GET",
+			"/api/garmin",
+		);
+		expect(own.data.status.configured).toBe(true);
+	});
+
 	test("a rejected key is reported without the key", async () => {
 		const key = (env as { GARMIN_API_KEY?: string }).GARMIN_API_KEY as string;
 		setGarminFetch(async () => new Response("nope", { status: 401 }));
 		const origError = console.error;
 		const logs: string[] = [];
 		console.error = (...a: unknown[]) => void logs.push(a.join(" "));
-		const s = await syncGarmin(Date.now() + 2 * 3_600_000);
+		const s = await asUser(owner, () => syncGarmin(Date.now() + 2 * 3_600_000));
 		console.error = origError;
 		expect(s.lastError).toMatch(/rejected the API key/);
 		expect(JSON.stringify(s)).not.toContain(key);
@@ -868,7 +989,7 @@ describe("Garmin Personal API adapter (fake network)", () => {
 					if (url.includes("/personal-api-key/token")) tokenUrls.push(url);
 					return (fake as NonNullable<typeof fake>)(url, init);
 				});
-				const status = await syncGarmin();
+				const status = await asUser(owner, () => syncGarmin());
 				expect([name, status.lastError]).toEqual([name, expect.any(String)]);
 				const sync = await call("POST", "/api/garmin/sync");
 				const get = await call("GET", "/api/garmin");

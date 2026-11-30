@@ -10,6 +10,7 @@
 //   in running (Dorn et al. 2012) [M, biomechanical]; 3×10–15 building up (02 §3.3) [W].
 // What's missing is added as normal routine exercises through a `runner_strength` draft, so
 // validate.ts checks it like any other plan change and the sets count in weekly volume.
+import { tr } from "../text.ts";
 import type { PlanItem, PlanSnapshot } from "../validate.ts";
 
 export type Exposure =
@@ -35,7 +36,9 @@ export const EXPOSURES: Record<
 	{ ids: readonly string[]; add: Omit<PlanItem, "id">; label: string }
 > = {
 	quad: {
-		label: "Quads",
+		get label() {
+			return tr({ en: "Quads", sv: "Framsida lår" });
+		},
 		ids: [
 			"Barbell_Squat",
 			"Front_Barbell_Squat",
@@ -54,7 +57,9 @@ export const EXPOSURES: Record<
 		},
 	},
 	hip_abduction: {
-		label: "Hip abduction",
+		get label() {
+			return tr({ en: "Hip abduction", sv: "Höftabduktion" });
+		},
 		ids: ["Thigh_Abductor", "Monster_Walk", "Side_Leg_Raises"],
 		add: {
 			exerciseId: "Thigh_Abductor",
@@ -66,7 +71,9 @@ export const EXPOSURES: Record<
 		},
 	},
 	hip_extension: {
-		label: "Hip extension",
+		get label() {
+			return tr({ en: "Hip extension", sv: "Höftextension" });
+		},
 		ids: [
 			"Barbell_Deadlift",
 			"Romanian_Deadlift",
@@ -84,7 +91,9 @@ export const EXPOSURES: Record<
 		},
 	},
 	calf_straight: {
-		label: "Calves, straight knee",
+		get label() {
+			return tr({ en: "Calves, straight knee", sv: "Vader, rakt knä" });
+		},
 		ids: [
 			"Standing_Calf_Raises",
 			"Calf_Press_On_The_Leg_Press_Machine",
@@ -104,7 +113,9 @@ export const EXPOSURES: Record<
 		},
 	},
 	calf_bent: {
-		label: "Calves, bent knee",
+		get label() {
+			return tr({ en: "Calves, bent knee", sv: "Vader, böjt knä" });
+		},
 		ids: [
 			"Seated_Calf_Raise",
 			"Barbell_Seated_Calf_Raise",

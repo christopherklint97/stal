@@ -21,6 +21,7 @@ import {
 	regionOfArea,
 } from "#/engine/run/pain-gate.ts";
 import type { RunCheckinDto, RunDetailDto, RunDto } from "#/lib/api-types.ts";
+import { mine, mineAnd, owned, uid } from "../context.ts";
 import { HttpError, json } from "../http.ts";
 import {
 	isZip,
@@ -40,18 +41,19 @@ export const MAX_FILES = 50;
 /** Uncompressed FIT bytes accepted from one request, across all files and zips. */
 export const MAX_UNPACKED_BYTES = ZIP_LIMITS.maxTotal;
 
-/** The owner's time zone: the latest logged session's or run's, else UTC. */
-export function ownerTz(): string {
+/** The current user's time zone: their latest logged session's or run's, else UTC. */
+export function userTz(): string {
 	const s = db
 		.select({ tz: sessions.tz, at: sessions.startedAt })
 		.from(sessions)
+		.where(mine(sessions))
 		.orderBy(desc(sessions.startedAt))
 		.limit(1)
 		.get();
 	const r = db
 		.select({ tz: runs.tz, at: runs.startedAt })
 		.from(runs)
-		.where(isNull(runs.deletedAt))
+		.where(mineAnd(runs, isNull(runs.deletedAt)))
 		.orderBy(desc(runs.startedAt))
 		.limit(1)
 		.get();
@@ -62,12 +64,12 @@ export function ownerTz(): string {
 }
 
 export const validTz = (tz: string | null | undefined): string => {
-	if (!tz) return ownerTz();
+	if (!tz) return userTz();
 	try {
 		new Intl.DateTimeFormat("en", { timeZone: tz });
 		return tz;
 	} catch {
-		return ownerTz();
+		return userTz();
 	}
 };
 
@@ -119,18 +121,19 @@ export function allRuns(): RunDto[] {
 	const rows = db
 		.select()
 		.from(runs)
-		.where(isNull(runs.deletedAt))
+		.where(mineAnd(runs, isNull(runs.deletedAt)))
 		.orderBy(runs.startedAt)
 		.all();
-	const checks = db.select().from(painCheckins).all();
+	const checks = db.select().from(painCheckins).where(mine(painCheckins)).all();
 	return rows.map((r) => toRunDto(r, checks));
 }
 
+/** One of the current user's runs; anyone else's id is a plain 404. */
 export function runRow(id: string): RunRow {
 	const r = db
 		.select()
 		.from(runs)
-		.where(and(eq(runs.id, id), isNull(runs.deletedAt)))
+		.where(and(owned(runs, id), isNull(runs.deletedAt)))
 		.get();
 	if (!r) throw new HttpError(404, "not found");
 	return r;
@@ -141,7 +144,7 @@ export function runDetail(id: string): Omit<RunDetailDto, "gate" | "spike"> {
 	const checks = db
 		.select()
 		.from(painCheckins)
-		.where(eq(painCheckins.runId, id))
+		.where(mineAnd(painCheckins, eq(painCheckins.runId, id)))
 		.all();
 	return {
 		...toRunDto(r, checks),
@@ -205,6 +208,7 @@ export function createManualRun(input: z.infer<typeof manualRunInput>): RunDto {
 		.insert(runs)
 		.values({
 			id: crypto.randomUUID(),
+			userId: uid(),
 			source: "manual",
 			startedAt,
 			tz,
@@ -254,17 +258,23 @@ export function updateRun(id: string, patch: z.infer<typeof runPatch>): RunDto {
 		if (patch.avgHr !== undefined) set.avgHr = patch.avgHr;
 		if (patch.avgCadence !== undefined) set.avgCadence = patch.avgCadence;
 	}
-	db.update(runs).set(set).where(eq(runs.id, id)).run();
+	db.update(runs).set(set).where(owned(runs, id)).run();
 	return toRunDto(runRow(id));
 }
 
 export function deleteRun(id: string): void {
 	runRow(id);
 	db.transaction((tx) => {
-		tx.update(runs).set({ deletedAt: Date.now() }).where(eq(runs.id, id)).run();
+		tx.update(runs).set({ deletedAt: Date.now() }).where(owned(runs, id)).run();
 		tx.update(painFlags)
 			.set({ clearedAt: Date.now() })
-			.where(and(eq(painFlags.note, flagNote(id)), isNull(painFlags.clearedAt)))
+			.where(
+				mineAnd(
+					painFlags,
+					eq(painFlags.note, flagNote(id)),
+					isNull(painFlags.clearedAt),
+				),
+			)
 			.run();
 	});
 }
@@ -283,7 +293,8 @@ function existingNear(startedAt: number): MatchRun[] {
 		.select()
 		.from(runs)
 		.where(
-			and(
+			mineAnd(
+				runs,
 				isNull(runs.deletedAt),
 				gte(runs.startedAt, startedAt - 2 * DAY),
 				lt(runs.startedAt, startedAt + 2 * DAY),
@@ -332,7 +343,7 @@ export function ingestRun(
 		if (Object.keys(set).length)
 			db.update(runs)
 				.set({ ...set, updatedAt: Date.now() })
-				.where(eq(runs.id, r.id))
+				.where(owned(runs, r.id))
 				.run();
 		return { status: "duplicate", runId: match.id };
 	}
@@ -355,7 +366,7 @@ export function ingestRun(
 		// The typed-in run keeps its id, RPE, notes and check-ins; the watch fills the numbers.
 		db.update(runs)
 			.set({ ...measured, source: opts.source })
-			.where(eq(runs.id, match.id))
+			.where(owned(runs, match.id))
 			.run();
 		return { status: "enriched", runId: match.id };
 	}
@@ -363,6 +374,7 @@ export function ingestRun(
 		.insert(runs)
 		.values({
 			id: crypto.randomUUID(),
+			userId: uid(),
 			source: opts.source,
 			tz: opts.tz,
 			title: opts.title ?? "",
@@ -380,7 +392,7 @@ const PARSE_REASON: Record<string, string> = {
 	not_running: "Not a running activity.",
 };
 
-/** Store one FIT file (deduped by content) and turn it into a run. */
+/** Store one FIT file (deduped by content, per user) and turn it into a run. */
 export function ingestFit(
 	name: string,
 	bytes: Uint8Array,
@@ -393,7 +405,7 @@ export function ingestFit(
 	const seen = db
 		.select()
 		.from(fitFiles)
-		.where(eq(fitFiles.sha256, sha256))
+		.where(mineAnd(fitFiles, eq(fitFiles.sha256, sha256)))
 		.get();
 	if (seen)
 		return {
@@ -416,6 +428,7 @@ export function ingestFit(
 		tx.insert(fitFiles)
 			.values({
 				id: fileId,
+				userId: uid(),
 				sha256,
 				filename: name.slice(0, 200),
 				size: bytes.byteLength,
@@ -441,7 +454,7 @@ export function ingestFit(
 		});
 		tx.update(fitFiles)
 			.set({ runId: res.runId })
-			.where(eq(fitFiles.id, fileId))
+			.where(owned(fitFiles, fileId))
 			.run();
 		return {
 			file: name,
@@ -576,7 +589,7 @@ export function runFile(id: string): { name: string; data: Uint8Array } {
 	const f = db
 		.select()
 		.from(fitFiles)
-		.where(eq(fitFiles.id, r.fitFileId))
+		.where(owned(fitFiles, r.fitFileId))
 		.get();
 	if (!f) throw new HttpError(404, "no file");
 	return { name: f.filename, data: new Uint8Array(f.data) };
@@ -601,6 +614,7 @@ export function saveCheckin(
 	db.insert(painCheckins)
 		.values({
 			id: crypto.randomUUID(),
+			userId: uid(),
 			runId,
 			kind: input.kind,
 			score: input.score,
@@ -639,7 +653,11 @@ export function syncGateFlag(
 	db.transaction((tx) => {
 		tx.delete(painFlags)
 			.where(
-				and(eq(painFlags.note, flagNote(runId)), isNull(painFlags.clearedAt)),
+				mineAnd(
+					painFlags,
+					eq(painFlags.note, flagNote(runId)),
+					isNull(painFlags.clearedAt),
+				),
 			)
 			.run();
 		if (gate !== "red" && gate !== "amber") return;
@@ -648,6 +666,7 @@ export function syncGateFlag(
 		tx.insert(painFlags)
 			.values({
 				id: crypto.randomUUID(),
+				userId: uid(),
 				region,
 				level: gate,
 				rule: "run_gate",

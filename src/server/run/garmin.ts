@@ -1,4 +1,6 @@
-// Garmin Connect Personal API (official, pull-only), for the owner's own data.
+// Garmin Connect Personal API (official, pull-only), for the owner's own data. The key in the
+// environment is the owner account's: syncs run as the owner, imported runs and metrics are the
+// owner's, and for every other account Garmin is simply not configured.
 //
 // Built against Garmin's published OpenAPI documentation for the Personal API and its official
 // sample client (github.com/garmin/connect-personal-api-python). Not yet verified against a live
@@ -13,13 +15,14 @@
 // The API key comes from the environment only and is never logged, stored or sent anywhere
 // except the token endpoint. Rate limits aren't published: syncs run at most hourly (nightly
 // by default) and stop on HTTP 429.
-import { and, count, eq, isNotNull, isNull } from "drizzle-orm";
+import { count, eq, isNotNull, isNull } from "drizzle-orm";
 import { db } from "#/db/index.ts";
-import { appSettings, healthMetrics, runs } from "#/db/schema/index.ts";
+import { healthMetrics, runs, userSettings } from "#/db/schema/index.ts";
 import { isoOf, localDay } from "#/engine/run/days.ts";
+import { mine, mineAnd, ownerUserId, uid } from "../context.ts";
 import { env } from "../env.ts";
 import { unzip } from "./fit.ts";
-import { type IngestResult, ingestFit, ingestRun, ownerTz } from "./runs.ts";
+import { type IngestResult, ingestFit, ingestRun, userTz } from "./runs.ts";
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -58,23 +61,31 @@ const EMPTY: Stored = {
 	verified: false,
 };
 
+/** Sync status, in the owner's `user_setting` row (only the owner ever syncs). */
 function stored(): Stored {
 	const r = db
 		.select()
-		.from(appSettings)
-		.where(eq(appSettings.key, STATUS_KEY))
+		.from(userSettings)
+		.where(mineAnd(userSettings, eq(userSettings.key, STATUS_KEY)))
 		.get();
 	return { ...EMPTY, ...((r?.value as Partial<Stored>) ?? {}) };
 }
 
 function store(s: Stored) {
-	db.insert(appSettings)
-		.values({ key: STATUS_KEY, value: s })
-		.onConflictDoUpdate({ target: appSettings.key, set: { value: s } })
+	db.insert(userSettings)
+		.values({ userId: uid(), key: STATUS_KEY, value: s })
+		.onConflictDoUpdate({
+			target: [userSettings.userId, userSettings.key],
+			set: { value: s },
+		})
 		.run();
 }
 
-export const garminConfigured = () => Boolean(env.GARMIN_API_KEY);
+/** The current user is the owner, whose Garmin account the environment's key belongs to. */
+const isOwner = () => uid() === ownerUserId();
+
+/** A key is set and it is the current user's (the owner's); everyone else has no Garmin. */
+export const garminConfigured = () => Boolean(env.GARMIN_API_KEY) && isOwner();
 
 /** Runs and health values from Garmin kept so far. */
 function totals(): { activities: number; metrics: number } {
@@ -82,13 +93,15 @@ function totals(): { activities: number; metrics: number } {
 		db
 			.select({ n: count() })
 			.from(runs)
-			.where(and(eq(runs.source, "garmin_api"), isNull(runs.deletedAt)))
+			.where(
+				mineAnd(runs, eq(runs.source, "garmin_api"), isNull(runs.deletedAt)),
+			)
 			.get()?.n ?? 0;
 	const metrics =
 		db
 			.select({ n: count() })
 			.from(healthMetrics)
-			.where(eq(healthMetrics.source, "garmin_api"))
+			.where(mineAnd(healthMetrics, eq(healthMetrics.source, "garmin_api")))
 			.get()?.n ?? 0;
 	return { activities, metrics };
 }
@@ -100,6 +113,8 @@ export function garminHasData(): boolean {
 }
 
 export function garminStatus(): GarminStatus {
+	// Not the owner: nothing about the owner's sync (or key) shows.
+	if (!isOwner()) return { configured: false, ...EMPTY, ...totals() };
 	return { configured: garminConfigured(), ...stored(), ...totals() };
 }
 
@@ -237,7 +252,7 @@ async function syncActivities(
 		db
 			.select({ id: runs.externalId })
 			.from(runs)
-			.where(isNotNull(runs.externalId))
+			.where(mineAnd(runs, isNotNull(runs.externalId)))
 			.all()
 			.map((r) => r.id),
 	);
@@ -419,9 +434,19 @@ async function syncHealth(from: string, to: string): Promise<number> {
 	);
 	for (const m of metrics)
 		db.insert(healthMetrics)
-			.values({ ...m, source: "garmin_api", updatedAt: Date.now() })
+			.values({
+				...m,
+				userId: uid(),
+				source: "garmin_api",
+				updatedAt: Date.now(),
+			})
 			.onConflictDoUpdate({
-				target: [healthMetrics.date, healthMetrics.kind, healthMetrics.source],
+				target: [
+					healthMetrics.userId,
+					healthMetrics.date,
+					healthMetrics.kind,
+					healthMetrics.source,
+				],
 				set: { value: m.value, updatedAt: Date.now() },
 			})
 			.run();
@@ -432,12 +457,12 @@ async function syncHealth(from: string, to: string): Promise<number> {
 
 let running: Promise<GarminStatus> | null = null;
 
-/** Pull new runs and health metrics since the last sync (overlapping two days). */
+/** Pull new runs and health metrics since the last sync (overlapping two days). Owner only. */
 export function syncGarmin(now = Date.now()): Promise<GarminStatus> {
 	if (!garminConfigured()) return Promise.resolve(garminStatus());
 	running ??= (async () => {
 		const s = stored();
-		const tz = ownerTz();
+		const tz = userTz();
 		const since = s.lastSuccessAt
 			? s.lastSuccessAt - OVERLAP_DAYS * DAY
 			: now - FIRST_SYNC_DAYS * DAY;
@@ -476,7 +501,7 @@ export function garminDue(now = Date.now()): boolean {
 	if (!garminConfigured()) return false;
 	const s = stored();
 	if (s.lastAttemptAt && now - s.lastAttemptAt < HOUR) return false;
-	const tz = ownerTz();
+	const tz = userTz();
 	const hour = Number(
 		new Intl.DateTimeFormat("en-GB", {
 			timeZone: tz,
@@ -495,8 +520,9 @@ export function healthSummary(days = 14): {
 	latest: { date: string; value: number } | null;
 	series: { date: string; value: number }[];
 }[] {
-	const rows = db.select().from(healthMetrics).all();
-	const cut = isoOf(localDay(Date.now(), ownerTz()) - days);
+	const rows = db.select().from(healthMetrics).where(mine(healthMetrics)).all();
+	const cut = isoOf(localDay(Date.now(), userTz()) - days);
+
 	const kinds = [
 		"resting_hr",
 		"hrv",

@@ -9,6 +9,9 @@
 //   id, so an "ok" for an older in-flight copy can't remove the newer row.
 // - Ops the server can never apply ("rejected") move to a dead-letter store, kept on the
 //   phone and shown in Settings, rather than being dropped.
+// - Every op carries the id of the account that made it. A batch is sent with that id and the
+//   server refuses it if the signed-in account is someone else (one phone, two accounts):
+//   one person's queued sets can never land in the other's log.
 import { uuidv7 } from "./ids.ts";
 import {
 	type OpKind,
@@ -18,7 +21,12 @@ import {
 	type SyncResponse,
 } from "./sync-ops.ts";
 
-export type QueuedOp = SyncOp & { seq: number; queuedAt: number };
+export type QueuedOp = SyncOp & {
+	seq: number;
+	queuedAt: number;
+	/** The account that made the change ("" for ops queued before accounts existed). */
+	userId: string;
+};
 export type DeadOp = QueuedOp & { error: string; failedAt: number };
 
 export interface OutboxStore {
@@ -28,9 +36,13 @@ export interface OutboxStore {
 	putDead(op: DeadOp): Promise<void>;
 	listDead(): Promise<DeadOp[]>;
 	removeDead(opId: string): Promise<void>;
+	clear(): Promise<void>;
 }
 
-export type Transport = (ops: SyncOp[]) => Promise<SyncResponse>;
+export type Transport = (
+	ops: SyncOp[],
+	userId: string,
+) => Promise<SyncResponse>;
 
 const keyOf = (kind: OpKind, rowId: string) => `${kind}:${rowId}`;
 
@@ -39,6 +51,8 @@ export class Outbox {
 	private chain: Promise<unknown> = Promise.resolve();
 	constructor(
 		private store: OutboxStore,
+		/** The signed-in account; changes are stamped with it. */
+		private userOf: () => string | null,
 		private now: () => number = Date.now,
 	) {}
 
@@ -49,10 +63,14 @@ export class Outbox {
 	}
 
 	enqueue(kind: OpKind, row: SyncOp["row"]): Promise<void> {
+		const userId = this.userOf();
+		if (!userId) return Promise.reject(new Error("not signed in"));
 		return this.locked(async () => {
 			const pending = await this.store.list();
 			const same = pending.find(
-				(p) => keyOf(p.kind, p.row.id) === keyOf(kind, row.id),
+				(p) =>
+					p.userId === userId &&
+					keyOf(p.kind, p.row.id) === keyOf(kind, row.id),
 			);
 			const seq =
 				same?.seq ?? pending.reduce((m, p) => Math.max(m, p.seq), 0) + 1;
@@ -63,6 +81,7 @@ export class Outbox {
 				row,
 				seq,
 				queuedAt: this.now(),
+				userId,
 			} as QueuedOp);
 		});
 	}
@@ -85,13 +104,18 @@ export class Outbox {
 		let sent = 0;
 		let rejected = 0;
 		for (;;) {
-			const batch = (await this.locked(() => this.sorted())).slice(
-				0,
-				SYNC_BATCH_MAX,
-			);
-			if (batch.length === 0) return { sent, rejected, left: 0 };
+			const queue = await this.locked(() => this.sorted());
+			if (queue.length === 0) return { sent, rejected, left: 0 };
+			// One account per batch: the first op's, then the ops after it with the same one.
+			const owner = (queue[0] as QueuedOp).userId;
+			const batch: QueuedOp[] = [];
+			for (const op of queue) {
+				if (op.userId !== owner || batch.length >= SYNC_BATCH_MAX) break;
+				batch.push(op);
+			}
 			const res = await send(
 				batch.map(({ opId, kind, row }) => ({ opId, kind, row }) as SyncOp),
+				owner,
 			);
 			const byId = new Map<string, OpResult>(
 				res.results.map((r) => [r.opId, r]),
@@ -128,6 +152,26 @@ export class Outbox {
 
 	dead(): Promise<DeadOp[]> {
 		return this.locked(() => this.store.listDead());
+	}
+
+	/** Forget every queued and dead op (logout, or another account signed in). */
+	clear(): Promise<void> {
+		return this.locked(() => this.store.clear());
+	}
+
+	/** Ops queued before accounts existed belong to the first account that signs in here. */
+	adopt(userId: string): Promise<number> {
+		return this.locked(async () => {
+			let n = 0;
+			for (const op of await this.store.list())
+				if (!op.userId) {
+					await this.store.put({ ...op, userId });
+					n++;
+				}
+			for (const op of await this.store.listDead())
+				if (!op.userId) await this.store.putDead({ ...op, userId });
+			return n;
+		});
 	}
 
 	/** Put dead ops back in the queue (e.g. after a server fix). */
@@ -172,5 +216,9 @@ export class MemoryStore implements OutboxStore {
 	}
 	async removeDead(opId: string) {
 		this.deadOps.delete(opId);
+	}
+	async clear() {
+		this.ops.clear();
+		this.deadOps.clear();
 	}
 }

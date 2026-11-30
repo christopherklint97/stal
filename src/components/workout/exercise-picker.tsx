@@ -2,7 +2,7 @@ import { Plus, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { format, useT } from "#/i18n/index.ts";
 import type { ExerciseSummary } from "#/lib/api-types.ts";
-import { useApp } from "#/lib/app-store.ts";
+import { NONE, useApp } from "#/lib/app-store.ts";
 import { CustomExerciseSheet } from "../custom-exercise.tsx";
 import { Button, Chip, inputClass, Sheet } from "../ui.tsx";
 
@@ -57,7 +57,7 @@ export function ExercisePicker({
 	onPick: (e: ExerciseSummary) => void;
 }) {
 	const t = useT();
-	const exercises = useApp((s) => s.boot?.exercises ?? []);
+	const exercises = useApp((s) => s.boot?.exercises ?? NONE);
 	const lastPerformance = useApp((s) => s.boot?.lastPerformance);
 	const [query, setQuery] = useState("");
 	const [filter, setFilter] = useState<string | null>(null);

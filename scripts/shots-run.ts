@@ -8,6 +8,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Page } from "@playwright/test";
 import { encodeActivity } from "../src/server/run/fit.ts";
+import { signIn } from "./shots-login.ts";
 
 const BASE = process.env.BASE ?? "http://127.0.0.1:3297";
 const THEME = process.env.THEME === "light" ? "light" : "dark";
@@ -156,6 +157,7 @@ await context.addInitScript(
 );
 const page = await context.newPage();
 page.on("dialog", (d) => void d.accept());
+await signIn(page);
 const write = { headers: { origin: new URL(BASE).origin } };
 const post = async (url: string, data: unknown) => {
 	const r = await page.request.post(url, { ...write, data });

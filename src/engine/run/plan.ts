@@ -27,6 +27,7 @@
 //   like the lifting plan).
 // - A lifting deload week runs easy only at 75 % (02 §8.4); a week that raises leg sets holds
 //   run volume (02 §3.2 rule 5, design choice).
+import { tr } from "../text.ts";
 import { type CapRun, capFor } from "./caps.ts";
 import { weekOf } from "./days.ts";
 import {
@@ -309,7 +310,10 @@ function reEnter(s: RunState, day: number) {
 	s.log.push({
 		day,
 		code: "re_entry",
-		text: `${RE_ENTRY_GAP_DAYS}+ days without a run: back into the walk-run ladder at step ${s.step + 1}.`,
+		text: tr({
+			en: `${RE_ENTRY_GAP_DAYS}+ days without a run: back into the walk-run ladder at step ${s.step + 1}.`,
+			sv: `${RE_ENTRY_GAP_DAYS}+ dagar utan löpning: tillbaka till gå-spring-stegen på steg ${s.step + 1}.`,
+		}),
 	});
 }
 
@@ -338,14 +342,20 @@ function applyRun(s: RunState, r: RunEvent) {
 			s.log.push({
 				day: r.day,
 				code: "red",
-				text: `Red pain check: ${RED_REST_DAYS} days off running, then back to ladder step ${s.step + 1}.`,
+				text: tr({
+					en: `Red pain check: ${RED_REST_DAYS} days off running, then back to ladder step ${s.step + 1}.`,
+					sv: `Röd smärtkontroll: ${RED_REST_DAYS} dagar utan löpning, sedan tillbaka till steg ${s.step + 1}.`,
+				}),
 			});
 		} else {
 			s.base = Math.max(MIN_RUN_MIN * 2, Math.round(s.base * RED_VOLUME_MULT));
 			s.log.push({
 				day: r.day,
 				code: "red",
-				text: `Red pain check: ${RED_REST_DAYS} days off running, then half the weekly time (${s.base} min).`,
+				text: tr({
+					en: `Red pain check: ${RED_REST_DAYS} days off running, then half the weekly time (${s.base} min).`,
+					sv: `Röd smärtkontroll: ${RED_REST_DAYS} dagar utan löpning, sedan halva veckotiden (${s.base} min).`,
+				}),
 			});
 		}
 		return;
@@ -359,7 +369,10 @@ function applyRun(s: RunState, r: RunEvent) {
 		s.log.push({
 			day: r.day,
 			code: "amber",
-			text: "Amber pain check: the plan holds and the next run is at least 30 % shorter.",
+			text: tr({
+				en: "Amber pain check: the plan holds and the next run is at least 30 % shorter.",
+				sv: "Gul smärtkontroll: planen står still och nästa löprunda blir minst 30 % kortare.",
+			}),
 		});
 		return;
 	}
@@ -381,14 +394,20 @@ function applyRun(s: RunState, r: RunEvent) {
 			s.log.push({
 				day: r.day,
 				code: "continuous",
-				text: "Walk-run ladder done: 30 minutes continuous. Weekly time now builds slowly.",
+				text: tr({
+					en: "Walk-run ladder done: 30 minutes continuous. Weekly time now builds slowly.",
+					sv: "Gå-spring-stegen klar: 30 minuter utan gångpauser. Veckotiden ökar nu långsamt.",
+				}),
 			});
 		} else {
 			s.step++;
 			s.log.push({
 				day: r.day,
 				code: "step_up",
-				text: `Two green sessions: up to ladder step ${s.step + 1}.`,
+				text: tr({
+					en: `Two green sessions: up to ladder step ${s.step + 1}.`,
+					sv: `Två gröna pass: upp till steg ${s.step + 1}.`,
+				}),
 			});
 		}
 	}
@@ -411,19 +430,28 @@ function endWeek(
 		return void s.log.push({
 			day,
 			code: "hold_pain",
-			text: "Held: a pain check this week wasn't green.",
+			text: tr({
+				en: "Held: a pain check this week wasn't green.",
+				sv: "Oförändrat: en smärtkontroll i veckan var inte grön.",
+			}),
 		});
 	if (input.legRaiseWeeks?.includes(week))
 		return void s.log.push({
 			day,
 			code: "hold_legs",
-			text: "Held: lifting added leg sets this week; never both at once.",
+			text: tr({
+				en: "Held: lifting added leg sets this week; never both at once.",
+				sv: "Oförändrat: styrkan fick fler benset i veckan; aldrig båda samtidigt.",
+			}),
 		});
 	if (actual < planned * 0.8)
 		return void s.log.push({
 			day,
 			code: "hold_missed",
-			text: "Held: the week's runs weren't all done.",
+			text: tr({
+				en: "Held: the week's runs weren't all done.",
+				sv: "Oförändrat: inte alla veckans löprundor blev gjorda.",
+			}),
 		});
 	const inc = s.base < 120 ? Math.max(0.1 * s.base, 10) : 0.1 * s.base;
 	const ceiling = ceilingFor(input.plan, s, week + 7);
@@ -432,7 +460,10 @@ function endWeek(
 		s.log.push({
 			day,
 			code: "build",
-			text: `Green week: weekly time ${s.base} → ${next} min.`,
+			text: tr({
+				en: `Green week: weekly time ${s.base} → ${next} min.`,
+				sv: `Grön vecka: veckotid ${s.base} → ${next} min.`,
+			}),
 		});
 		s.base = next;
 	}
@@ -869,7 +900,10 @@ export function weekRuns(input: WeekInput): {
 		const reasons: Reason[] = [];
 		if (ov?.type && ov.type !== spec.type) {
 			spec = specFor(ov.type, target, state);
-			reasons.push({ code: "override_type", text: "Run type changed." });
+			reasons.push({
+				code: "override_type",
+				text: tr({ en: "Run type changed.", sv: "Löptypen ändrad." }),
+			});
 		}
 		const day = ov?.day ?? null;
 		// A run without a day can go on the first open day: after a red-check rest, the day
@@ -884,14 +918,20 @@ export function weekRuns(input: WeekInput): {
 			status = "blocked";
 			reasons.push({
 				code: "red_rest",
-				text: "Rest from running after a red pain check.",
+				text: tr({
+					en: "Rest from running after a red pain check.",
+					sv: "Vila från löpning efter en röd smärtkontroll.",
+				}),
 			});
 		}
 		if (input.painFlag === "red") {
 			status = "blocked";
 			reasons.push({
 				code: "pain_flag",
-				text: "An active pain flag on the legs pauses running until it's cleared.",
+				text: tr({
+					en: "An active pain flag on the legs pauses running until it's cleared.",
+					sv: "En aktiv smärtflagga på benen pausar löpningen tills den är borttagen.",
+				}),
 			});
 		}
 		if (input.painFlag === "amber" || amberPending) {
@@ -904,7 +944,10 @@ export function weekRuns(input: WeekInput): {
 			spec = trimTo(spec, spec.minutes * AMBER_CUT, state.step);
 			reasons.push({
 				code: "amber_cut",
-				text: "At least 30 % shorter, easy and flat after an amber pain check.",
+				text: tr({
+					en: "At least 30 % shorter, easy and flat after an amber pain check.",
+					sv: "Minst 30 % kortare, lugnt och på plan mark efter en gul smärtkontroll.",
+				}),
 			});
 			cadenceCue = true;
 			amberPending = false;
@@ -915,12 +958,18 @@ export function weekRuns(input: WeekInput): {
 			spec = trimTo(spec, spec.minutes * LOW_READINESS_MULT, state.step);
 			reasons.push({
 				code: "readiness_low",
-				text: "Easy and 20 % shorter: low readiness today.",
+				text: tr({
+					en: "Easy and 20 % shorter: low readiness today.",
+					sv: "Lugnt och 20 % kortare: låg dagsform i dag.",
+				}),
 			});
 		}
 		if (ov?.minutes != null && ov.minutes < spec.minutes) {
 			spec = trimTo(spec, ov.minutes, state.step);
-			reasons.push({ code: "override_minutes", text: "Shortened." });
+			reasons.push({
+				code: "override_minutes",
+				text: tr({ en: "Shortened.", sv: "Förkortad." }),
+			});
 		}
 		// The single-run cap is applied last, so nothing above can lift a run past it.
 		const cap = capFor(input.runs, onDay);
@@ -933,8 +982,14 @@ export function weekRuns(input: WeekInput): {
 			reasons.push({
 				code: cap.allowance ? "first_run" : "spike_cap",
 				text: cap.allowance
-					? "No run in the last 30 days: kept to a first-session length."
-					: `Capped at +8 % over your longest run in 30 days (${Math.round(cap.reference?.minutes ?? 0)} min).`,
+					? tr({
+							en: "No run in the last 30 days: kept to a first-session length.",
+							sv: "Ingen löpning de senaste 30 dagarna: hålls till längden för ett första pass.",
+						})
+					: tr({
+							en: `Capped at +8 % over your longest run in 30 days (${Math.round(cap.reference?.minutes ?? 0)} min).`,
+							sv: `Max +8 % över din längsta runda de senaste 30 dagarna (${Math.round(cap.reference?.minutes ?? 0)} min).`,
+						}),
 			});
 		}
 		out.push({

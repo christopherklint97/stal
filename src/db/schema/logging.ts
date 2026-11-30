@@ -11,10 +11,12 @@ import {
 import { exercises } from "./catalogue.ts";
 import { createdAt, json, ms } from "./helpers.ts";
 import { programmes, routines } from "./planning.ts";
+import { userId } from "./users.ts";
 
 export const sessions = sqliteTable(
 	"session",
 	{
+		userId: userId(),
 		id: text("id").primaryKey(),
 		/** The routine or planned session it was started from (planned-vs-actual). */
 		routineId: text("routine_id").references(() => routines.id, {
@@ -50,12 +52,16 @@ export const sessions = sqliteTable(
 		deletedAt: ms("deleted_at"),
 		createdAt: createdAt(),
 	},
-	(t) => [index("session_started_idx").on(t.startedAt)],
+	(t) => [
+		index("session_started_idx").on(t.startedAt),
+		index("session_user_started_idx").on(t.userId, t.startedAt),
+	],
 );
 
 export const sessionExercises = sqliteTable(
 	"session_exercise",
 	{
+		userId: userId(),
 		id: text("id").primaryKey(),
 		sessionId: text("session_id")
 			.notNull()
@@ -88,6 +94,7 @@ export const sessionExercises = sqliteTable(
 export const setLogs = sqliteTable(
 	"set_log",
 	{
+		userId: userId(),
 		id: text("id").primaryKey(),
 		sessionId: text("session_id")
 			.notNull()
@@ -119,6 +126,11 @@ export const setLogs = sqliteTable(
 	(t) => [
 		index("set_log_session_idx").on(t.sessionId),
 		index("set_log_exercise_idx").on(t.exerciseId, t.completedAt),
+		index("set_log_user_exercise_idx").on(
+			t.userId,
+			t.exerciseId,
+			t.completedAt,
+		),
 	],
 );
 
@@ -126,6 +138,7 @@ export const setLogs = sqliteTable(
 export const personalRecords = sqliteTable(
 	"personal_record",
 	{
+		userId: userId(),
 		id: text("id").primaryKey(),
 		exerciseId: text("exercise_id")
 			.notNull()
@@ -142,5 +155,8 @@ export const personalRecords = sqliteTable(
 		sessionId: text("session_id").notNull(),
 		achievedAt: integer("achieved_at").notNull(),
 	},
-	(t) => [index("personal_record_exercise_idx").on(t.exerciseId, t.kind)],
+	(t) => [
+		index("personal_record_exercise_idx").on(t.exerciseId, t.kind),
+		index("personal_record_user_idx").on(t.userId, t.exerciseId),
+	],
 );

@@ -1,7 +1,8 @@
 # Stål
 
-A self-hosted strength log for one person. It runs as an iPhone home-screen app (PWA), is served
-from a small home server (a Raspberry Pi 5 is plenty) and is reachable only over Tailscale.
+A self-hosted strength log for a handful of people (each with their own data). It runs as an
+iPhone home-screen app (PWA), is served from a small home server (a Raspberry Pi 5 is plenty)
+behind a Cloudflare tunnel, and speaks English and Swedish.
 
 - **Fast logging:** last time's numbers pre-filled as ghost values, one tap to complete a set,
   one tap to add one. Set types (warm-up, working, drop, AMRAP, failure), optional RPE or RIR,
@@ -38,9 +39,13 @@ from a small home server (a Raspberry Pi 5 is plenty) and is reachable only over
   the 24 hours before heavy legs, warnings when a move clashes, runner-strength exercises added
   to the lifting plan and counted in its volume, running minutes shown next to leg sets.
 - **Runs in, workouts out:** FIT upload (several files or a zip), manual entry, or Garmin's
-  official Personal API (optional, pull-only). Each planned run downloads as a structured FIT
+  official Personal API (optional, pull-only, the owner account only). Each planned run downloads as a structured FIT
   workout for the watch (copy it to `GARMIN/NewFiles` over USB).
 - **Your data:** JSON and CSV export, nightly SQLite backups.
+- **Accounts and languages:** username and password, no sign-up (accounts are made on the
+  server). Each account's training, settings, coach chats and budget are its own; the exercise
+  library is shared. English or Swedish per account (default: the browser's), including the
+  engine's reasons and the coach's replies.
 
 ## Stack
 
@@ -52,11 +57,10 @@ Workbox. Tests with `bun test`, lint and format with Biome.
 ```sh
 bun install
 bun run db:migrate
-DEV_LOGIN=dev@example.com bun run dev   # http://127.0.0.1:3290
+bun scripts/user.ts rename owner dev    # claim the owner account
+bun scripts/user.ts passwd dev          # asks for a password (no echo)
+bun run dev                             # http://127.0.0.1:3290
 ```
-
-Without Tailscale in front, `DEV_LOGIN` stands in for the identity header (development only;
-it is ignored in production).
 
 ```sh
 bun run check       # Biome
@@ -76,6 +80,7 @@ Screenshots at iPhone size, light and dark:
 
 ```sh
 ./scripts/shots.sh <out-dir>                                              # logging screens
+SHOTS_SCRIPT=scripts/shots-multiuser.ts COACH_FIXTURES=1 ./scripts/shots.sh <out-dir>  # sign-in, Swedish
 SHOTS_SCRIPT=scripts/shots-engine.ts COACH_FIXTURES=1 ./scripts/shots.sh <out-dir>  # engine and coach
 GARMIN_API_KEY=shots-fake-key GARMIN_API_BASE_URL=http://127.0.0.1:3298 \
   SHOTS_SCRIPT=scripts/shots-run.ts COACH_FIXTURES=1 ./scripts/shots.sh <out-dir>  # running
@@ -84,27 +89,72 @@ GARMIN_API_KEY=shots-fake-key GARMIN_API_BASE_URL=http://127.0.0.1:3298 \
 The running screenshots use synthetic FIT files and a local fake of the Garmin API on port 3298;
 no real account or personal data.
 
+## Accounts
+
+There is no sign-up page and no admin screen. Accounts are managed on the server with
+`scripts/user.ts` (inside the container in production: `docker compose exec app bun
+scripts/user.ts …`):
+
+```sh
+bun scripts/user.ts list
+bun scripts/user.ts rename owner <you>             # claim the owner account (first time)
+bun scripts/user.ts passwd <you>                   # set or reset a password; signs out everywhere
+bun scripts/user.ts create <name> --name "Name"    # another account (role member)
+bun scripts/user.ts signout <name>                 # end every session of an account
+```
+
+Passwords are read from the terminal without echo (or one line from stdin when piped), never
+from arguments. The database migration that introduced accounts creates a placeholder owner,
+username `owner`, with no password (nobody can sign in as it) and gives it all existing data.
+The first account is the owner (admin): `create` refuses to run until the owner is claimed.
+Only the owner account gets Garmin sync (see below).
+
 ## Security
 
-The app has no passwords. Tailscale Serve is the only way in, and it adds a
-`Tailscale-User-Login` header naming the tailnet user. The app:
-
-- accepts a request only if that header matches `OWNER_LOGIN` (case-insensitive); everything
-  else gets 401, except `GET /api/health`;
-- requires a same-origin `Origin` (and `Sec-Fetch-Site`, when sent) on every write, against
-  `PUBLIC_URL`;
-- binds to `127.0.0.1` only.
-
-**Header spoofing.** Any process on the server that can reach the app's port could send the
-header itself. With `AUTH_TRANSPORT=socket` (the default in `.env.example`) the header is
-trusted only on requests that arrive through the Unix socket `run/stal.sock`: the socket is
-mode 0600 and owned by root, so only root (which `tailscaled` runs as) can connect, and the
-socket listener adds a per-process secret the app checks. On the TCP port the app then answers
-only `/api/health` and static files. Residual risk: a process running as root on the host can still connect;
-at that point it could read the database anyway.
-
-Static files (the built JavaScript, CSS, icons) are served without the identity check. They
-contain no data.
+- **Sign-in:** username and password, hashed with scrypt (N=2^15, r=8, p=1, per-password salt).
+  Unknown user, wrong password and an account without a password all take the same time and get
+  the same message. Passwords are never logged.
+- **Sessions:** a random 256-bit token in a cookie (`__Host-` prefixed, `HttpOnly`, `Secure`,
+  `SameSite=Lax`, 90 days, renewed at most once a day while in use). The server stores only the
+  token's SHA-256, so sessions can be revoked: signing out ends this one, a password change ends
+  all others, `scripts/user.ts passwd` and `signout` end all.
+- **Rate limits:** sign-in attempts are counted before the password is checked, per client
+  address (10 per 15 minutes) and per username (10 per 15 minutes, so spreading guesses over
+  addresses does not help); past either limit even a correct password is refused until the
+  window passes. The username limit does not apply from an address that user has signed in from
+  in the last 90 days (stored as a hash of user and address), so someone guessing a username
+  can't lock its owner out. Past 100 attempts an hour overall, every attempt is slowed down
+  rather than refused. At most two password checks run at once (scrypt takes 32 MiB each); more
+  get an immediate 429. A tripped limit is logged once with the address and username. The client
+  address is `CF-Connecting-IP` only when the connection comes from loopback (the Cloudflare
+  tunnel); otherwise the TCP peer, and without one sign-in is refused (503). The counters are in
+  memory: a restart clears them. Changing the password in Settings has its own limit (5 wrong
+  current passwords per 15 minutes).
+- **Default deny:** everything needs a session except the sign-in page, `GET /api/health` and
+  static build files (JavaScript, CSS, icons; they contain no data). Pages redirect to the
+  sign-in page, API calls get 401.
+- **Cross-site requests:** every write must carry an `Origin` equal to `PUBLIC_URL` (and
+  `Sec-Fetch-Site: same-origin` when sent), the sign-in form included.
+- **Headers:** a Content-Security-Policy that allows scripts only from the app itself plus the
+  inline scripts carrying the page's per-response nonce (the router's own and the shell's two
+  boot scripts; anything injected lacks it), no `eval`, `frame-ancestors 'none'`, HSTS (with https),
+  `Referrer-Policy: same-origin`, `X-Content-Type-Options: nosniff`.
+- **Data isolation:** every personal table carries `user_id`, and every query goes through a
+  per-request user context (`src/server/context.ts`); background jobs run as each user in turn.
+  Ids that belong to someone else answer exactly like ids that don't exist. A test calls every
+  API route as one user against another user's ids (`src/server/isolation.test.ts`).
+- **Shared phones:** the offline copy (IndexedDB), the write queue and the service worker's
+  cached API responses are per account. Signing out wipes them, and so does signing in as
+  someone else. Queued writes carry the account they were made under, and the server refuses
+  them (409) for any other account.
+- **Coach budget:** each account has its own monthly cap (`COACH_MONTHLY_CAP_USD` by default),
+  inside a cap for all accounts together (`COACH_GLOBAL_MONTHLY_CAP_USD`).
+- **Garmin:** the server holds a single Garmin Personal API key in the environment
+  (`GARMIN_API_KEY`), and it belongs to the owner account: only the owner's runs and health
+  metrics are synced. Other accounts upload FIT files. The key is never stored in the database
+  or returned by the API. (Per-user keys would need encrypted storage; with one Garmin user
+  that is complexity without a benefit.)
+- The app listens on `127.0.0.1` only.
 
 ## Deploy
 
@@ -115,17 +165,20 @@ runs images.
 One-time setup on the server:
 
 1. Clone the repository and `docker login ghcr.io` (a token with `read:packages`).
-2. `./scripts/setup-env.sh`: writes `.env.production` (mode 600) with `PUBLIC_URL`,
-   `OWNER_LOGIN`, `AUTH_TRANSPORT=socket` and a generated VAPID key pair.
-3. `./scripts/deploy.sh --wait`
-4. Point Tailscale Serve at the socket (pick any free HTTPS port):
+2. `./scripts/setup-env.sh`: writes `.env.production` (mode 600) with `PUBLIC_URL` and a
+   generated VAPID key pair.
+3. `./scripts/deploy.sh --wait`. The container uses the host network and listens on
+   `127.0.0.1:3290`, so the tunnel's connections arrive from loopback.
+4. Create the accounts (see Accounts).
+5. Route a hostname to it in the Cloudflare tunnel's ingress (before the catch-all rule):
 
-   ```sh
-   sudo tailscale serve --bg --https=8449 unix:$PWD/run/stal.sock
+   ```yaml
+   - hostname: stal.example.com
+     service: http://127.0.0.1:3290
    ```
 
-   `PUBLIC_URL` must be the resulting `https://<machine>.<tailnet>.ts.net:8449`.
-5. On the iPhone: open that URL in Safari, Share, Add to Home Screen. Turn on rest
+   `PUBLIC_URL` must be `https://` plus that hostname.
+6. On the iPhone: open that URL in Safari, sign in, Share, Add to Home Screen. Turn on rest
    notifications under Settings in the installed app.
 
 Later deploys: `./scripts/deploy.sh --wait`. It snapshots the database when the new image

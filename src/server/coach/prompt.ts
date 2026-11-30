@@ -1,9 +1,16 @@
 // The coach's instructions. The engine computes, the model explains (03 §2): numbers come from
 // tools, plan changes go through drafts, health questions get the non-diagnostic stance (02 §7).
+//
+// Prompt caching: the system prompt is two parts. The first (RULES) is static and identical for
+// every user, and carries the cache breakpoint (client.ts withPromptCache); everything about the
+// user (language, date, programme, pain flags) is in the second part, after the breakpoint.
 import type { RedFlagResult } from "#/engine/red-flags.ts";
+import type { Locale } from "#/i18n/locale.ts";
+import { currentUser } from "../context.ts";
+import type { TextPart } from "./client.ts";
 import type { CoachData } from "./tools.ts";
 
-const RULES = `You are the coach inside Stål, a strength-first training app for one person: lifting is the main thing, and running is coming back slowly after knee trouble (cleared by a physio). Be brief, plain and specific: short paragraphs or a few bullets, kg and km units, no hype.
+const RULES = `You are the coach inside Stål, a strength-first training app: lifting is the main thing, and running is built up slowly and carefully (often after a layoff or old knee trouble). Be brief, plain and specific: short paragraphs or a few bullets, kg and km units, no hype.
 
 How you work:
 - Numbers (weights, e1RM, sets, trends, projections) must come from your tools. Call a tool before quoting any number; never estimate or invent one. If a tool doesn't have it, say you don't know.
@@ -24,12 +31,23 @@ Safety (non-negotiable):
 - Normal muscle soreness after a layoff is expected; reassure, don't alarm.
 - No supplement, drug or diet prescriptions.`;
 
-export function systemPrompt(data: CoachData, flags?: RedFlagResult): string {
+/** How to answer in the user's language (personal part of the prompt). */
+export function languageRule(locale: Locale): string {
+	return locale === "sv"
+		? "Language: reply in Swedish, in natural, everyday Swedish gym and running language (knäböj, marklyft, bänkpress, militärpress, pass, avlastningsvecka, återhämtning, intervaller, distanspass). Keep set, reps, RPE, RIR and e1RM as they are. Tool results are in English: translate what you quote, but keep every number, unit, date and exercise id exactly as given."
+		: "Language: reply in English.";
+}
+
+/** The system prompt as [static rules, personal context]; see the header on caching. */
+export function systemPrompt(
+	data: CoachData,
+	flags?: RedFlagResult,
+	locale: Locale = currentUser().locale,
+): TextPart[] {
 	const p = data.programme;
 	const week = p?.weeks.find((w) => w.week === p.currentWeek);
 	const lines = [
-		RULES,
-		"",
+		languageRule(locale),
 		`Today: ${new Date(data.now).toISOString().slice(0, 10)}.`,
 		p
 			? `Programme: ${p.name}, ${p.daysPerWeek} days a week, week ${p.currentWeek ?? "done"} of ${p.weeks.at(-1)?.week ?? "?"}${week ? ` (${week.reactiveDeload ? "reactive deload" : week.phase.replace("_", "-")})` : ""}.`
@@ -47,5 +65,8 @@ export function systemPrompt(data: CoachData, flags?: RedFlagResult): string {
 		lines.push(
 			`The user just mentioned pain (${flags.regions.map((r) => r.region).join(", ")}). Acknowledge it, avoid suggesting more load there, and say to get it checked by a doctor or physiotherapist if it is sharp, persists or gets worse.`,
 		);
-	return lines.join("\n");
+	return [
+		{ type: "text", text: RULES },
+		{ type: "text", text: lines.join("\n") },
+	];
 }

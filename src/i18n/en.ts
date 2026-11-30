@@ -1,8 +1,10 @@
 // English UI strings. Placeholders: {name}; plurals: {n|one|other} where "#" is the number.
+import { account } from "./en-account.ts";
 import { run } from "./en-run.ts";
 
 export const en = {
 	run,
+	account,
 	common: {
 		errorTitle: "Something went wrong",
 		backToToday: "Back to Today",
@@ -144,6 +146,14 @@ export const en = {
 		drop: "Drop set",
 		amrap: "AMRAP",
 		failure: "To failure",
+	},
+	/** One-letter set badges; working sets show their number instead. */
+	setTypeShort: {
+		warmup: "W",
+		working: "",
+		drop: "D",
+		amrap: "A",
+		failure: "F",
 	},
 	workout: {
 		noneTitle: "No workout running",
@@ -460,6 +470,7 @@ export const en = {
 			run_type: "Change a run",
 		},
 		changes: "What changes",
+		to: "to",
 		sessions: "{n|1 session|# sessions}",
 		field: {
 			sets: "Sets",

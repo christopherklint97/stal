@@ -22,6 +22,20 @@
       "when": 1796027532510,
       "tag": "0002_phase3_running",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796032130786,
+      "tag": "0003_multi_user",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796063419356,
+      "tag": "0004_login_known_ip",
+      "breakpoints": true
     }
   ]
 }

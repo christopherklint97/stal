@@ -3,6 +3,7 @@ import {
 	HeadContent,
 	Outlet,
 	Scripts,
+	useRouter,
 } from "@tanstack/react-router";
 import { type ReactNode, useEffect } from "react";
 import { Toaster } from "sonner";
@@ -62,16 +63,22 @@ function RootComponent() {
 }
 
 function RootDocument({ children }: { children: ReactNode }) {
+	// The page's CSP allows only inline scripts with this nonce (set on the server).
+	const nonce = useRouter().options.ssr?.nonce;
 	return (
 		<html lang="en" className="dark" suppressHydrationWarning>
 			<head>
 				<script
+					nonce={nonce}
 					// biome-ignore lint/security/noDangerouslySetInnerHtml: static stale-asset recovery script
 					dangerouslySetInnerHTML={{ __html: staleAssetRecoveryScript }}
 				/>
 				<HeadContent />
-				{/* biome-ignore lint/security/noDangerouslySetInnerHtml: static theme boot script */}
-				<script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
+				<script
+					nonce={nonce}
+					// biome-ignore lint/security/noDangerouslySetInnerHtml: static theme boot script
+					dangerouslySetInnerHTML={{ __html: themeBootScript }}
+				/>
 			</head>
 			<body>
 				{children}

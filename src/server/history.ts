@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, lt } from "drizzle-orm";
+import { asc, desc, eq, inArray, isNull, lt } from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import {
 	exercises,
@@ -20,6 +20,7 @@ import type {
 	SessionDetail,
 } from "#/lib/api-types.ts";
 import type { EntryRow, SessionRow, SetRow, SetType } from "#/lib/sync-ops.ts";
+import { mineAnd, owned } from "./context.ts";
 import { HttpError } from "./http.ts";
 import { countedSets } from "./records.ts";
 
@@ -77,34 +78,40 @@ export function activeSession(): ActiveSession | null {
 	const s = db
 		.select()
 		.from(sessions)
-		.where(and(isNull(sessions.endedAt), isNull(sessions.deletedAt)))
+		.where(
+			mineAnd(sessions, isNull(sessions.endedAt), isNull(sessions.deletedAt)),
+		)
 		.orderBy(desc(sessions.startedAt))
 		.get();
 	return s ? loadSession(s.id) : null;
 }
 
 function loadSession(id: string): ActiveSession {
-	const s = db.select().from(sessions).where(eq(sessions.id, id)).get();
+	const s = db.select().from(sessions).where(owned(sessions, id)).get();
 	if (!s) throw new HttpError(404, "not found");
-	const { createdAt: _c, kind: _k, source: _s, ...session } = s;
+	const { createdAt: _c, kind: _k, source: _s, userId: _u, ...session } = s;
 	const entries = db
 		.select()
 		.from(sessionExercises)
 		.where(
-			and(
+			mineAnd(
+				sessionExercises,
 				eq(sessionExercises.sessionId, id),
 				isNull(sessionExercises.deletedAt),
 			),
 		)
 		.orderBy(asc(sessionExercises.position))
-		.all() as EntryRow[];
+		.all()
+		.map(({ userId: _u, ...e }) => e) as EntryRow[];
 	const sets = db
 		.select()
 		.from(setLogs)
-		.where(and(eq(setLogs.sessionId, id), isNull(setLogs.deletedAt)))
+		.where(
+			mineAnd(setLogs, eq(setLogs.sessionId, id), isNull(setLogs.deletedAt)),
+		)
 		.orderBy(asc(setLogs.position))
 		.all()
-		.map(({ e1rmKg: _e, ...r }) => r) as SetRow[];
+		.map(({ e1rmKg: _e, userId: _u, ...r }) => r) as SetRow[];
 	return { session: session as SessionRow, entries, sets };
 }
 
@@ -132,7 +139,7 @@ export function sessionDetail(id: string): SessionDetail {
 			value: personalRecords.value,
 		})
 		.from(personalRecords)
-		.where(eq(personalRecords.sessionId, id))
+		.where(mineAnd(personalRecords, eq(personalRecords.sessionId, id)))
 		.all();
 	return {
 		session,
@@ -153,7 +160,8 @@ export function listHistory(
 		.select()
 		.from(sessions)
 		.where(
-			and(
+			mineAnd(
+				sessions,
 				isNull(sessions.deletedAt),
 				before ? lt(sessions.startedAt, before) : undefined,
 			),
@@ -174,7 +182,8 @@ export function listHistory(
 		.from(sessionExercises)
 		.innerJoin(exercises, eq(exercises.id, sessionExercises.exerciseId))
 		.where(
-			and(
+			mineAnd(
+				sessionExercises,
 				inArray(sessionExercises.sessionId, ids),
 				isNull(sessionExercises.deletedAt),
 			),
@@ -184,7 +193,13 @@ export function listHistory(
 	const sets = db
 		.select()
 		.from(setLogs)
-		.where(and(inArray(setLogs.sessionId, ids), isNull(setLogs.deletedAt)))
+		.where(
+			mineAnd(
+				setLogs,
+				inArray(setLogs.sessionId, ids),
+				isNull(setLogs.deletedAt),
+			),
+		)
 		.all()
 		.filter((s) => s.completedAt != null);
 	const prCounts = new Map<string, number>();
@@ -194,7 +209,7 @@ export function listHistory(
 			setLogId: personalRecords.setLogId,
 		})
 		.from(personalRecords)
-		.where(inArray(personalRecords.sessionId, ids))
+		.where(mineAnd(personalRecords, inArray(personalRecords.sessionId, ids)))
 		.all())
 		prCounts.set(p.sessionId, (prCounts.get(p.sessionId) ?? 0) + 1);
 	return list.map((s) => {

@@ -7,6 +7,8 @@ import {
 	Button,
 	buttonClass,
 	Card,
+	Field,
+	inputClass,
 	PageHeader,
 	Segmented,
 	Stepper,
@@ -14,12 +16,16 @@ import {
 import type { GymSettings } from "#/engine/settings.ts";
 import { type ThemePref, useTheme } from "#/hooks/use-theme.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
+import type { Locale } from "#/i18n/locale.ts";
 import { ApiError, api } from "#/lib/api.ts";
 import type { CoachStatus, GarminDto } from "#/lib/api-types.ts";
 import {
 	flush,
+	logout,
+	NONE,
 	refresh,
 	retryDead,
+	setLanguage,
 	updateBoot,
 	useApp,
 } from "#/lib/app-store.ts";
@@ -88,6 +94,8 @@ function SettingsPage() {
 		<>
 			<PageHeader title={t.settings.title} />
 			<div className="space-y-6 px-4 pb-8">
+				<AccountSettings />
+
 				<Section title={t.settings.appearance}>
 					<Segmented<ThemePref>
 						label={t.settings.theme}
@@ -318,6 +326,185 @@ function SettingsPage() {
 	);
 }
 
+type LanguageChoice = Locale | "auto";
+
+function AccountSettings() {
+	const t = useT();
+	const a = t.account;
+	const user = useApp((s) => s.user);
+	const [lang, setLang] = useState<LanguageChoice>(user?.locale ?? "auto");
+	useEffect(() => setLang(user?.locale ?? "auto"), [user?.locale]);
+	const [changing, setChanging] = useState(false);
+	const [signingOut, setSigningOut] = useState(false);
+
+	async function chooseLanguage(next: LanguageChoice) {
+		const previous = lang;
+		setLang(next);
+		try {
+			await setLanguage(next === "auto" ? null : next);
+		} catch {
+			setLang(previous);
+			toast.error(a.errors.language);
+		}
+	}
+
+	async function signOut() {
+		setSigningOut(true);
+		try {
+			await logout();
+		} finally {
+			setSigningOut(false);
+		}
+	}
+
+	return (
+		<Section title={a.title}>
+			{user && (
+				<p className="text-sm">
+					{format(a.signedInAs, { name: user.displayName || user.username })}
+				</p>
+			)}
+			<div>
+				<Segmented<LanguageChoice>
+					label={a.language}
+					value={lang}
+					onChange={chooseLanguage}
+					options={[
+						{ value: "auto", label: a.languageAuto },
+						{ value: "en", label: "English" },
+						{ value: "sv", label: "Svenska" },
+					]}
+				/>
+				<p className="mt-1.5 px-1 text-muted-foreground text-xs">
+					{a.languageHelp}
+				</p>
+			</div>
+			{changing ? (
+				<PasswordForm
+					username={user?.username ?? ""}
+					onDone={() => setChanging(false)}
+				/>
+			) : (
+				<Button className="w-full" onClick={() => setChanging(true)}>
+					{a.changePassword}
+				</Button>
+			)}
+			<div>
+				<Button
+					variant="danger"
+					className="w-full"
+					disabled={signingOut}
+					onClick={signOut}
+				>
+					{a.signOut}
+				</Button>
+				<p className="mt-1.5 px-1 text-muted-foreground text-xs">
+					{a.signOutHelp}
+				</p>
+			</div>
+		</Section>
+	);
+}
+
+function PasswordForm({
+	username,
+	onDone,
+}: {
+	username: string;
+	onDone: () => void;
+}) {
+	const a = useT().account;
+	const [current, setCurrent] = useState("");
+	const [next, setNext] = useState("");
+	const [confirm, setConfirm] = useState("");
+	const [error, setError] = useState<string | null>(null);
+	const [busy, setBusy] = useState(false);
+
+	async function submit(e: React.FormEvent) {
+		e.preventDefault();
+		if (next !== confirm) return setError(a.errors.mismatch);
+		setBusy(true);
+		setError(null);
+		try {
+			await api("/api/auth/password", { body: { current, next } });
+			toast.success(a.passwordChanged);
+			onDone();
+		} catch (err) {
+			const code = err instanceof ApiError ? err.message : "offline";
+			setError(
+				a.errors[code as keyof typeof a.errors] ??
+					(err instanceof ApiError ? a.errors.failed : a.errors.offline),
+			);
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	return (
+		<form onSubmit={submit} className="space-y-3">
+			{/* Lets password managers file the new password under the right account. */}
+			<input
+				type="text"
+				name="username"
+				autoComplete="username"
+				value={username}
+				readOnly
+				hidden
+			/>
+			<Field label={a.currentPassword}>
+				<input
+					type="password"
+					autoComplete="current-password"
+					required
+					value={current}
+					onChange={(e) => setCurrent(e.target.value)}
+					className={inputClass}
+				/>
+			</Field>
+			<Field label={a.newPassword} hint={a.passwordRules}>
+				<input
+					type="password"
+					autoComplete="new-password"
+					required
+					minLength={10}
+					maxLength={200}
+					value={next}
+					onChange={(e) => setNext(e.target.value)}
+					className={inputClass}
+				/>
+			</Field>
+			<Field label={a.confirmPassword}>
+				<input
+					type="password"
+					autoComplete="new-password"
+					required
+					value={confirm}
+					onChange={(e) => setConfirm(e.target.value)}
+					className={inputClass}
+				/>
+			</Field>
+			{error && (
+				<p role="alert" className="text-destructive text-sm">
+					{error}
+				</p>
+			)}
+			<div className="flex gap-2">
+				<Button className="flex-1" onClick={onDone}>
+					{a.cancel}
+				</Button>
+				<Button
+					type="submit"
+					variant="primary"
+					className="flex-1"
+					disabled={busy}
+				>
+					{a.savePassword}
+				</Button>
+			</div>
+		</form>
+	);
+}
+
 function Labeled({
 	label,
 	children,
@@ -336,7 +523,7 @@ function Labeled({
 function CoachSettings() {
 	const t = useT();
 	const { data, reload } = useFetch<CoachStatus>("/api/coach");
-	const flags = useApp((s) => s.boot?.engine.painFlags ?? []);
+	const flags = useApp((s) => s.boot?.engine.painFlags ?? NONE);
 	const [cap, setCap] = useState<number | null>(null);
 	useEffect(() => {
 		if (data) setCap(data.settings.monthlyCapUsd);

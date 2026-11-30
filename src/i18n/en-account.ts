@@ -1,0 +1,30 @@
+// Account and language settings (Settings page).
+export const account = {
+	title: "Account",
+	signedInAs: "Signed in as {name}",
+	language: "Language",
+	languageAuto: "Auto",
+	languageHelp: "Auto follows your browser. Coach replies follow this too.",
+	changePassword: "Change password",
+	currentPassword: "Current password",
+	newPassword: "New password",
+	confirmPassword: "Repeat new password",
+	passwordRules: "At least 10 characters.",
+	cancel: "Cancel",
+	savePassword: "Save",
+	passwordChanged: "Password changed. Other devices are signed out.",
+	errors: {
+		wrong_password: "The current password is wrong.",
+		too_short: "The new password needs at least 10 characters.",
+		too_long: "The new password is too long.",
+		same_as_username: "The new password can't be your username.",
+		mismatch: "The new passwords don't match.",
+		rate_limited: "Too many attempts. Try again in a few minutes.",
+		offline: "You're offline. Try again when you have a connection.",
+		failed: "Couldn't change the password.",
+		language: "Couldn't save the language.",
+	},
+	signOut: "Sign out",
+	signOutHelp:
+		"Removes this account's data from this device. Unsynced changes are sent first.",
+};

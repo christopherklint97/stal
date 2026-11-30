@@ -1,8 +1,8 @@
 name: CI
 
-# Lint, typecheck and unit tests on every change (docs-only changes skip the install and report
-# success); on main also the production image. Every job rounds up to whole billable minutes, so
-# keep jobs few.
+# Lint, typecheck, unit tests and a smoke test of the production build on every change
+# (docs-only changes skip the install and report success); on main also the production image.
+# Every job rounds up to whole billable minutes, so keep jobs few.
 on:
   push:
     branches: [main]
@@ -88,6 +88,11 @@ jobs:
           key: tsc-${{ github.sha }}
       - if: steps.plan.outputs.code == 'true'
         run: bun run test
+      # The production server output as the container runs it: peer address and per-address
+      # login limits, the scrypt cap and the CSP nonce on every inline script (a few seconds).
+      - name: Build smoke test
+        if: steps.plan.outputs.code == 'true'
+        run: bun run build && bun scripts/smoke-build.ts
 
   image:
     # Production image, built once here instead of on the server. Runs in parallel with the tests

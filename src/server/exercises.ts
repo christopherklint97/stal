@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db/index.ts";
 import {
@@ -8,14 +8,39 @@ import {
 	sessionExercises,
 	sessions,
 	setLogs,
+	userExercisePrefs,
 } from "#/db/schema/index.ts";
 import { MUSCLES } from "#/engine/muscles.ts";
 import type { LoadType } from "#/engine/settings.ts";
 import type { ExerciseDetail, ExerciseSummary } from "#/lib/api-types.ts";
 import type { SetType } from "#/lib/sync-ops.ts";
+import { mine, mineAnd, uid } from "./context.ts";
 import { HttpError } from "./http.ts";
 
-/** The library (or just `ids`), with muscles. */
+/** What the current user can see: the shared library and their own custom exercises. */
+export function visibleExercise(): SQL {
+	return or(
+		isNull(exercises.ownerUserId),
+		eq(exercises.ownerUserId, uid()),
+	) as SQL;
+}
+
+/** Exercises the current user has hidden from their library. */
+function hiddenIds(): Set<string> {
+	return new Set(
+		db
+			.select({ id: userExercisePrefs.exerciseId })
+			.from(userExercisePrefs)
+			.where(mineAnd(userExercisePrefs, eq(userExercisePrefs.hidden, true)))
+			.all()
+			.map((r) => r.id),
+	);
+}
+
+/**
+ * The library (or just `ids`) as the current user sees it, with muscles. `archived` means
+ * hidden for this user (or removed from the shared library).
+ */
 export function listExercises(ids?: string[]): ExerciseSummary[] {
 	const muscles = new Map<string, { primary: string[]; secondary: string[] }>();
 	const muscleRows = ids
@@ -30,10 +55,11 @@ export function listExercises(ids?: string[]): ExerciseSummary[] {
 		(m.role === "primary" ? e.primary : e.secondary).push(m.muscle);
 		muscles.set(m.exerciseId, e);
 	}
+	const hidden = hiddenIds();
 	return db
 		.select()
 		.from(exercises)
-		.where(ids ? inArray(exercises.id, ids) : undefined)
+		.where(and(visibleExercise(), ids ? inArray(exercises.id, ids) : undefined))
 		.orderBy(asc(exercises.name))
 		.all()
 		.map((e) => ({
@@ -46,7 +72,7 @@ export function listExercises(ids?: string[]): ExerciseSummary[] {
 			primary: muscles.get(e.id)?.primary ?? [],
 			secondary: muscles.get(e.id)?.secondary ?? [],
 			custom: e.source === "custom",
-			archived: Boolean(e.archived),
+			archived: Boolean(e.archived) || hidden.has(e.id),
 		}));
 }
 
@@ -85,8 +111,14 @@ export function saveCustomExercise(
 		.from(exercises)
 		.where(eq(exercises.id, id))
 		.get();
-	if (existing && existing.source !== "custom")
+	if (
+		existing &&
+		(existing.ownerUserId == null || existing.source !== "custom")
+	)
 		throw new HttpError(400, "not a custom exercise");
+	// Another user's custom exercise looks like any id that can't be used.
+	if (existing && existing.ownerUserId !== uid())
+		throw new HttpError(404, "not found");
 	const row = {
 		name: input.name,
 		category: "strength",
@@ -98,8 +130,12 @@ export function saveCustomExercise(
 	};
 	db.transaction((tx) => {
 		tx.insert(exercises)
-			.values({ id, ...row })
-			.onConflictDoUpdate({ target: exercises.id, set: row })
+			.values({ id, ownerUserId: uid(), ...row })
+			.onConflictDoUpdate({
+				target: exercises.id,
+				set: row,
+				setWhere: eq(exercises.ownerUserId, uid()),
+			})
 			.run();
 		tx.delete(exerciseMuscles).where(eq(exerciseMuscles.exerciseId, id)).run();
 		const secondary = input.secondary.filter((m) => !input.primary.includes(m));
@@ -121,18 +157,29 @@ export function saveCustomExercise(
 	return id;
 }
 
+/** Hide or show an exercise in the current user's library (shared or their own). */
 export function setArchived(id: string, archived: boolean): void {
-	const res = db
-		.update(exercises)
-		.set({ archived, updatedAt: Date.now() })
-		.where(eq(exercises.id, id))
-		.returning({ id: exercises.id })
-		.all();
-	if (res.length === 0) throw new HttpError(404, "not found");
+	const visible = db
+		.select({ id: exercises.id })
+		.from(exercises)
+		.where(and(eq(exercises.id, id), visibleExercise()))
+		.get();
+	if (!visible) throw new HttpError(404, "not found");
+	db.insert(userExercisePrefs)
+		.values({ userId: uid(), exerciseId: id, hidden: archived })
+		.onConflictDoUpdate({
+			target: [userExercisePrefs.userId, userExercisePrefs.exerciseId],
+			set: { hidden: archived },
+		})
+		.run();
 }
 
 export function exerciseDetail(id: string): ExerciseDetail {
-	const e = db.select().from(exercises).where(eq(exercises.id, id)).get();
+	const e = db
+		.select()
+		.from(exercises)
+		.where(and(eq(exercises.id, id), visibleExercise()))
+		.get();
 	if (!e) throw new HttpError(404, "not found");
 	const summary = listExercises([id])[0];
 	const rows = db
@@ -155,7 +202,9 @@ export function exerciseDetail(id: string): ExerciseDetail {
 		)
 		.innerJoin(sessions, eq(sessions.id, setLogs.sessionId))
 		.where(
-			and(
+			mineAnd(
+				setLogs,
+				mine(sessions),
 				eq(setLogs.exerciseId, id),
 				isNull(setLogs.deletedAt),
 				isNull(sessionExercises.deletedAt),
@@ -201,7 +250,7 @@ export function exerciseDetail(id: string): ExerciseDetail {
 	const records = db
 		.select()
 		.from(personalRecords)
-		.where(eq(personalRecords.exerciseId, id))
+		.where(mineAnd(personalRecords, eq(personalRecords.exerciseId, id)))
 		.orderBy(asc(personalRecords.achievedAt))
 		.all()
 		.map((r) => ({

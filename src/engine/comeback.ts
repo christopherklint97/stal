@@ -9,6 +9,7 @@
 import { e1rm, pctFor, rirOf } from "./e1rm.ts";
 import { roundLoad } from "./plates.ts";
 import type { GymSettings, LoadType } from "./settings.ts";
+import { num, sessionTitle, tr } from "./text.ts";
 
 export type MainLift = "squat" | "bench" | "deadlift" | "ohp";
 export const MAIN_LIFTS: readonly MainLift[] = [
@@ -719,7 +720,7 @@ export function buildWeek(
 		loadMultiplier: spec.loadMultiplier,
 		sessions: template.map((s, si) => ({
 			day: si + 1,
-			title: s.title,
+			title: sessionTitle(s.title),
 			exercises: s.slots.flatMap((slot, xi): PlannedExercise[] => {
 				const sets = setsBySlot.get(`${si}:${xi}`) ?? 0;
 				if (sets <= 0) return [];
@@ -796,16 +797,45 @@ export function generateComeback(
 	});
 	const weeks = specs.map((spec) => buildWeek(days, spec, startE1rm, settings));
 
+	const titles = template.map((s) => sessionTitle(s.title)).join(", ");
+	const rampPcts = RAMP_MULTIPLIERS[ramp]
+		.map((m) => `${Math.round(m * 100)} %`)
+		.join(" → ");
+	const detrainPct = Math.round(detrainFactor(input.monthsOff) * 100);
 	const rationale = [
-		`${days} days a week: ${template.map((s) => s.title).join(", ")}. Every muscle at least twice a week; squat and bench twice, deadlift once (02 §1.3).`,
-		`Weeks 1–${ramp}: ramp-in at ${RAMP_MULTIPLIERS[ramp].map((m) => `${Math.round(m * 100)} %`).join(" → ")} of the first build week's sets, RPE 6–7 (3–4 reps in reserve), to limit soreness (02 §2.4 volume deload format; ramp length is a design choice).`,
-		`Weeks ${ramp + 1}–${ramp + 4}: build at 10 → 12 hard sets per muscle per week (02 §1.2), compounds 2–3 reps in reserve, isolation 1–2; squats and deadlifts never closer than 2 (02 §1.1).`,
-		`Week ${ramp + 5}: deload, half the sets at 95 % load and RPE ≤ 7 (02 §2.4, §8.4).`,
-		"Sets are counted per muscle: direct sets 1, synergist sets ½ (fractional counting, 02 §1.2).",
-		"Rest: 3 min on main lifts, 2½ min on other compounds, 1½ min on isolation (02 §1.4).",
+		tr({
+			en: `${days} days a week: ${titles}. Every muscle at least twice a week; squat and bench twice, deadlift once (02 §1.3).`,
+			sv: `${days} dagar i veckan: ${titles}. Varje muskel minst två gånger i veckan; knäböj och bänkpress två gånger, marklyft en gång (02 §1.3).`,
+		}),
+		tr({
+			en: `Weeks 1–${ramp}: ramp-in at ${rampPcts} of the first build week's sets, RPE 6–7 (3–4 reps in reserve), to limit soreness (02 §2.4 volume deload format; ramp length is a design choice).`,
+			sv: `Vecka 1–${ramp}: upptrappning med ${rampPcts} av setten i första uppbyggnadsveckan, RPE 6–7 (3–4 reps kvar), för att begränsa träningsvärken (02 §2.4 volymdeload; upptrappningens längd är ett designval).`,
+		}),
+		tr({
+			en: `Weeks ${ramp + 1}–${ramp + 4}: build at 10 → 12 hard sets per muscle per week (02 §1.2), compounds 2–3 reps in reserve, isolation 1–2; squats and deadlifts never closer than 2 (02 §1.1).`,
+			sv: `Vecka ${ramp + 1}–${ramp + 4}: uppbyggnad med 10 → 12 tunga set per muskel och vecka (02 §1.2), basövningar 2–3 reps kvar, isolering 1–2; knäböj och marklyft aldrig närmare än 2 (02 §1.1).`,
+		}),
+		tr({
+			en: `Week ${ramp + 5}: deload, half the sets at 95 % load and RPE ≤ 7 (02 §2.4, §8.4).`,
+			sv: `Vecka ${ramp + 5}: deload, halva setten på 95 % vikt och RPE ≤ 7 (02 §2.4, §8.4).`,
+		}),
+		tr({
+			en: "Sets are counted per muscle: direct sets 1, synergist sets ½ (fractional counting, 02 §1.2).",
+			sv: "Set räknas per muskel: direkta set 1, set för synergister ½ (delräkning, 02 §1.2).",
+		}),
+		tr({
+			en: "Rest: 3 min on main lifts, 2½ min on other compounds, 1½ min on isolation (02 §1.4).",
+			sv: "Vila: 3 min på huvudlyften, 2½ min på övriga basövningar, 1½ min på isolering (02 §1.4).",
+		}),
 		Object.keys(startE1rm).length > 0
-			? `Starting loads: your recent best, reduced to ${Math.round(detrainFactor(input.monthsOff) * 100)} % for ${input.monthsOff} months off (design choice, conservative), then the weight for the top of the rep range at the week's reps in reserve (02 §8.1). After your first sessions, suggestions come from what you log.`
-			: "Starting loads: none entered, so the first session calibrates. Work up to a weight that feels like RPE 6–7 for the top of the rep range; later sessions suggest loads from what you log (02 §8.1).",
+			? tr({
+					en: `Starting loads: your recent best, reduced to ${detrainPct} % for ${input.monthsOff} months off (design choice, conservative), then the weight for the top of the rep range at the week's reps in reserve (02 §8.1). After your first sessions, suggestions come from what you log.`,
+					sv: `Startvikter: ditt senaste bästa, sänkt till ${detrainPct} % för ${num(input.monthsOff)} månaders uppehåll (designval, försiktigt), sedan vikten för repintervallets topp vid veckans reps kvar (02 §8.1). Efter de första passen utgår förslagen från det du loggar.`,
+				})
+			: tr({
+					en: "Starting loads: none entered, so the first session calibrates. Work up to a weight that feels like RPE 6–7 for the top of the rep range; later sessions suggest loads from what you log (02 §8.1).",
+					sv: "Startvikter: inga angivna, så första passet kalibrerar. Arbeta upp dig till en vikt som känns som RPE 6–7 i toppen av repintervallet; senare pass föreslår vikter utifrån det du loggar (02 §8.1).",
+				}),
 	];
 
 	return {

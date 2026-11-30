@@ -6,3 +6,4 @@ export * from "./logging.ts";
 export * from "./planning.ts";
 export * from "./platform.ts";
 export * from "./running.ts";
+export * from "./users.ts";

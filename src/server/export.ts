@@ -1,19 +1,31 @@
-// Full data export: JSON (every table that holds the owner's data) or CSV (one row per set).
-import { asc, eq } from "drizzle-orm";
+// Data export of the signed-in user: JSON (every table that holds their data) or CSV (one row
+// per set). Never other users' rows, accounts, login sessions or server-wide settings.
+import { and, asc, eq } from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import * as s from "#/db/schema/index.ts";
+import { mine, mineAnd, uid } from "./context.ts";
 
 export function exportJson() {
+	const ownCustom = and(
+		eq(s.exercises.source, "custom"),
+		eq(s.exercises.ownerUserId, uid()),
+	);
 	return {
 		format: "stal-export",
 		version: 1,
 		exportedAt: new Date().toISOString(),
-		settings: db.select().from(s.appSettings).all(),
-		customExercises: db
-			.select()
-			.from(s.exercises)
-			.where(eq(s.exercises.source, "custom"))
+		settings: db
+			.select({ key: s.userSettings.key, value: s.userSettings.value })
+			.from(s.userSettings)
+			.where(mine(s.userSettings))
 			.all(),
+		hiddenExercises: db
+			.select({ exerciseId: s.userExercisePrefs.exerciseId })
+			.from(s.userExercisePrefs)
+			.where(mineAnd(s.userExercisePrefs, eq(s.userExercisePrefs.hidden, true)))
+			.all()
+			.map((r) => r.exerciseId),
+		customExercises: db.select().from(s.exercises).where(ownCustom).all(),
 		customExerciseMuscles: db
 			.select({
 				exerciseId: s.exerciseMuscles.exerciseId,
@@ -22,20 +34,40 @@ export function exportJson() {
 			})
 			.from(s.exerciseMuscles)
 			.innerJoin(s.exercises, eq(s.exercises.id, s.exerciseMuscles.exerciseId))
-			.where(eq(s.exercises.source, "custom"))
+			.where(ownCustom)
 			.all(),
-		programmes: db.select().from(s.programmes).all(),
-		mesocycles: db.select().from(s.mesocycles).all(),
-		routines: db.select().from(s.routines).all(),
-		routineExercises: db.select().from(s.routineExercises).all(),
-		sessions: db.select().from(s.sessions).all(),
-		sessionExercises: db.select().from(s.sessionExercises).all(),
-		sets: db.select().from(s.setLogs).all(),
-		personalRecords: db.select().from(s.personalRecords).all(),
-		runPlans: db.select().from(s.runPlans).all(),
-		runs: db.select().from(s.runs).all(),
-		painCheckins: db.select().from(s.painCheckins).all(),
-		healthMetrics: db.select().from(s.healthMetrics).all(),
+		programmes: db.select().from(s.programmes).where(mine(s.programmes)).all(),
+		mesocycles: db.select().from(s.mesocycles).where(mine(s.mesocycles)).all(),
+		routines: db.select().from(s.routines).where(mine(s.routines)).all(),
+		routineExercises: db
+			.select()
+			.from(s.routineExercises)
+			.where(mine(s.routineExercises))
+			.all(),
+		sessions: db.select().from(s.sessions).where(mine(s.sessions)).all(),
+		sessionExercises: db
+			.select()
+			.from(s.sessionExercises)
+			.where(mine(s.sessionExercises))
+			.all(),
+		sets: db.select().from(s.setLogs).where(mine(s.setLogs)).all(),
+		personalRecords: db
+			.select()
+			.from(s.personalRecords)
+			.where(mine(s.personalRecords))
+			.all(),
+		runPlans: db.select().from(s.runPlans).where(mine(s.runPlans)).all(),
+		runs: db.select().from(s.runs).where(mine(s.runs)).all(),
+		painCheckins: db
+			.select()
+			.from(s.painCheckins)
+			.where(mine(s.painCheckins))
+			.all(),
+		healthMetrics: db
+			.select()
+			.from(s.healthMetrics)
+			.where(mine(s.healthMetrics))
+			.all(),
 		// Raw FIT bytes stay out of the JSON; the parsed runs above carry their data.
 		fitFiles: db
 			.select({
@@ -47,6 +79,7 @@ export function exportJson() {
 				error: s.fitFiles.error,
 			})
 			.from(s.fitFiles)
+			.where(mine(s.fitFiles))
 			.all(),
 	};
 }
@@ -112,6 +145,7 @@ export function exportCsv(): string {
 		)
 		.innerJoin(s.sessions, eq(s.sessions.id, s.setLogs.sessionId))
 		.innerJoin(s.exercises, eq(s.exercises.id, s.setLogs.exerciseId))
+		.where(and(mine(s.setLogs), mine(s.sessions)))
 		.orderBy(
 			asc(s.sessions.startedAt),
 			asc(s.sessionExercises.position),

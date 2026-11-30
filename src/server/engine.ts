@@ -1,16 +1,6 @@
 // Server side of the adaptive engine: replays logged history into lift states and evaluates the
 // deload, plateau and volume rules (src/engine/*) for the bootstrap, the screens and the coach.
-import {
-	and,
-	asc,
-	desc,
-	eq,
-	gt,
-	gte,
-	isNotNull,
-	isNull,
-	lt,
-} from "drizzle-orm";
+import { asc, desc, eq, gt, gte, isNotNull, isNull, lt } from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import {
 	coachDrafts,
@@ -45,6 +35,7 @@ import type {
 import { exposureOf, foldExposure } from "#/lib/lift-state.ts";
 import type { SetType } from "#/lib/sync-ops.ts";
 import { coachEnabled } from "./coach/client.ts";
+import { mine, mineAnd } from "./context.ts";
 import { listExercises } from "./exercises.ts";
 import type { Config } from "./programme.ts";
 
@@ -82,7 +73,9 @@ export function liftStates(
 		)
 		.innerJoin(sessions, eq(sessions.id, setLogs.sessionId))
 		.where(
-			and(
+			mineAnd(
+				setLogs,
+				mine(sessions),
 				isNotNull(setLogs.completedAt),
 				isNull(setLogs.deletedAt),
 				isNull(sessionExercises.deletedAt),
@@ -125,7 +118,8 @@ export function recentCheckins(now = Date.now(), days = 28): CheckinDto[] {
 		})
 		.from(sessions)
 		.where(
-			and(
+			mineAnd(
+				sessions,
 				isNull(sessions.deletedAt),
 				isNotNull(sessions.readinessSleep),
 				gt(sessions.startedAt, now - days * DAY),
@@ -140,7 +134,13 @@ export function activePainFlags(now = Date.now()): PainFlagDto[] {
 	return db
 		.select()
 		.from(painFlags)
-		.where(and(isNull(painFlags.clearedAt), gt(painFlags.expiresAt, now)))
+		.where(
+			mineAnd(
+				painFlags,
+				isNull(painFlags.clearedAt),
+				gt(painFlags.expiresAt, now),
+			),
+		)
 		.orderBy(desc(painFlags.createdAt))
 		.all()
 		.map((f) => ({
@@ -301,7 +301,7 @@ export function engineState(input: {
 	const pending = db
 		.select({ id: coachDrafts.id })
 		.from(coachDrafts)
-		.where(eq(coachDrafts.status, "pending"))
+		.where(mineAnd(coachDrafts, eq(coachDrafts.status, "pending")))
 		.all().length;
 	return {
 		deload: { ...check, dismissed },
@@ -338,7 +338,9 @@ export function weeklyVolume(
 		.from(setLogs)
 		.innerJoin(sessions, eq(sessions.id, setLogs.sessionId))
 		.where(
-			and(
+			mineAnd(
+				setLogs,
+				mine(sessions),
 				isNotNull(setLogs.completedAt),
 				isNull(setLogs.deletedAt),
 				isNull(sessions.deletedAt),
@@ -401,7 +403,8 @@ export function groupSignals(
 		.select({ f: sessions.muscleFeedback })
 		.from(sessions)
 		.where(
-			and(
+			mineAnd(
+				sessions,
 				isNull(sessions.deletedAt),
 				gt(sessions.startedAt, since),
 				isNotNull(sessions.muscleFeedback),

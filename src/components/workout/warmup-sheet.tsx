@@ -155,7 +155,7 @@ export function WarmupSheet({
 								<span
 									className={`w-8 shrink-0 font-bold text-sm ${r.working ? "text-primary-ink" : "text-muted-foreground"}`}
 								>
-									{r.working ? t.plates.workShort : "W"}
+									{r.working ? t.plates.workShort : t.setTypeShort.warmup}
 								</span>
 								<span className="tabular w-24 shrink-0 font-semibold">
 									{fmt.kg(r.weightKg)} × {r.reps}

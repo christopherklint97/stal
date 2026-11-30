@@ -3,8 +3,7 @@
 process.env.DATABASE_URL = ":memory:";
 process.env.DISABLE_JOBS = "1";
 process.env.DATA_DIR = `/tmp/stal-test-${process.pid}`;
-process.env.OWNER_LOGIN = "owner@example.com";
-process.env.PUBLIC_URL = "https://stal.example.ts.net";
+process.env.PUBLIC_URL = "https://stal.example.com";
 
 const { sqlite, schema } = await import("#/db/index.ts");
 const { generateSQLiteDrizzleJson, generateSQLiteMigration } = await import(

@@ -2,6 +2,7 @@
 // plus the owner's custom exercises.
 import { index, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { bool, createdAt, json, updatedAt } from "./helpers.ts";
+import { users } from "./users.ts";
 
 export const exercises = sqliteTable(
 	"exercise",
@@ -22,11 +23,19 @@ export const exercises = sqliteTable(
 		source: text("source").notNull().default("custom"), // free-exercise-db | custom
 		sourceRef: text("source_ref"),
 		licence: text("licence"),
+		/** Custom exercises: the user who made it (only they see it). Null = the shared library. */
+		ownerUserId: text("owner_user_id").references(() => users.id, {
+			onDelete: "cascade",
+		}),
+		/** Removed from the shared library for everyone (admin); users hide per user instead. */
 		archived: bool("archived").notNull().default(false),
 		createdAt: createdAt(),
 		updatedAt: updatedAt(),
 	},
-	(t) => [index("exercise_name_idx").on(t.name)],
+	(t) => [
+		index("exercise_name_idx").on(t.name),
+		index("exercise_owner_idx").on(t.ownerUserId),
+	],
 );
 
 /** Muscles hit by an exercise. `muscle` is one of MUSCLES in src/engine/muscles.ts. */

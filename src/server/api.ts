@@ -1,13 +1,29 @@
 // The JSON API under /api, behind the auth gate (src/server/auth.ts). One small router keeps
-// every endpoint in one place and testable with plain Requests.
+// every endpoint in one place and testable with plain Requests. Every handler runs as the
+// signed-in user (src/server/context.ts); modules scope their queries by it.
 
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, sqlite } from "#/db/index.ts";
-import { painFlags } from "#/db/schema/index.ts";
+import { painFlags, users } from "#/db/schema/index.ts";
 import { workoutName } from "#/engine/run/workout.ts";
+import { LOCALES } from "#/i18n/locale.ts";
 import { syncRequest } from "#/lib/sync-ops.ts";
-import { bootstrap } from "./bootstrap.ts";
+import {
+	authenticate,
+	badOrigin,
+	clearedCookie,
+	clientIp,
+	MAX_PASSWORD,
+	passwordLimiter,
+	passwordProblem,
+	revokeSession,
+	scryptSlots,
+	setPassword,
+	sleep,
+	verifyPassword,
+} from "./auth.ts";
+import { bootstrap, me } from "./bootstrap.ts";
 import {
 	archiveConversation,
 	getConversation,
@@ -20,8 +36,10 @@ import {
 	coachSettings,
 	monthSpend,
 	saveCoachSettings,
+	unreachableMessage,
 } from "./coach/client.ts";
 import { createReview, latestReview } from "./coach/review.ts";
+import { currentUser, owned, runAs, uid } from "./context.ts";
 import {
 	applyDraft,
 	createDraft,
@@ -60,7 +78,7 @@ import {
 import {
 	deletePushSubscription,
 	pushEnabled,
-	pushToOwner,
+	pushToUser,
 	savePushSubscription,
 } from "./push.ts";
 import { cancelTimer, upsertTimer } from "./rest-timers.ts";
@@ -139,12 +157,106 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 		},
 	],
 	["GET", "/api/bootstrap", () => bootstrap()],
+	// --- account ---
+	["GET", "/api/me", () => me()],
+	[
+		"PUT",
+		"/api/me",
+		async ({ request }) => {
+			const input = await body(
+				request,
+				z.object({
+					locale: z.enum(LOCALES).nullable().optional(),
+					displayName: z.string().trim().max(60).optional(),
+				}),
+			);
+			const patch: Partial<typeof users.$inferInsert> = {
+				updatedAt: Date.now(),
+			};
+			if (input.locale !== undefined) patch.locale = input.locale;
+			if (input.displayName !== undefined)
+				patch.displayName = input.displayName;
+			db.update(users).set(patch).where(eq(users.id, uid())).run();
+			return me();
+		},
+	],
+	[
+		"POST",
+		"/api/auth/logout",
+		() => {
+			const { sessionId } = currentUser();
+			if (sessionId) revokeSession(sessionId);
+			const res = json({ ok: true });
+			res.headers.append("set-cookie", clearedCookie());
+			// Belt and braces: the app clears its own caches and IndexedDB before calling this.
+			res.headers.set("clear-site-data", '"cache", "storage"');
+			return res;
+		},
+	],
+	[
+		"POST",
+		"/api/auth/password",
+		async ({ request }) => {
+			const input = await body(
+				request,
+				z.object({
+					current: z.string().min(1).max(MAX_PASSWORD),
+					next: z.string().min(1).max(MAX_PASSWORD),
+				}),
+			);
+			const user = currentUser();
+			const ip = clientIp(request);
+			if (!ip) {
+				console.error(
+					JSON.stringify({
+						event: "password_change_refused",
+						reason: "no_peer_address",
+					}),
+				);
+				throw new HttpError(503, "unavailable");
+			}
+			const limited = (retryAfterS: number) =>
+				json(
+					{ error: "rate_limited", retryAfterS },
+					{ status: 429, headers: { "retry-after": String(retryAfterS) } },
+				);
+			// Counted before the password check, so parallel requests can't slip past the limit.
+			const attempt = passwordLimiter.begin(ip, user.username);
+			if (!attempt.ok) return limited(attempt.retryAfterS);
+			if (attempt.delayMs) await sleep(attempt.delayMs);
+			const release = scryptSlots.take();
+			if (!release) {
+				passwordLimiter.cancel(ip, user.username, attempt.at);
+				return limited(1);
+			}
+			let signedOut: number;
+			try {
+				const row = db.select().from(users).where(eq(users.id, user.id)).get();
+				if (!(await verifyPassword(input.current, row?.passwordHash)))
+					throw new HttpError(403, "wrong_password");
+				passwordLimiter.succeed(ip, user.username, attempt.at);
+				const problem = passwordProblem(input.next, user.username);
+				if (problem) throw new HttpError(400, problem);
+				signedOut = await setPassword(
+					user.id,
+					input.next,
+					user.sessionId ?? undefined,
+				);
+			} finally {
+				release();
+			}
+			return { ok: true, signedOut };
+		},
+	],
 	[
 		"POST",
 		"/api/sync",
-		async ({ request }) => ({
-			results: applyOps((await body(request, syncRequest)).ops),
-		}),
+		async ({ request }) => {
+			const input = await body(request, syncRequest);
+			// Queued on a device under another account: never apply it to this one.
+			if (input.userId !== uid()) throw new HttpError(409, "user_mismatch");
+			return { results: applyOps(input.ops) };
+		},
 	],
 	[
 		"GET",
@@ -312,7 +424,7 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 		({ params }) => {
 			db.update(painFlags)
 				.set({ clearedAt: Date.now() })
-				.where(eq(painFlags.id, params.id))
+				.where(owned(painFlags, params.id))
 				.run();
 			return { ok: true };
 		},
@@ -542,7 +654,7 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 		"POST",
 		"/api/push/test",
 		async () => ({
-			sent: await pushToOwner({
+			sent: await pushToUser({
 				title: "Stål",
 				body: "Notifications work.",
 				path: "/settings",
@@ -572,6 +684,12 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 	],
 ];
 
+/** Every API route (method + pattern), for tests that must cover all of them. */
+export const apiRoutes = routes.map(([method, pattern]) => ({
+	method,
+	pattern,
+}));
+
 const compiled = routes.map(([method, pattern, handler]) => {
 	const names: string[] = [];
 	const re = new RegExp(
@@ -595,8 +713,24 @@ export async function handleApi(request: Request): Promise<Response> {
 	const params = Object.fromEntries(
 		route.names.map((n, i) => [n, decodeURIComponent(m[i + 1])]),
 	);
+	if (url.pathname === "/api/health")
+		return json(await route.handler({ request, params, url }));
+	// The server entry already gated this request; check again here so the API can never run
+	// without a user, whoever calls it.
+	if (badOrigin(request)) return json({ error: "bad_origin" }, { status: 403 });
+	const auth = authenticate(request);
+	if (!auth) return json({ error: "unauthenticated" }, { status: 401 });
+	return runAs(auth.user, () => dispatch(route.handler, request, params, url));
+}
+
+async function dispatch(
+	handler: Handler,
+	request: Request,
+	params: Record<string, string>,
+	url: URL,
+): Promise<Response> {
 	try {
-		const out = await route.handler({ request, params, url });
+		const out = await handler({ request, params, url });
 		return out instanceof Response ? out : json(out);
 	} catch (err) {
 		if (err instanceof HttpError)
@@ -607,7 +741,7 @@ export async function handleApi(request: Request): Promise<Response> {
 			console.error("[coach]", err);
 			return json(
 				{
-					error: "The coach couldn't be reached. Try again in a moment.",
+					error: unreachableMessage(),
 					reason: "upstream",
 				},
 				{ status: 502 },

@@ -14,6 +14,7 @@ import {
 	type LiftState,
 	working,
 } from "./progression.ts";
+import { tr } from "./text.ts";
 import { isFlat, liftTrend } from "./trend.ts";
 
 const DAY = 86_400_000;
@@ -171,9 +172,30 @@ export function deloadCheck(input: {
 	};
 }
 
+// Getters so each read follows the current language.
 export const SIGNAL_TEXT: Record<SignalCode, string> = {
-	e1rm_flat: "Estimated 1RM flat or falling for 4+ weeks",
-	rep_dropoff: "Fewer reps at the same weight and effort",
-	missed_reps: "Missed reps at the prescribed weight",
-	low_readiness: "Low readiness in your check-ins",
+	get e1rm_flat() {
+		return tr({
+			en: "Estimated 1RM flat or falling for 4+ weeks",
+			sv: "e1RM oförändrad eller sjunkande i 4+ veckor",
+		});
+	},
+	get rep_dropoff() {
+		return tr({
+			en: "Fewer reps at the same weight and effort",
+			sv: "Färre reps med samma vikt och ansträngning",
+		});
+	},
+	get missed_reps() {
+		return tr({
+			en: "Missed reps at the prescribed weight",
+			sv: "Missade reps på den planerade vikten",
+		});
+	},
+	get low_readiness() {
+		return tr({
+			en: "Low readiness in your check-ins",
+			sv: "Låg dagsform i dina incheckningar",
+		});
+	},
 };

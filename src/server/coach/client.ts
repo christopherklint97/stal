@@ -2,13 +2,17 @@
 // call goes through `chat()` so the key check, the monthly spend cap and token accounting are
 // enforced in one place. The key never leaves the server.
 //
-// Spend: before a call, its worst-case cost is reserved as an `ai_call` row inside a write
-// transaction, so concurrent calls see each other and can't both slip under the cap. After the
+// Spend: before a call, its worst-case cost is reserved as an `ai_call` row (owned by the user)
+// inside a write transaction, so concurrent calls see each other and can't both slip under a
+// cap. Two caps apply: the user's own monthly cap and a global one across every user (the
+// OpenRouter key is shared); a user's cap never exceeds the global one. After the
 // call the row is settled to OpenRouter's reported cost, or an estimate from tokens and list
 // prices when the cost is missing; a timeout or abort after sending keeps the reservation.
-import { and, eq, gte, sql } from "drizzle-orm";
+import { eq, gte, type SQL, sql } from "drizzle-orm";
 import { db } from "#/db/index.ts";
-import { aiCalls, appSettings } from "#/db/schema/index.ts";
+import { aiCalls, userSettings } from "#/db/schema/index.ts";
+import { tr } from "#/i18n/locale.ts";
+import { mineAnd, owned, uid } from "../context.ts";
 import { coachFixtures, env } from "../env.ts";
 
 export type ToolCall = {
@@ -17,7 +21,7 @@ export type ToolCall = {
 	function: { name: string; arguments: string };
 };
 
-type TextPart = {
+export type TextPart = {
 	type: "text";
 	text: string;
 	cache_control?: { type: "ephemeral" };
@@ -74,6 +78,27 @@ export class CoachUnavailable extends Error {
 export const coachEnabled = () =>
 	Boolean(env.OPENROUTER_API_KEY) || coachFixtures;
 
+/** Shown when the server has no OpenRouter key. */
+export const noKeyMessage = () =>
+	tr({
+		en: "The coach isn't set up on this server yet (no OPENROUTER_API_KEY).",
+		sv: "Coachen är inte konfigurerad på den här servern än (OPENROUTER_API_KEY saknas).",
+	});
+
+/** The fallback when the model returns nothing usable. */
+export const emptyAnswerMessage = () =>
+	tr({
+		en: "Sorry, I couldn't put an answer together. Try asking again.",
+		sv: "Förlåt, jag fick inte ihop något svar. Försök fråga igen.",
+	});
+
+/** The coach's upstream failed (network, provider error). */
+export const unreachableMessage = () =>
+	tr({
+		en: "The coach couldn't be reached. Try again in a moment.",
+		sv: "Det gick inte att nå coachen. Försök igen om en stund.",
+	});
+
 // --- settings and spend -------------------------------------------------------------------
 
 export type CoachSettings = {
@@ -82,18 +107,24 @@ export type CoachSettings = {
 };
 const KEY = "coach";
 
+/** A user's cap: their own setting (or the default), never above the global cap. */
+const clampCap = (usd: number) =>
+	Math.max(0, Math.min(usd, env.COACH_GLOBAL_MONTHLY_CAP_USD));
+
+/** The current user's coach settings (`user_setting` key "coach"). */
 export function coachSettings(): CoachSettings {
 	const row = db
 		.select()
-		.from(appSettings)
-		.where(eq(appSettings.key, KEY))
+		.from(userSettings)
+		.where(mineAnd(userSettings, eq(userSettings.key, KEY)))
 		.get();
 	const v = (row?.value ?? {}) as Partial<CoachSettings>;
 	return {
-		monthlyCapUsd:
+		monthlyCapUsd: clampCap(
 			typeof v.monthlyCapUsd === "number" && v.monthlyCapUsd >= 0
 				? v.monthlyCapUsd
 				: env.COACH_MONTHLY_CAP_USD,
+		),
 		weeklyReviewAuto: v.weeklyReviewAuto === true,
 	};
 }
@@ -101,10 +132,17 @@ export function coachSettings(): CoachSettings {
 export function saveCoachSettings(
 	input: Partial<CoachSettings>,
 ): CoachSettings {
-	const value = { ...coachSettings(), ...input };
-	db.insert(appSettings)
-		.values({ key: KEY, value })
-		.onConflictDoUpdate({ target: appSettings.key, set: { value } })
+	const merged = { ...coachSettings(), ...input };
+	const value: CoachSettings = {
+		monthlyCapUsd: clampCap(merged.monthlyCapUsd),
+		weeklyReviewAuto: merged.weeklyReviewAuto === true,
+	};
+	db.insert(userSettings)
+		.values({ userId: uid(), key: KEY, value })
+		.onConflictDoUpdate({
+			target: [userSettings.userId, userSettings.key],
+			set: { value },
+		})
 		.run();
 	return value;
 }
@@ -120,10 +158,12 @@ export type Spend = {
 	cachedTokens: number;
 	completionTokens: number;
 	capUsd: number;
+	/** Every user's spend together has reached the global cap (no other numbers are shared). */
+	globalCapReached: boolean;
 };
 
-export function monthSpend(now = new Date()): Spend {
-	const r = db
+function spendWhere(where: SQL) {
+	return db
 		.select({
 			cost: sql<number>`coalesce(sum(${aiCalls.costUsd}), 0)`,
 			calls: sql<number>`count(*)`,
@@ -132,8 +172,20 @@ export function monthSpend(now = new Date()): Spend {
 			completion: sql<number>`coalesce(sum(${aiCalls.completionTokens}), 0)`,
 		})
 		.from(aiCalls)
-		.where(and(gte(aiCalls.createdAt, monthStart(now))))
+		.where(where)
 		.get();
+}
+
+/** All users' spend this month (only ever compared against the global cap). */
+function globalSpendUsd(now = new Date()): number {
+	return spendWhere(gte(aiCalls.createdAt, monthStart(now)))?.cost ?? 0;
+}
+
+/** The current user's spend this month. */
+export function monthSpend(now = new Date()): Spend {
+	const r = spendWhere(
+		mineAnd(aiCalls, gte(aiCalls.createdAt, monthStart(now))),
+	);
 	return {
 		costUsd: r?.cost ?? 0,
 		calls: r?.calls ?? 0,
@@ -141,6 +193,7 @@ export function monthSpend(now = new Date()): Spend {
 		cachedTokens: r?.cached ?? 0,
 		completionTokens: r?.completion ?? 0,
 		capUsd: coachSettings().monthlyCapUsd,
+		globalCapReached: globalSpendUsd(now) >= env.COACH_GLOBAL_MONTHLY_CAP_USD,
 	};
 }
 
@@ -178,7 +231,10 @@ export function requestCostEstimate(req: ChatRequest): number {
 	return estimateCost(req.model, Math.ceil(chars / 3), MAX_TOKENS);
 }
 
-/** Reserve a call's worst-case cost, or refuse it if that would pass the monthly cap. */
+/**
+ * Reserve a call's worst-case cost, or refuse it if that would pass the user's monthly cap or
+ * the global one.
+ */
 function reserveCall(req: ChatRequest, reserveUsd: number): string {
 	return db.transaction(
 		(tx) => {
@@ -186,12 +242,24 @@ function reserveCall(req: ChatRequest, reserveUsd: number): string {
 			if (spend.costUsd + reserveUsd > spend.capUsd)
 				throw new CoachUnavailable(
 					"cap_reached",
-					`This month's coach budget ($${spend.capUsd.toFixed(2)}) is used up. Raise it in Settings or wait for next month.`,
+					tr({
+						en: `This month's coach budget ($${spend.capUsd.toFixed(2)}) is used up. Raise it in Settings or wait for next month.`,
+						sv: `Månadens coachbudget ($${spend.capUsd.toFixed(2)}) är slut. Höj den under Inställningar eller vänta till nästa månad.`,
+					}),
+				);
+			if (globalSpendUsd() + reserveUsd > env.COACH_GLOBAL_MONTHLY_CAP_USD)
+				throw new CoachUnavailable(
+					"cap_reached",
+					tr({
+						en: "The coach has used up this month's shared budget. It's back next month.",
+						sv: "Coachen har förbrukat månadens gemensamma budget. Den är tillbaka nästa månad.",
+					}),
 				);
 			const id = crypto.randomUUID();
 			tx.insert(aiCalls)
 				.values({
 					id,
+					userId: uid(),
 					task: req.task,
 					model: req.model,
 					costUsd: reserveUsd,
@@ -223,7 +291,7 @@ function settleCall(
 				? String((error as Error).message ?? error).slice(0, 500)
 				: null,
 		})
-		.where(eq(aiCalls.id, id))
+		.where(owned(aiCalls, id))
 		.run();
 }
 
@@ -236,29 +304,31 @@ const mayHaveBilled = (err: unknown) =>
 
 /**
  * Anthropic models need explicit cache breakpoints (OpenRouter passes `cache_control` through):
- * one on the system prompt (tools render before it, so they are cached too) and one on the last
- * message, so each tool round reuses everything sent so far.
+ * one on the system prompt's FIRST part (tools render before it, so they are cached too) and one
+ * on the last message, so each tool round reuses everything sent so far. A system prompt given
+ * as parts keeps only the static, shared rules in the first part; the user's own context comes
+ * after the breakpoint, so the prefix every user shares never carries anyone's data.
  */
 export function withPromptCache(
 	model: string,
 	messages: ChatMessage[],
 ): ChatMessage[] {
 	if (!model.startsWith("anthropic/")) return messages;
-	const mark = (c: string | TextPart[]): TextPart[] => {
+	const mark = (c: string | TextPart[], at: "first" | "last"): TextPart[] => {
 		const parts: TextPart[] =
 			typeof c === "string" ? [{ type: "text", text: c }] : [...c];
-		const i = parts.length - 1;
-		if (i >= 0)
+		const i = at === "first" ? 0 : parts.length - 1;
+		if (parts.length)
 			parts[i] = { ...parts[i], cache_control: { type: "ephemeral" } };
 		return parts;
 	};
 	const out = [...messages];
 	if (out[0]?.role === "system")
-		out[0] = { ...out[0], content: mark(out[0].content) };
+		out[0] = { ...out[0], content: mark(out[0].content, "first") };
 	for (let i = out.length - 1; i > 0; i--) {
 		const m = out[i];
 		if (m.role === "user" || m.role === "tool") {
-			out[i] = { ...m, content: mark(m.content) } as ChatMessage;
+			out[i] = { ...m, content: mark(m.content, "last") } as ChatMessage;
 			break;
 		}
 	}
@@ -281,10 +351,7 @@ export const APP_REFERER = "https://github.com/christopherklint97/stal";
 
 export const openRouterChat: ChatFn = async (req) => {
 	if (!env.OPENROUTER_API_KEY)
-		throw new CoachUnavailable(
-			"no_key",
-			"Add OPENROUTER_API_KEY to enable the coach.",
-		);
+		throw new CoachUnavailable("no_key", noKeyMessage());
 	const res = await fetch(`${env.OPENROUTER_BASE_URL}/chat/completions`, {
 		method: "POST",
 		headers: {
