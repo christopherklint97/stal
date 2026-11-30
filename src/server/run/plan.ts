@@ -546,6 +546,7 @@ function compute(now = Date.now(), planOverride?: RunPlanDto): Computed | null {
 		runs: cal,
 		preferred: plan.config.runWeekdays,
 		consecutiveOk: unlocked.quality,
+		from: state.blockedUntil != null ? state.blockedUntil + 1 : undefined,
 	});
 	const dayOfKey = new Map(schedule.runs.map((r) => [r.key, r.day]));
 	const dropped = new Set(schedule.dropped);

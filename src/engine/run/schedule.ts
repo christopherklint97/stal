@@ -193,6 +193,8 @@ export type ScheduleInput = {
 	/** Preferred run weekdays (Mon = 0), soft. */
 	preferred?: readonly number[];
 	consecutiveOk: boolean;
+	/** First day open runs may go on (the day after a red-check rest). */
+	from?: number;
 };
 
 export type CalendarItem =
@@ -238,7 +240,7 @@ export function scheduleWeek(input: ScheduleInput): ScheduledWeek {
 	const fixed = input.runs.filter((r) => r.day != null);
 	let open = input.runs.filter((r) => r.day == null && !r.blocked);
 	const blocked = input.runs.filter((r) => r.day == null && r.blocked);
-	const first = Math.max(week, input.today);
+	const first = Math.max(week, input.today, input.from ?? week);
 	const taken = new Set(fixed.map((r) => r.day));
 	const pool: number[] = [];
 	for (let d = first; d < week + 7; d++) if (!taken.has(d)) pool.push(d);

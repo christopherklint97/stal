@@ -13,6 +13,7 @@ import {
 	weekRuns,
 	weekTarget,
 } from "./plan.ts";
+import { scheduleWeek } from "./schedule.ts";
 
 // A Monday.
 const START = weekOf(20_400);
@@ -77,7 +78,44 @@ describe("walk-run ladder (02 §8.5)", () => {
 			runs: [],
 			done: [],
 		});
-		expect(w.runs.every((r) => r.status === "blocked")).toBe(true);
+		// Runs this week wait for the rest to end; they aren't blocked for the whole week.
+		expect(w.runs.every((r) => r.status === "planned")).toBe(true);
+		const sched = scheduleWeek({
+			week: START,
+			today: START + 1,
+			lifts: [],
+			runs: w.runs.map((r) => ({
+				key: r.key,
+				type: r.type,
+				minutes: r.minutes,
+				day: r.day,
+				done: false,
+				blocked: false,
+			})),
+			consecutiveOk: false,
+			from: START + 4,
+		});
+		expect(sched.runs.every((r) => r.day == null || r.day >= START + 4)).toBe(
+			true,
+		);
+		expect(sched.runs.filter((r) => r.day != null).length).toBe(2);
+		expect(sched.dropped.length).toBe(w.runs.length - 2);
+
+		// Rest that reaches past the week blocks every run left in it.
+		const late = replay({
+			plan: plan({ startStep: 5 }),
+			runs: [run(START + 5, { gate: "red", area: "knee" })],
+			today: START + 5,
+		});
+		const lw = weekRuns({
+			plan: plan(),
+			state: late,
+			week: START,
+			today: START + 5,
+			runs: [],
+			done: [],
+		});
+		expect(lw.runs.every((r) => r.status === "blocked")).toBe(true);
 	});
 
 	test("amber: the step holds and the next run is cut by 30 %", () => {

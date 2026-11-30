@@ -171,7 +171,7 @@ export function reviewFacts(
 			);
 		else if (run.gate === "amber")
 			focus.push(
-				"After the amber check the run plan holds and the next run is 30 % shorter.",
+				"After the amber check the run plan holds and the next run is at least 30 % shorter.",
 			);
 		else if (run.level)
 			focus.push(`Running: ${run.level}; two green checks move you on.`);

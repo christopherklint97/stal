@@ -361,7 +361,7 @@ function applyRun(s: RunState, r: RunEvent) {
 		s.log.push({
 			day: r.day,
 			code: "amber",
-			text: "Amber pain check: the plan holds and the next run is 30 % shorter.",
+			text: "Amber pain check: the plan holds and the next run is at least 30 % shorter.",
 		});
 		return;
 	}
@@ -866,10 +866,15 @@ export function weekRuns(input: WeekInput): {
 			reasons.push({ code: "override_type", text: "Run type changed." });
 		}
 		const day = ov?.day ?? null;
-		const onDay = day ?? Math.max(today, week);
+		// A run without a day can go on the first open day: after a red-check rest, the day
+		// after it. Rest that runs past the week blocks it.
+		const onDay = day ?? Math.max(today, week, (state.blockedUntil ?? -1) + 1);
 		let cadenceCue = false;
 		let status: PlannedRun["status"] = "planned";
-		if (state.blockedUntil != null && onDay <= state.blockedUntil) {
+		if (
+			state.blockedUntil != null &&
+			(onDay <= state.blockedUntil || onDay >= week + 7)
+		) {
 			status = "blocked";
 			reasons.push({
 				code: "red_rest",
@@ -893,7 +898,7 @@ export function weekRuns(input: WeekInput): {
 			spec = trimTo(spec, spec.minutes * AMBER_CUT, state.step);
 			reasons.push({
 				code: "amber_cut",
-				text: "30 % shorter, easy and flat after an amber pain check.",
+				text: "At least 30 % shorter, easy and flat after an amber pain check.",
 			});
 			cadenceCue = true;
 			amberPending = false;
