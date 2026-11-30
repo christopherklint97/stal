@@ -61,7 +61,7 @@ export function DraftChanges({ draft }: { draft: DraftView }) {
 									</span>
 									<ArrowRight
 										className="size-4 text-muted-foreground"
-										aria-label="to"
+										aria-label={t.draft.to}
 									/>
 								</>
 							)}

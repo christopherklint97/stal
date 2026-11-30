@@ -3,7 +3,6 @@ import { LineChart as LineIcon, Trophy, WifiOff } from "lucide-react";
 import { toast } from "sonner";
 import { LineChart } from "#/components/charts.tsx";
 import { Button, Card, EmptyState, PageHeader } from "#/components/ui.tsx";
-import { SET_TYPE_SHORT } from "#/components/workout/set-row.tsx";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import { api } from "#/lib/api.ts";
 import type { ExerciseDetail } from "#/lib/api-types.ts";
@@ -171,7 +170,7 @@ function ExercisePage() {
 							{s.sets
 								.map(
 									(x) =>
-										`${SET_TYPE_SHORT[x.setType] ? `${SET_TYPE_SHORT[x.setType]} ` : ""}${fmt.kg(x.weightKg)}×${x.reps ?? "–"}`,
+										`${t.setTypeShort[x.setType] ? `${t.setTypeShort[x.setType]} ` : ""}${fmt.kg(x.weightKg)}×${x.reps ?? "–"}`,
 								)
 								.join("  ")}
 						</p>

@@ -4,14 +4,6 @@ import type { SetRow } from "#/lib/sync-ops.ts";
 import { cn } from "#/lib/utils.ts";
 import { NumInput } from "./num-input.tsx";
 
-export const SET_TYPE_SHORT = {
-	warmup: "W",
-	working: "",
-	drop: "D",
-	amrap: "A",
-	failure: "F",
-} as const;
-
 export function SetRowView({
 	set,
 	index,
@@ -21,7 +13,7 @@ export function SetRowView({
 	onMenu,
 }: {
 	set: SetRow;
-	/** 1-based number among working sets (warm-ups show "W"). */
+	/** 1-based number among working sets (warm-ups show a letter). */
 	index: number;
 	last: string | null;
 	onChange: (patch: Partial<Pick<SetRow, "weightKg" | "reps">>) => void;
@@ -30,7 +22,7 @@ export function SetRowView({
 }) {
 	const t = useT();
 	const done = set.completedAt != null;
-	const short = SET_TYPE_SHORT[set.setType];
+	const short = t.setTypeShort[set.setType];
 	const effort =
 		set.rir != null
 			? format(t.common.rir, { n: set.rir })

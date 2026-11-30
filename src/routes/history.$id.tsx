@@ -1,7 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Trophy, WifiOff } from "lucide-react";
 import { Button, Card, EmptyState, PageHeader } from "#/components/ui.tsx";
-import { SET_TYPE_SHORT } from "#/components/workout/set-row.tsx";
 import { PR_PRIORITY } from "#/engine/records.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import type { SessionDetail } from "#/lib/api-types.ts";
@@ -109,7 +108,7 @@ function SessionPage() {
 											className="tabular flex items-center gap-3 text-sm"
 										>
 											<span className="w-6 text-muted-foreground">
-												{SET_TYPE_SHORT[s.setType] || i + 1}
+												{t.setTypeShort[s.setType] || i + 1}
 											</span>
 											<span className="font-medium">
 												{fmt.kg(s.weightKg)} kg × {s.reps ?? "–"}

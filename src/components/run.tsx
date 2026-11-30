@@ -29,7 +29,8 @@ import {
 	collisions,
 	type LiftDay,
 } from "#/engine/run/schedule.ts";
-import { format, useT } from "#/i18n/index.ts";
+import { format, getLocale, useT } from "#/i18n/index.ts";
+import { intlLocale } from "#/i18n/locale.ts";
 import { ApiError, api } from "#/lib/api.ts";
 import type {
 	CheckinDue,
@@ -59,9 +60,10 @@ export function dayLabel(
 		month: "short",
 	},
 ): string {
-	return new Intl.DateTimeFormat("en-GB", { ...o, timeZone: "UTC" }).format(
-		day * DAY_MS,
-	);
+	return new Intl.DateTimeFormat(intlLocale(getLocale()), {
+		...o,
+		timeZone: "UTC",
+	}).format(day * DAY_MS);
 }
 
 /** Minutes per km → "6:12 /km". */
@@ -72,8 +74,14 @@ export function paceText(minPerKm: number | null | undefined): string {
 	return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} /km`;
 }
 
+/** Metres → "5.2 km" (one decimal, in the current language's number format). */
 export const km = (m: number | null | undefined) =>
-	m == null ? "–" : `${(Math.round(m / 100) / 10).toFixed(1)} km`;
+	m == null
+		? "–"
+		: `${new Intl.NumberFormat(intlLocale(getLocale()), {
+				minimumFractionDigits: 1,
+				maximumFractionDigits: 1,
+			}).format(Math.round(m / 100) / 10)} km`;
 
 export function runPace(
 	r: Pick<RunDto, "distanceM" | "durationS" | "movingS">,

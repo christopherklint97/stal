@@ -151,6 +151,13 @@ export const sv: Messages = {
 		amrap: "AMRAP",
 		failure: "Till failure",
 	},
+	setTypeShort: {
+		warmup: "U",
+		working: "",
+		drop: "D",
+		amrap: "A",
+		failure: "F",
+	},
 	workout: {
 		noneTitle: "Inget pass pågår",
 		noneBody: "Starta ett från I dag eller Rutiner.",
@@ -466,6 +473,7 @@ export const sv: Messages = {
 			run_type: "Ändra ett löppass",
 		},
 		changes: "Det här ändras",
+		to: "till",
 		sessions: "{n|1 pass|# pass}",
 		field: {
 			sets: "Set",

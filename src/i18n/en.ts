@@ -147,6 +147,14 @@ export const en = {
 		amrap: "AMRAP",
 		failure: "To failure",
 	},
+	/** One-letter set badges; working sets show their number instead. */
+	setTypeShort: {
+		warmup: "W",
+		working: "",
+		drop: "D",
+		amrap: "A",
+		failure: "F",
+	},
 	workout: {
 		noneTitle: "No workout running",
 		noneBody: "Start one from Today or Routines.",
@@ -462,6 +470,7 @@ export const en = {
 			run_type: "Change a run",
 		},
 		changes: "What changes",
+		to: "to",
 		sessions: "{n|1 session|# sessions}",
 		field: {
 			sets: "Sets",
