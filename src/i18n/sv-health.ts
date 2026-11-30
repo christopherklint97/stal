@@ -225,6 +225,12 @@ export const health: Messages["health"] = {
 			"Graviditetsplan: måttlig ansträngning, inga hopp och inget ryggliggande. Stäm av med din barnmorska.",
 		postpartumNote:
 			"De första veckorna efter förlossningen: promenader, lätt styrka och bäckenbotten. Ingen löpning eller hopp än.",
+		runSetupTitle: "Redo för gång–löpning?",
+		runSetupBody:
+			"Fyra snabba tester startar planen för gång–löpning. Tills dess består veckan av promenader.",
+		runOpen: "Öppna löpplanen",
+		runCheckinDue: "Smärtkontroll väntar",
+		walkInstead: "Promenera i stället",
 		onboard: "Skapa din plan för Hälsa & energi",
 		onboardBody: "Svara på några frågor och få din första vecka.",
 	},
@@ -280,6 +286,7 @@ export const health: Messages["health"] = {
 			easy_walk: "Lugn promenad, 10–20 min",
 			easy_pace: "Samma tid, lugnt tempo",
 			half_minutes: "Halva tiden",
+			walk_only: "Bara promenad, samma tid",
 			rest: "Vila i dag",
 		},
 		rested: "Vila blir det. Vi ses i morgon.",
@@ -339,6 +346,10 @@ export const health: Messages["health"] = {
 		MOBILITY_IN_COOLDOWN: "Rörligheten passar efter ett styrkepass.",
 		RUN_PATH_AFTER_WALKING:
 			"Gång–löpning börjar när 30 minuters rask promenad känns lätt.",
+		RUN_PATH_RUNS:
+			"Pass med gång–löpning från din löpplan ersätter några promenader.",
+		RUN_PATH_HELD:
+			"Gång–löpningen är pausad just nu; passen blir promenader lika långa.",
 		DROP_MOBILITY: "Rörligheten ströks för att få plats den här veckan.",
 		SHORTEN_AEROBIC: "Promenaderna kortades för att passa dagarna som är kvar.",
 		STRENGTH_TO_SHORT: "Styrkan blev 10-minutersversionen för att få plats.",

@@ -225,6 +225,12 @@ export const health = {
 			"Pregnancy plan: moderate effort, no jumping or lying on your back. Check with your midwife.",
 		postpartumNote:
 			"Early weeks after birth: walking, easy strength and pelvic-floor work. No running or jumping yet.",
+		runSetupTitle: "Ready for walk–run?",
+		runSetupBody:
+			"Four quick checks start the walk–run plan. Until then your week stays walks.",
+		runOpen: "Open the run plan",
+		runCheckinDue: "Pain check due",
+		walkInstead: "Walk instead",
 		onboard: "Set up your Health & energy plan",
 		onboardBody: "Answer a few questions and get your first week.",
 	},
@@ -280,6 +286,7 @@ export const health = {
 			easy_walk: "Easy walk, 10–20 min",
 			easy_pace: "Same time, easy pace",
 			half_minutes: "Half the time",
+			walk_only: "Walk only, same time",
 			rest: "Rest today",
 		},
 		rested: "Rest it is. See you tomorrow.",
@@ -338,6 +345,10 @@ export const health = {
 		MOBILITY_IN_COOLDOWN: "Mobility fits in after a strength session.",
 		RUN_PATH_AFTER_WALKING:
 			"Walk–run starts once 30 minutes of brisk walking feels easy.",
+		RUN_PATH_RUNS:
+			"Walk–run sessions from your run plan take the place of some walks.",
+		RUN_PATH_HELD:
+			"Walk–run is paused for now; its sessions are walks of the same length.",
 		DROP_MOBILITY: "Mobility dropped to make room this week.",
 		SHORTEN_AEROBIC: "Walks shortened to fit the days left.",
 		STRENGTH_TO_SHORT: "Strength switched to the 10-minute version to fit.",

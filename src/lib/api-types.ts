@@ -32,6 +32,7 @@ import type {
 	LogEntry,
 	Phase,
 	PlannedRun,
+	RunType,
 	Timeline,
 } from "#/engine/run/plan.ts";
 import type { CalendarItem, Collision } from "#/engine/run/schedule.ts";
@@ -184,6 +185,17 @@ export type HealthQueueItem = QueueItem & {
 	done: boolean;
 	/** The day it is suggested for, as a date. */
 	date: string;
+	/**
+	 * A session from the run plan (walk-to-run path): its key, run type and the logged run once
+	 * done. `held` when her mode pauses running: the item is then a walk of the same minutes.
+	 */
+	run?: {
+		key: string;
+		type: RunType;
+		runId: string | null;
+		held: boolean;
+		note: string | null;
+	};
 };
 
 /** Today and this week for the Health & energy goal (research 05). */
@@ -218,6 +230,11 @@ export type HealthDto = {
 	welcomeBack: boolean;
 	/** Ready-made sessions for the open strength and mobility items. */
 	sessions: Record<string, { full: SessionPlan; short: SessionPlan }>;
+	/**
+	 * The walk-to-run path (§3.3): off, "setup" (chosen, run plan not started yet), "active"
+	 * (runs in the queue) or "held" (her mode pauses running; those runs are walks for now).
+	 */
+	runPath: "off" | "setup" | "active" | "held";
 };
 
 export type CheckinDto = Checkin & { at: number };

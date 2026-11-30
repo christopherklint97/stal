@@ -37,6 +37,15 @@ function SetupPage() {
 	const navigate = useNavigate();
 	const { data } = useFetch<RunningDto>("/api/running");
 	const days = useApp((s) => s.boot?.programme?.daysPerWeek ?? 3);
+	// Health & energy: her strength days are the lifting days, her other days the run days.
+	const health = useApp((s) => s.boot?.health ?? null);
+	const healthLift = health
+		? [
+				...new Set(
+					health.queue.filter((q) => q.kind === "strength").map((q) => q.day),
+				),
+			].sort()
+		: null;
 	const plan = data?.plan ?? null;
 	const [goal, setGoal] = useState<Goal>("5k");
 	const [race, setRace] = useState("");
@@ -46,7 +55,11 @@ function SetupPage() {
 	const [baseline, setBaseline] = useState(0);
 	const [hrMax, setHrMax] = useState("");
 	const [liftDays, setLiftDays] = useState<number[] | null>(null);
-	const [runDays, setRunDays] = useState<number[]>([]);
+	const [runDays, setRunDays] = useState<number[]>(() =>
+		health && healthLift
+			? health.profile.days.filter((d) => !healthLift.includes(d))
+			: [],
+	);
 	const [busy, setBusy] = useState(false);
 
 	useEffect(() => {
@@ -60,7 +73,10 @@ function SetupPage() {
 	}, [plan]);
 
 	const lift =
-		liftDays ?? DEFAULT_LIFT_WEEKDAYS[days] ?? DEFAULT_LIFT_WEEKDAYS[3];
+		liftDays ??
+		healthLift ??
+		DEFAULT_LIFT_WEEKDAYS[days] ??
+		DEFAULT_LIFT_WEEKDAYS[3];
 	const allReady = READY.every((k) => ready[k]);
 	const hr = hrMax.trim() ? Math.round(Number(hrMax)) : null;
 	const hrOk = hr == null || (hr >= 120 && hr <= 230);
@@ -92,7 +108,7 @@ function SetupPage() {
 						startStep: phase === "walk_run" ? step : 0,
 						painBaseline: baseline,
 						hrMax: hr,
-						liftWeekdays: liftDays ?? undefined,
+						liftWeekdays: liftDays ?? healthLift ?? undefined,
 						runWeekdays: runDays,
 						ready: true,
 					},

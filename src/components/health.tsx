@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import {
 	AlertTriangle,
 	CheckCircle2,
+	ChevronRight,
 	Circle,
 	Footprints,
 	HeartPulse,
@@ -26,11 +27,24 @@ import {
 } from "#/engine/health/week.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import { api } from "#/lib/api.ts";
-import type { HealthDto, HealthQueueItem } from "#/lib/api-types.ts";
+import type {
+	HealthDto,
+	HealthQueueItem,
+	RunningDto,
+} from "#/lib/api-types.ts";
 import { refresh } from "#/lib/app-store.ts";
-import { useExerciseMap, useStartPlanned } from "#/lib/hooks.ts";
+import { useExerciseMap, useFetch, useStartPlanned } from "#/lib/hooks.ts";
 import { cn } from "#/lib/utils.ts";
-import { Button, Card, Chip, inputClass, Segmented, Sheet } from "./ui.tsx";
+import { CheckinPrompts, GateBanner, PlannedRunCard } from "./run.tsx";
+import {
+	Button,
+	buttonClass,
+	Card,
+	Chip,
+	inputClass,
+	Segmented,
+	Sheet,
+} from "./ui.tsx";
 
 type Messages = ReturnType<typeof useT>;
 
@@ -62,6 +76,13 @@ export function HealthToday({
 	const [logging, setLogging] = useState<ActivityDraft | null>(null);
 	const [menu, setMenu] = useState<HealthQueueItem | null>(null);
 	const next = h.queue.find((q) => q.id === h.nextUp) ?? null;
+	// The walk-to-run path: the run plan's gate, pain check-ins and today's run.
+	const hasRuns = h.queue.some((q) => q.run);
+	const running = useFetch<RunningDto>(hasRuns ? "/api/running" : null);
+	const runChanged = () => {
+		running.reload();
+		void refresh();
+	};
 	const logFor = (q: HealthQueueItem, minutes = q.minutes, easy = false) =>
 		setLogging({
 			kind: q.modality ?? "brisk_walk",
@@ -108,6 +129,32 @@ export function HealthToday({
 			{h.profile.checkinMode !== "off" && h.mode !== "blocked" && (
 				<CheckinCard health={h} />
 			)}
+			{hasRuns && running.data && (
+				<>
+					<GateBanner running={running.data} />
+					<CheckinPrompts due={running.data.checkinsDue} onSaved={runChanged} />
+				</>
+			)}
+			{h.runPath === "setup" && (
+				<Link
+					to="/run/setup"
+					className="flex min-h-14 items-center gap-3 rounded-2xl border bg-card px-4 py-2"
+				>
+					<Footprints
+						className="size-5 shrink-0 text-primary-ink"
+						aria-hidden
+					/>
+					<span className="min-w-0 flex-1">
+						<span className="block font-semibold">
+							{t.health.today.runSetupTitle}
+						</span>
+						<span className="block text-muted-foreground text-xs">
+							{t.health.today.runSetupBody}
+						</span>
+					</span>
+					<ChevronRight className="size-4 shrink-0" aria-hidden />
+				</Link>
+			)}
 			{modeNotesShown.map((note) => (
 				<p key={note} className="rounded-xl bg-muted p-3 text-sm">
 					{note}
@@ -119,7 +166,14 @@ export function HealthToday({
 				</p>
 			)}
 			{next ? (
-				<NextUp health={h} item={next} canStart={canStart} onLog={logFor} />
+				<NextUp
+					health={h}
+					item={next}
+					canStart={canStart}
+					onLog={logFor}
+					running={running.data}
+					onRunChanged={runChanged}
+				/>
 			) : (
 				h.mode !== "blocked" &&
 				h.queue.length > 0 && (
@@ -130,7 +184,12 @@ export function HealthToday({
 			)}
 			{h.mode !== "blocked" && <Targets health={h} />}
 			{h.queue.length > 0 && (
-				<WeekQueue health={h} next={h.nextUp} onMenu={setMenu} />
+				<WeekQueue
+					health={h}
+					next={h.nextUp}
+					onMenu={setMenu}
+					running={running.data}
+				/>
 			)}
 			<Activities
 				health={h}
@@ -196,11 +255,15 @@ function NextUp({
 	item,
 	canStart,
 	onLog,
+	running,
+	onRunChanged,
 }: {
 	health: HealthDto;
 	item: HealthQueueItem;
 	canStart: boolean;
 	onLog: (q: HealthQueueItem, minutes?: number, easy?: boolean) => void;
+	running: RunningDto | null;
+	onRunChanged: () => void;
 }) {
 	const t = useT();
 	const exercises = useExerciseMap();
@@ -220,12 +283,30 @@ function NextUp({
 		if (o === "easy_pace") return onLog(item, item.minutes, true);
 		if (o === "half_minutes")
 			return onLog(item, Math.max(5, Math.round(item.minutes / 2)));
+		if (o === "walk_only")
+			return onLog({ ...item, modality: "brisk_walk" }, item.minutes);
 		if (o === "short_easy" && plans) return void start(item, plans.short);
 		if (o === "as_planned") {
 			if (item.kind === "aerobic") return onLog(item);
 			if (plan) return void start(item, plan);
 		}
 	}
+
+	// A run from the run plan: its own card (steps, watch, log, move); the pain check-in
+	// prompts above pick it up once it's logged.
+	const planned =
+		item.kind === "run" && item.run
+			? running?.week?.runs.find((r) => r.key === item.run?.key)
+			: undefined;
+	if (planned && running && options.length === 0 && !rested)
+		return (
+			<PlannedRunCard
+				run={planned}
+				running={running}
+				heading={t.health.today.nextUp}
+				onChanged={onRunChanged}
+			/>
+		);
 
 	return (
 		<Card className="border-primary">
@@ -240,6 +321,9 @@ function NextUp({
 				{plan?.format === "circuit" &&
 					` · ${format(t.health.today.circuit, { n: plan.rounds })}`}
 			</p>
+			{item.run?.note && (
+				<p className="mt-2 text-muted-foreground text-sm">{item.run.note}</p>
+			)}
 			{plan && (
 				<ul className="mt-3 space-y-1.5">
 					{plan.exercises.map((e) => (
@@ -403,12 +487,15 @@ function WeekQueue({
 	health: h,
 	next,
 	onMenu,
+	running,
 }: {
 	health: HealthDto;
 	next: string | null;
 	onMenu: (q: HealthQueueItem) => void;
+	running: RunningDto | null;
 }) {
 	const t = useT();
+	const checkDue = new Set(running?.checkinsDue.map((c) => c.runId));
 	const why = h.reasons
 		.map((r) => t.health.reasons[r])
 		.filter((x): x is string => !!x);
@@ -458,13 +545,17 @@ function WeekQueue({
 									{itemTitle(t, q)}
 								</span>
 								<span className="block text-muted-foreground text-xs">
-									{q.done
-										? t.health.week.done
-										: q.dropped
-											? t.health.week.dropped
-											: q.status === "skipped"
-												? t.health.week.skipped
-												: `${q.day === h.weekday ? t.health.today.today : t.health.weekdayLong[q.day]} · ${format(t.health.today.minutes, { n: q.version === "short" ? 10 : q.minutes })}`}
+									{q.run?.runId && checkDue.has(q.run.runId)
+										? t.health.today.runCheckinDue
+										: q.run?.note && (q.dropped || q.run.held)
+											? q.run.note
+											: q.done
+												? t.health.week.done
+												: q.dropped
+													? t.health.week.dropped
+													: q.status === "skipped"
+														? t.health.week.skipped
+														: `${q.day === h.weekday ? t.health.today.today : t.health.weekdayLong[q.day]} · ${format(t.health.today.minutes, { n: q.version === "short" ? 10 : q.minutes })}`}
 								</span>
 							</span>
 							{!q.done && (
@@ -534,7 +625,16 @@ function ItemSheet({
 		>
 			{item && (
 				<div className="space-y-4">
-					{item.kind === "aerobic" ? (
+					{item.run?.note && (
+						<p className="text-muted-foreground text-sm">{item.run.note}</p>
+					)}
+					{item.kind === "run" ? (
+						// Runs keep the run plan's days and rules: moved and logged there.
+						<Link to="/run" className={buttonClass("primary", "md", "w-full")}>
+							<Footprints className="size-5" aria-hidden />
+							{t.health.today.runOpen}
+						</Link>
+					) : item.kind === "aerobic" ? (
 						<Button
 							variant="primary"
 							className="w-full"
@@ -568,7 +668,7 @@ function ItemSheet({
 							</div>
 						)
 					)}
-					{item.status === "planned" && days.length > 1 && (
+					{!item.run && item.status === "planned" && days.length > 1 && (
 						<fieldset>
 							<legend className="mb-2 font-medium text-sm">
 								{t.health.week.moveTo}
@@ -588,20 +688,22 @@ function ItemSheet({
 							</div>
 						</fieldset>
 					)}
-					<Button
-						variant="ghost"
-						className="w-full"
-						disabled={busy}
-						onClick={() =>
-							void patch({
-								status: item.status === "skipped" ? "planned" : "skipped",
-							})
-						}
-					>
-						{item.status === "skipped"
-							? t.health.today.unskip
-							: t.health.today.skip}
-					</Button>
+					{!item.run && (
+						<Button
+							variant="ghost"
+							className="w-full"
+							disabled={busy}
+							onClick={() =>
+								void patch({
+									status: item.status === "skipped" ? "planned" : "skipped",
+								})
+							}
+						>
+							{item.status === "skipped"
+								? t.health.today.unskip
+								: t.health.today.skip}
+						</Button>
+					)}
 				</div>
 			)}
 		</Sheet>

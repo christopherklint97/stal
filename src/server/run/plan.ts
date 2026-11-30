@@ -11,6 +11,7 @@ import {
 	runPlans,
 	sessions,
 } from "#/db/schema/index.ts";
+import { healthMode, modeNotes } from "#/engine/health/profile.ts";
 import { readinessLevel } from "#/engine/readiness.ts";
 import type { ReviewRunning } from "#/engine/review.ts";
 import { spikeOf } from "#/engine/run/caps.ts";
@@ -26,6 +27,7 @@ import {
 	type PlannedRun,
 	type PlanSettings,
 	QUALITY_AFTER_WEEKS,
+	type Reason,
 	type RunEvent,
 	type RunState,
 	type RunType,
@@ -61,6 +63,7 @@ import type {
 } from "#/lib/api-types.ts";
 import { mineAnd, owned, uid } from "../context.ts";
 import { exerciseInfos, recentCheckins, weeklyVolume } from "../engine.ts";
+import { goalOf, replanHealthWeek } from "../goal.ts";
 import { HttpError } from "../http.ts";
 import { activeProgramme } from "../programme.ts";
 import { garminStatus } from "./garmin.ts";
@@ -188,6 +191,8 @@ export function createRunPlan(input: z.infer<typeof runPlanInput>): RunPlanDto {
 			})
 			.run();
 	});
+	// The Health & energy week draws its walk-run sessions from this plan.
+	replanHealthWeek();
 	return activeRunPlan() as RunPlanDto;
 }
 
@@ -233,6 +238,7 @@ export function updateRunSettings(
 		extra.raceDate = raceDate;
 	}
 	saveConfig(p.id, { ...p.config, ...config }, extra);
+	replanHealthWeek();
 	return activeRunPlan() as RunPlanDto;
 }
 
@@ -241,6 +247,7 @@ export function archiveRunPlan(): void {
 		.set({ status: "archived", updatedAt: Date.now() })
 		.where(mineAnd(runPlans, eq(runPlans.status, "active")))
 		.run();
+	replanHealthWeek();
 }
 
 // --- replay ------------------------------------------------------------------------------
@@ -437,6 +444,50 @@ function chatLegFlag(now: number): "red" | "amber" | null {
 			: null;
 }
 
+/**
+ * The Health & energy goal pauses running in its cautious modes (research 05 §5.3–5.4): the
+ * light plan (no walk–run), pregnancy (no new walk–run start) and the first 12 weeks after a
+ * birth (no running). Runs not done are blocked with the reason; her week swaps them for walks.
+ */
+export function healthRunHold(now = Date.now()): Reason | null {
+	const p = goalOf().health;
+	if (!p) return null;
+	if (healthMode(p, now) === "blocked")
+		return {
+			code: "health_blocked",
+			text: tr({
+				en: "On hold until you've talked to a doctor.",
+				sv: "Pausad tills du har pratat med en läkare.",
+			}),
+		};
+	const notes = modeNotes(p, now);
+	if (notes.includes("light"))
+		return {
+			code: "health_light",
+			text: tr({
+				en: "On hold in the light plan: walk instead until a doctor or health professional says exercise is okay.",
+				sv: "Pausad i den lätta planen: promenera i stället tills en läkare eller annan vårdpersonal har sagt att träning är okej.",
+			}),
+		};
+	if (notes.includes("pregnancy"))
+		return {
+			code: "health_pregnancy",
+			text: tr({
+				en: "On hold during pregnancy: walk instead, and ask your midwife before running.",
+				sv: "Pausad under graviditeten: promenera i stället och fråga din barnmorska innan du springer.",
+			}),
+		};
+	if (notes.includes("postpartum"))
+		return {
+			code: "health_postpartum",
+			text: tr({
+				en: "On hold until 12 weeks after the birth: walk instead.",
+				sv: "Pausad tills 12 veckor efter förlossningen: promenera i stället.",
+			}),
+		};
+	return null;
+}
+
 // --- the whole picture --------------------------------------------------------------------
 
 type Computed = {
@@ -514,6 +565,7 @@ function compute(now = Date.now(), planOverride?: RunPlanDto): Computed | null {
 			})),
 		overrides,
 		painFlag,
+		held: healthRunHold(now),
 		liftDeload,
 		readinessLow,
 		pace,
@@ -580,6 +632,29 @@ function compute(now = Date.now(), planOverride?: RunPlanDto): Computed | null {
 		pace,
 		programme,
 		unlocked,
+	};
+}
+
+/**
+ * This week's runs for the Health & energy queue: the placed runs (with the scheduler's day,
+ * every cap and the pain gate applied), the ones the scheduler couldn't place, and the placed
+ * runs' minutes. Null without a run plan.
+ */
+export function runWeekForHealth(now = Date.now()): {
+	week: number;
+	runs: (PlannedRun & { dropped: boolean })[];
+	minutes: number;
+} | null {
+	const c = compute(now);
+	if (!c) return null;
+	return {
+		week: c.week,
+		runs: [
+			...c.planned.map((r) => ({ ...r, dropped: false })),
+			...c.dropped.map((r) => ({ ...r, dropped: true })),
+		].sort((a, b) => a.index - b.index),
+		// Runs the scheduler couldn't place this week don't take a walk's place.
+		minutes: c.planned.reduce((n, r) => n + r.minutes, 0),
 	};
 }
 

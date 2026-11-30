@@ -116,6 +116,12 @@ function OnboardingForm() {
 		(q) => yes(q) && !URGENT_SCREEN.includes(q),
 	);
 	const screenNow = packScreen(answers, p.screen);
+	// The 5K offer (§3.3) for a new opt-in; one she already made stays (held while her mode
+	// pauses running) and can be turned off here, unless she now dislikes running.
+	const runPathOffered =
+		!p.prefs.dislikes.includes("running") &&
+		(runPathAllowed({ ...p, screen: { ...p.screen, ...screenNow } }, now) ||
+			existing?.runPath === true);
 
 	type ProfileInput = Omit<HealthProfile, "onboardedAt" | "screen"> & {
 		screen: Omit<HealthProfile["screen"], "at">;
@@ -138,7 +144,7 @@ function OnboardingForm() {
 				p.equipment.gym === "never"
 					? []
 					: p.gymDays.filter((d) => p.days.includes(d)),
-			runPath: p.runPath && runPathAllowed(p, now),
+			runPath: p.runPath && runPathOffered,
 			prefs: {
 				...p.prefs,
 				jumpOk: p.prefs.jumpOk && !isPregnant(p),
@@ -657,10 +663,7 @@ function OnboardingForm() {
 							}))}
 						/>
 					</Question>
-					{runPathAllowed(
-						{ ...p, screen: { ...p.screen, ...screenNow } },
-						now,
-					) && (
+					{runPathOffered && (
 						<Question label={o.prefs.runPathQ} hint={o.prefs.runPathNote}>
 							<YesNo
 								label={o.prefs.runPathQ}

@@ -19,7 +19,8 @@ export const asReadiness = (c: DailyCheckin): Checkin => ({
 	stress: 6 - c.mood,
 });
 
-export type SessionKind = "strength" | "aerobic" | "mobility";
+/** "run": a walk–run session from the run plan (the walk-to-run 5K path, research 05 §3.3). */
+export type SessionKind = "strength" | "aerobic" | "mobility" | "run";
 
 /** What a low day offers instead of the plan; the first is the gentle default (§6.4). */
 export type DayOption =
@@ -28,6 +29,7 @@ export type DayOption =
 	| "easy_walk"
 	| "easy_pace"
 	| "half_minutes"
+	| "walk_only"
 	| "rest";
 
 export type DayAdjustment = {
@@ -70,7 +72,10 @@ export function adjustToday(
 				? ["short_easy", "easy_walk", "rest"]
 				: kind === "aerobic"
 					? ["easy_pace", "half_minutes", "rest"]
-					: ["as_planned", "rest"];
+					: kind === "run"
+						? // Never a hard run day: walk the same minutes instead (§6.4).
+							["walk_only", "rest"]
+						: ["as_planned", "rest"];
 		return {
 			level: "low",
 			reason:

@@ -698,6 +698,11 @@ export type WeekInput = {
 	overrides?: Readonly<Record<string, Override>>;
 	/** Lower-body pain flags from chat or the gate (red/amber on knee, hip, ankle, whole body). */
 	painFlag?: "red" | "amber" | null;
+	/**
+	 * Running is on hold for another reason (the Health & energy goal's light, pregnancy or
+	 * early-postpartum mode, research 05 §5.3–5.4): every run not done is blocked with it.
+	 */
+	held?: Reason | null;
 	liftDeload?: boolean;
 	readinessLow?: boolean;
 	/** Recent easy pace, minutes per km (for distance estimates and the distance cap). */
@@ -933,6 +938,10 @@ export function weekRuns(input: WeekInput): {
 					sv: "En aktiv smärtflagga på benen pausar löpningen tills den är borttagen.",
 				}),
 			});
+		}
+		if (input.held) {
+			status = "blocked";
+			reasons.push(input.held);
 		}
 		if (input.painFlag === "amber" || amberPending) {
 			if (

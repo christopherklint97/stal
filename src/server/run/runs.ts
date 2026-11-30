@@ -22,6 +22,7 @@ import {
 } from "#/engine/run/pain-gate.ts";
 import type { RunCheckinDto, RunDetailDto, RunDto } from "#/lib/api-types.ts";
 import { mine, mineAnd, owned, uid } from "../context.ts";
+import { goalOf } from "../goal.ts";
 import { HttpError, json } from "../http.ts";
 import {
 	isZip,
@@ -41,7 +42,7 @@ export const MAX_FILES = 50;
 /** Uncompressed FIT bytes accepted from one request, across all files and zips. */
 export const MAX_UNPACKED_BYTES = ZIP_LIMITS.maxTotal;
 
-/** The current user's time zone: their latest logged session's or run's, else UTC. */
+/** The current user's time zone: their latest logged session's or run's, else their health answers', else UTC. */
 export function userTz(): string {
 	const s = db
 		.select({ tz: sessions.tz, at: sessions.startedAt })
@@ -60,7 +61,8 @@ export function userTz(): string {
 	const latest = [s, r]
 		.filter((x): x is { tz: string; at: number } => Boolean(x))
 		.sort((a, b) => b.at - a.at)[0];
-	return latest?.tz ?? "UTC";
+	// Before anything is logged: the time zone from her Health & energy answers, if any.
+	return latest?.tz ?? goalOf().health?.tz ?? "UTC";
 }
 
 export const validTz = (tz: string | null | undefined): string => {

@@ -87,14 +87,20 @@ import {
 	planWeek,
 	type QueueItem,
 	reshuffle,
+	sortQueue,
 	type WeekHistory,
 } from "#/engine/health/week.ts";
 import { dayOf, isoOf, localDay, weekday, weekOf } from "#/engine/run/days.ts";
-import type { ActivityDto, HealthDto } from "#/lib/api-types.ts";
+import type {
+	ActivityDto,
+	HealthDto,
+	HealthQueueItem,
+} from "#/lib/api-types.ts";
 import { mine, mineAnd, owned, uid } from "./context.ts";
 import { activePainFlags } from "./engine.ts";
-import { goalOf } from "./goal.ts";
+import { goalOf, replanHealthWeek } from "./goal.ts";
 import { HttpError } from "./http.ts";
+import { healthRunHold, runWeekForHealth } from "./run/plan.ts";
 
 // --- profile ---
 
@@ -225,8 +231,15 @@ export function saveGoal(input: z.infer<typeof goalInput>, now = Date.now()) {
 			tz: validTz(p.tz),
 			onboardedAt: before?.onboardedAt ?? now,
 		} as HealthProfile;
-		// The 5K offer only stands while it is allowed (§3.3).
-		if (health.runPath && !runPathAllowed(health, now)) health.runPath = false;
+		// A new 5K opt-in needs the offer to be allowed (§3.3). One she already made stays
+		// through light, pregnancy or early-postpartum mode (the runs are held, not dropped),
+		// unless she now dislikes running.
+		if (
+			health.runPath &&
+			!runPathAllowed(health, now) &&
+			!(before?.runPath && !health.prefs.dislikes.includes("running"))
+		)
+			health.runPath = false;
 	}
 	db.insert(userProfiles)
 		.values({ userId: uid(), goal: input.goal, health })
@@ -235,12 +248,7 @@ export function saveGoal(input: z.infer<typeof goalInput>, now = Date.now()) {
 			set: { goal: input.goal, health, updatedAt: now },
 		})
 		.run();
-	if (health) {
-		const weekStart = isoOf(weekOf(localDay(now, health.tz)));
-		db.delete(planWeeks)
-			.where(mineAnd(planWeeks, eq(planWeeks.weekStart, weekStart)))
-			.run();
-	}
+	replanHealthWeek(now);
 	return goalOf();
 }
 
@@ -479,10 +487,11 @@ function historyOf(weekStart: string, tz: string): WeekHistory | null {
 	if (!row) return null;
 	const w = weekDone(weekStart, tz);
 	const planned = row.queue.length;
+	const doneN = row.queue.filter((q) => w.done.has(q.id)).length;
 	return {
 		targets: row.targets,
 		movementMin: w.movementMin,
-		completion: planned ? Math.min(1, w.done.size / planned) : 1,
+		completion: planned ? Math.min(1, doneN / planned) : 1,
 	};
 }
 
@@ -522,11 +531,22 @@ function daysOff(today: number, tz: string): number | null {
 }
 
 /** This week's stored plan, generated on first read from last week's reality (§6.2). */
+/** Where the walk-to-run path stands, with this week's runs from the run plan. */
+function runPathOf(p: HealthProfile, now: number) {
+	if (!p.runPath) return { path: "off" as const, week: null };
+	const week = runWeekForHealth(now);
+	if (healthRunHold(now)) return { path: "held" as const, week };
+	return week
+		? { path: "active" as const, week }
+		: { path: "setup" as const, week: null };
+}
+
 function weekPlan(
 	p: HealthProfile,
 	mode: HealthMode,
 	today: number,
 	flags: string[],
+	run: ReturnType<typeof runPathOf>,
 ) {
 	const weekStart = isoOf(weekOf(today));
 	const row = db
@@ -547,6 +567,13 @@ function weekPlan(
 		energyLow: flags.includes("ENERGY_TREND_LOW"),
 		maintenance: flags.includes("PERSISTENT_LOW_ENERGY"),
 		daysOff: last ? off : null,
+		run:
+			run.path === "off"
+				? null
+				: {
+						path: run.path,
+						runMinutes: run.week?.week === weekOf(today) ? run.week.minutes : 0,
+					},
 	});
 	return (
 		db
@@ -805,14 +832,18 @@ export function healthToday(now = Date.now()): HealthDto | null {
 	const wd = weekday(todayN) as Weekday;
 	const checkins = checkinsSince(isoOf(todayN - 27));
 	const well = wellness(checkins, today);
-	const row = weekPlan(p, mode, todayN, well.flags);
+	const run = runPathOf(p, now);
+	const row = weekPlan(p, mode, todayN, well.flags, run);
 	if (!row) throw new HttpError(500, "week plan");
 	const done = weekDone(row.weekStart, p.tz);
 	const strengthToday = done.strengthDays.has(today);
 	const shuffled = reshuffle(row.queue, done.done, wd, p, strengthToday);
-	const queue = shuffled.queue;
+	const runs = runItems(run, row.weekStart, wd, done.done);
+	for (const r of runs) if (r.done) done.done.add(r.id);
+	const queue = sortQueue([...shuffled.queue, ...runs]);
+	const runOf = new Map(runs.map((r) => [r.id, r.run]));
 	const next =
-		mode === "blocked" ? null : nextUp(queue, done.done, strengthToday);
+		mode === "blocked" ? null : nextUp(queue, done.done, strengthToday, wd);
 	const checkin = checkins.find((c) => c.date === today) ?? null;
 	const earlier = checkins.filter((c) => c.date !== today);
 	const off = daysOff(todayN, p.tz);
@@ -877,6 +908,7 @@ export function healthToday(now = Date.now()): HealthDto | null {
 			...q,
 			done: done.done.has(q.id),
 			date: isoOf(dayOf(row.weekStart) + q.day),
+			...(runOf.has(q.id) ? { run: runOf.get(q.id) } : {}),
 		})),
 		nextUp: next?.id ?? null,
 		progress: {
@@ -893,5 +925,60 @@ export function healthToday(now = Date.now()): HealthDto | null {
 		pattern: energyPattern(checkinsSince(isoOf(todayN - 90)), activeDays),
 		welcomeBack,
 		sessions: sessionsOut,
+		runPath: run.path,
 	};
+}
+
+/**
+ * This week's runs from the run plan as queue items (`R1`, `R2`, ... by the plan's order). The
+ * run plan keeps its caps, pain gate and days; a run her mode holds becomes a walk of the same
+ * minutes (§5.3–5.4), one the pain gate or the scheduler blocks is shown as dropped. Done is the
+ * run logged, or the walk she logged in its place.
+ */
+function runItems(
+	run: ReturnType<typeof runPathOf>,
+	weekStart: string,
+	today: Weekday,
+	done: ReadonlySet<string>,
+): (QueueItem & Pick<HealthQueueItem, "run"> & { done: boolean })[] {
+	const start = dayOf(weekStart);
+	if (run.path === "off" || run.path === "setup" || run.week?.week !== start)
+		return [];
+	const held = run.path === "held";
+	return run.week.runs.map((r) => {
+		const id = `R${r.index + 1}`;
+		const at = r.day != null && r.day >= start && r.day < start + 7;
+		const blocked = r.status === "blocked";
+		const walk = held && blocked;
+		return {
+			id,
+			kind: walk ? "aerobic" : "run",
+			label: null,
+			minutes: r.minutes,
+			modality: walk
+				? "brisk_walk"
+				: r.type === "walk_run"
+					? "walk_run"
+					: "easy_run",
+			day: (at ? (r.day as number) - start : today) as Weekday,
+			version: "full",
+			status: "planned",
+			...((blocked && !walk) || r.dropped ? { dropped: true } : {}),
+			done: r.status === "done" || done.has(id),
+			run: {
+				key: r.key,
+				type: r.type,
+				runId: r.doneRunId,
+				held: walk,
+				note: blocked
+					? (r.reasons.find(
+							(x) =>
+								x.code === "red_rest" ||
+								x.code === "pain_flag" ||
+								x.code.startsWith("health_"),
+						)?.text ?? null)
+					: null,
+			},
+		};
+	});
 }
