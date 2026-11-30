@@ -82,6 +82,7 @@ const LOAD_TYPES = [
 	"machine",
 	"cable",
 	"bodyweight",
+	"band",
 	"other",
 ] as const;
 const EQUIPMENT: Record<(typeof LOAD_TYPES)[number], string> = {
@@ -90,6 +91,7 @@ const EQUIPMENT: Record<(typeof LOAD_TYPES)[number], string> = {
 	machine: "machine",
 	cable: "cable",
 	bodyweight: "body only",
+	band: "bands",
 	other: "other",
 };
 

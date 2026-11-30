@@ -1,0 +1,605 @@
+import { describe, expect, test } from "bun:test";
+import {
+	adjustToday,
+	type DailyCheckin,
+	energyPattern,
+	wellness,
+} from "./checkin.ts";
+import { filterOf, ladderFor } from "./ladders.ts";
+import {
+	defaultHealthProfile,
+	type HealthProfile,
+	healthMode,
+	homeLevel,
+	levelForDay,
+	runPathAllowed,
+} from "./profile.ts";
+import {
+	type Exposure,
+	type LoadKind,
+	type ProgressCtx,
+	replay,
+	startRank,
+} from "./progression.ts";
+import { mobilitySession, strengthSession } from "./session.ts";
+import {
+	movementMinutes,
+	nextUp,
+	type PlanInput,
+	planWeek,
+	reshuffle,
+} from "./week.ts";
+
+const NOW = Date.parse("2026-12-02T08:00:00Z");
+const DAY = 86_400_000;
+
+/** The second user: gym and home, dumbbells, bands and a mat. */
+function secondUser(): HealthProfile {
+	const p = defaultHealthProfile(NOW);
+	return {
+		...p,
+		equipment: {
+			items: ["bands", "dumbbells", "mat"],
+			bands: ["light", "medium", "heavy"],
+			dumbbellsKg: [4, 6, 8],
+			kettlebellsKg: [],
+			gym: "occasionally",
+		},
+		days: [0, 2, 4, 5],
+		gymDays: [2],
+		minutes: 45,
+		activity: { days: 2, minutes: 40, strengthDays: 1, walk30: "yes" },
+	};
+}
+
+describe("profile", () => {
+	test("screen: chest pain blocks until assessed; another yes is light until cleared", () => {
+		const p = defaultHealthProfile(NOW);
+		const answers = {
+			heart: false,
+			chest_pain: true,
+			dizziness: false,
+			chronic: false,
+			medication: false,
+			joint: false,
+			supervised: false,
+		};
+		expect(healthMode({ ...p, screen: { ...p.screen, answers } }, NOW)).toBe(
+			"blocked",
+		);
+		expect(
+			healthMode(
+				{ ...p, screen: { ...p.screen, answers, assessed: true } },
+				NOW,
+			),
+		).toBe("light");
+		const joint = { ...answers, chest_pain: false, joint: true };
+		expect(
+			healthMode({ ...p, screen: { ...p.screen, answers: joint } }, NOW),
+		).toBe("light");
+		expect(
+			healthMode(
+				{ ...p, screen: { ...p.screen, answers: joint, cleared: "yes" } },
+				NOW,
+			),
+		).toBe("normal");
+	});
+
+	test("pregnancy and early postpartum are their own modes", () => {
+		const p = defaultHealthProfile(NOW);
+		const preg = {
+			...p,
+			pregnancy: { status: "pregnant" as const, since: null, due: null },
+		};
+		expect(healthMode(preg, NOW)).toBe("pregnancy");
+		const pp = (since: string) => ({
+			...p,
+			pregnancy: { status: "postpartum" as const, since, due: null },
+		});
+		expect(healthMode(pp("2026-11-01"), NOW)).toBe("postpartum");
+		expect(healthMode(pp("2026-06-01"), NOW)).toBe("normal");
+		expect(runPathAllowed(preg, NOW)).toBe(false);
+		expect(
+			runPathAllowed(
+				{ ...p, prefs: { ...p.prefs, dislikes: ["running"] } },
+				NOW,
+			),
+		).toBe(false);
+		expect(runPathAllowed(p, NOW)).toBe(true);
+	});
+
+	test("equipment level per day: gym days use the gym, home days her kit", () => {
+		const p = secondUser();
+		expect(homeLevel(p)).toBe("db");
+		expect(levelForDay(p, 2)).toBe("gym");
+		expect(levelForDay(p, 0)).toBe("db");
+	});
+});
+
+describe("ladders", () => {
+	const f = filterOf(secondUser(), false);
+	test("home levels are cumulative; advanced bodyweight rungs give way", () => {
+		const squat = ladderFor("squat", "db", f).map((r) => r.ex);
+		expect(squat[0]).toBe("stal-sit-to-stand");
+		expect(squat).toContain("Squats_-_With_Bands");
+		expect(squat).toContain("Goblet_Squat");
+		expect(squat).not.toContain("stal-pistol-to-box");
+		expect(squat).not.toContain("Front_Squats_With_Two_Kettlebells");
+		expect(
+			ladderFor(
+				"squat",
+				"none",
+				filterOf(defaultHealthProfile(NOW), false),
+			).map((r) => r.ex),
+		).toContain("stal-pistol-to-box");
+	});
+	test("floor and pregnancy filters; pull without kit falls back safely", () => {
+		const noFloor = { ...f, floorOk: false };
+		expect(ladderFor("core", "none", noFloor).map((r) => r.ex)).toEqual([
+			"stal-single-leg-stand",
+		]);
+		const preg = filterOf(secondUser(), true);
+		expect(ladderFor("hinge", "db", preg).some((r) => r.supine)).toBe(false);
+		const bare = filterOf(defaultHealthProfile(NOW), false);
+		expect(ladderFor("pull", "none", bare).map((r) => r.ex)).toEqual([
+			"stal-prone-ytw",
+		]);
+	});
+	test("gym days have their own column", () => {
+		expect(ladderFor("pull", "gym", f)[0]?.ex).toBe("Seated_Cable_Rows");
+		expect(ladderFor("core", "gym", f)[0]?.ex).toBe("Dead_Bug");
+	});
+});
+
+describe("progression", () => {
+	const f = filterOf(secondUser(), false);
+	const load = (id: string): LoadKind =>
+		id.includes("band") || id.includes("Band")
+			? { kind: "band" }
+			: id.includes("Dumbbell") || id === "Goblet_Squat"
+				? { kind: "kg", step: 2 }
+				: { kind: "bw" };
+	const ctx = (over: Partial<ProgressCtx> = {}): ProgressCtx => ({
+		pattern: "push",
+		level: "none",
+		ladder: ladderFor("push", "none", f),
+		startRank: 1,
+		startSets: 2,
+		conservative: false,
+		hold: false,
+		bands: ["light", "medium", "heavy"],
+		dumbbellsKg: [4, 6, 8],
+		loadOf: load,
+		now: NOW,
+		...over,
+	});
+	const ex = (
+		d: number,
+		exerciseId: string,
+		reps: number[],
+		effort: Exposure["effort"] = "good",
+		extra: Partial<Exposure> = {},
+	): Exposure => ({
+		at: NOW - (8 - d) * DAY,
+		exerciseId,
+		reps,
+		seconds: [],
+		kg: null,
+		band: null,
+		effort,
+		...extra,
+	});
+
+	test("calibration starts at the tier's rung and adjusts once", () => {
+		expect(startRank("inactive", "push", false)).toBe(0);
+		expect(startRank("some", "squat", true)).toBe(0);
+		const s0 = replay(ctx(), []);
+		expect(s0.rung.ex).toBe("Incline_Push-Up");
+		expect(s0.reason).toBe("CALIBRATE");
+		const down = replay(ctx(), [ex(1, "Incline_Push-Up", [3, 3])]);
+		expect(down.rung.ex).toBe("stal-wall-push-up");
+		expect(down.reason).toBe("CALIBRATE_DOWN");
+		const up = replay(ctx(), [ex(1, "Incline_Push-Up", [15, 15], "easy")]);
+		expect(up.rung.ex).toBe("stal-knee-push-up");
+		expect(up.reason).toBe("CALIBRATE_UP");
+	});
+
+	test("reps first, then the next rung after two exposures at the top", () => {
+		const c = ctx();
+		const a = replay(c, [ex(1, "Incline_Push-Up", [10, 9])]);
+		expect(a.reason).toBe("ADD_REP");
+		expect(a.target).toBe(10);
+		const b = replay(c, [
+			ex(1, "Incline_Push-Up", [10, 9]),
+			ex(3, "Incline_Push-Up", [15, 15]),
+		]);
+		expect(b.reason).toBe("ADD_REP");
+		const top = replay(c, [
+			ex(1, "Incline_Push-Up", [10, 9]),
+			ex(3, "Incline_Push-Up", [15, 15]),
+			ex(5, "Incline_Push-Up", [15, 15]),
+		]);
+		expect(top.reason).toBe("NEXT_VARIATION");
+		expect(top.rung.ex).toBe("stal-knee-push-up");
+		expect(top.target).toBe(8);
+	});
+
+	test("two misses right after advancing step back with slow lowering", () => {
+		const c = ctx();
+		const s = replay(c, [
+			ex(1, "Incline_Push-Up", [12, 12]),
+			ex(3, "Incline_Push-Up", [15, 15], "easy"),
+			ex(5, "stal-knee-push-up", [5, 4], "hard"),
+			ex(7, "stal-knee-push-up", [5, 4], "couldnt_finish"),
+		]);
+		expect(s.reason).toBe("RUNG_TOO_HARD");
+		expect(s.rung.ex).toBe("Incline_Push-Up");
+		expect(s.tempo).toBe("3-1-1");
+	});
+
+	test("bands step up before the rung changes", () => {
+		const c = ctx({
+			pattern: "pull",
+			level: "bands",
+			ladder: ladderFor("pull", "bands", f),
+			startRank: 2,
+		});
+		expect(c.ladder[2]?.ex).toBe("Band_Pull_Apart");
+		const s = replay(c, [
+			ex(1, "Band_Pull_Apart", [12, 12], "good", { band: "light" }),
+			ex(3, "Band_Pull_Apart", [15, 15], "easy", { band: "light" }),
+		]);
+		expect(s.reason).toBe("NEXT_BAND");
+		expect(s.band).toBe("medium");
+		expect(s.rung.ex).toBe("Band_Pull_Apart");
+	});
+
+	test("dumbbells move to the next weight she owns, not past +20 %", () => {
+		const c = ctx({
+			pattern: "squat",
+			level: "db",
+			ladder: ladderFor("squat", "db", f),
+			startRank: 5,
+		});
+		expect(c.ladder[5]?.ex).toBe("Goblet_Squat");
+		const ok = replay(c, [
+			ex(1, "Goblet_Squat", [12, 12], "good", { kg: 6 }),
+			ex(3, "Goblet_Squat", [15, 15], "easy", { kg: 6 }),
+		]);
+		// 6 → 8 kg is +33 %: the next variation comes first.
+		expect(ok.reason).toBe("NEXT_VARIATION");
+		const c2 = ctx({ ...c, dumbbellsKg: [10, 12] });
+		const s2 = replay(c2, [
+			ex(1, "Goblet_Squat", [12, 12], "good", { kg: 10 }),
+			ex(3, "Goblet_Squat", [15, 15], "easy", { kg: 10 }),
+		]);
+		expect(s2.reason).toBe("ADD_LOAD");
+		expect(s2.loadKg).toBe(12);
+	});
+
+	test("conservative: reps only, no new rung", () => {
+		const s = replay(ctx({ conservative: true }), [
+			ex(1, "Incline_Push-Up", [12, 12]),
+			ex(3, "Incline_Push-Up", [15, 15], "easy"),
+			ex(5, "Incline_Push-Up", [15, 15], "easy"),
+		]);
+		expect(s.rung.ex).toBe("Incline_Push-Up");
+		expect(s.target).toBe(16);
+		expect(s.repMax).toBe(20);
+	});
+
+	test("holds progress by 5 s up to 45 s", () => {
+		const c = ctx({
+			pattern: "core",
+			ladder: ladderFor("core", "none", f),
+			startRank: 3,
+		});
+		expect(c.ladder[3]?.ex).toBe("Plank");
+		const s = replay(c, [
+			{ ...ex(1, "Plank", []), seconds: [20, 20] },
+			{ ...ex(3, "Plank", []), seconds: [25, 25] },
+		]);
+		expect(s.reason).toBe("ADD_TIME");
+		expect(s.target).toBe(30);
+	});
+
+	test("re-entry after two weeks off: one rung down, starting sets", () => {
+		const c = ctx({ startSets: 1 });
+		const s = replay({ ...c, now: NOW + 20 * DAY }, [
+			ex(1, "Incline_Push-Up", [12, 12]),
+			ex(3, "Incline_Push-Up", [15, 15], "easy"),
+		]);
+		expect(s.reason).toBe("REENTRY");
+		expect(s.rung.ex).toBe("Incline_Push-Up");
+		expect(s.sets).toBe(1);
+	});
+
+	test("the weekly gate holds the latest advance", () => {
+		const s = replay(ctx({ hold: true }), [
+			ex(1, "Incline_Push-Up", [12, 12]),
+			ex(3, "Incline_Push-Up", [15, 15], "easy"),
+		]);
+		expect(s.reason).toBe("HOLD");
+		expect(s.rung.ex).toBe("Incline_Push-Up");
+	});
+});
+
+describe("week", () => {
+	const input = (over: Partial<PlanInput> = {}): PlanInput => ({
+		profile: secondUser(),
+		mode: "normal",
+		weekStart: "2026-11-30",
+		last: null,
+		before: null,
+		energyLow: false,
+		maintenance: false,
+		daysOff: null,
+		...over,
+	});
+
+	test("four days × 45 min: two strength sessions apart, walks and mobility", () => {
+		const w = planWeek(input());
+		expect(w.targets).toEqual({
+			aerobicMin: 90,
+			strengthN: 2,
+			mobilityN: 2,
+			balanceN: 0,
+		});
+		const s = w.queue.filter((q) => q.kind === "strength");
+		expect(s.map((q) => q.day)).toEqual([0, 4]);
+		expect(w.queue.filter((q) => q.kind === "aerobic").length).toBeGreaterThan(
+			0,
+		);
+		expect(w.queue.filter((q) => q.kind === "mobility").length).toBe(2);
+		expect(
+			w.queue
+				.filter((q) => q.kind === "aerobic")
+				.reduce((n, q) => n + q.minutes, 0),
+		).toBeGreaterThanOrEqual(85);
+	});
+
+	test("two days × 20 min: strength first, walking covers the rest", () => {
+		const p = { ...secondUser(), days: [1, 4] as const, minutes: 20 as const };
+		const w = planWeek(input({ profile: { ...p, days: [...p.days] } }));
+		expect(w.queue.filter((q) => q.kind === "strength").length).toBe(2);
+		expect(w.reasons).toContain("AEROBIC_VIA_EVERYDAY");
+	});
+
+	test("ramp from what she did, right-size after two thin weeks", () => {
+		const targets = { aerobicMin: 90, strengthN: 2, mobilityN: 2, balanceN: 0 };
+		const up = planWeek(
+			input({ last: { targets, movementMin: 100, completion: 0.95 } }),
+		);
+		expect(up.targets.aerobicMin).toBe(115);
+		const small = planWeek(
+			input({
+				last: { targets, movementMin: 30, completion: 0.3 },
+				before: { targets, movementMin: 20, completion: 0.4 },
+			}),
+		);
+		expect(small.targets.aerobicMin).toBe(35);
+		expect(small.reasons).toContain("RIGHT_SIZE");
+		const capped = planWeek(
+			input({
+				last: {
+					targets: { ...targets, aerobicMin: 150 },
+					movementMin: 200,
+					completion: 1,
+				},
+			}),
+		);
+		expect(capped.targets.aerobicMin).toBe(150);
+	});
+
+	test("blocked screen: no plan", () => {
+		const w = planWeek(input({ mode: "blocked" }));
+		expect(w.queue).toEqual([]);
+		expect(w.reasons).toEqual(["SCREEN_BLOCKED"]);
+	});
+
+	test("after a week off the strength sessions start short", () => {
+		const targets = { aerobicMin: 90, strengthN: 2, mobilityN: 2, balanceN: 0 };
+		const w = planWeek(
+			input({ last: { targets, movementMin: 0, completion: 0 }, daysOff: 9 }),
+		);
+		expect(
+			w.queue
+				.filter((q) => q.kind === "strength")
+				.every((q) => q.version === "short"),
+		).toBe(true);
+	});
+
+	test("missed sessions reshuffle into the days left; nothing doubles up", () => {
+		const w = planWeek(input());
+		// Thursday, nothing done yet: Mon, Wed sessions were missed.
+		const r = reshuffle(w.queue, new Set(), 3, secondUser(), false);
+		const live = r.queue.filter((q) => !q.dropped);
+		const strength = live.filter((q) => q.kind === "strength");
+		expect(strength.length).toBeGreaterThanOrEqual(1);
+		expect(new Set(strength.map((q) => q.day)).size).toBe(strength.length);
+		expect(live.every((q) => q.day >= 3)).toBe(true);
+		for (const d of [3, 4, 5]) {
+			const m = live
+				.filter((q) => q.day === d)
+				.reduce((n, q) => n + q.minutes, 0);
+			expect(m).toBeLessThanOrEqual(45);
+		}
+		expect(r.reasons[0]).toBe("DROP_MOBILITY");
+	});
+
+	test("Sunday with everything left keeps one strength session", () => {
+		const w = planWeek(input());
+		const r = reshuffle(w.queue, new Set(), 6, secondUser(), false);
+		const live = r.queue.filter((q) => !q.dropped);
+		expect(live.filter((q) => q.kind === "strength").length).toBe(1);
+		expect(live.every((q) => q.day === 6)).toBe(true);
+	});
+
+	test("next up skips strength once strength is done today", () => {
+		const w = planWeek(input());
+		const first = nextUp(w.queue, new Set(), false);
+		expect(first?.id).toBe("S-A");
+		const after = nextUp(w.queue, new Set(["S-A"]), true);
+		expect(after?.kind).not.toBe("strength");
+	});
+
+	test("movement minutes: vigorous counts double, easy not at all", () => {
+		expect(movementMinutes(20, "vigorous")).toBe(40);
+		expect(movementMinutes(30, "moderate")).toBe(30);
+		expect(movementMinutes(30, "easy")).toBe(0);
+	});
+});
+
+describe("sessions", () => {
+	const f = filterOf(secondUser(), false);
+	const states = new Map(
+		(["squat", "push", "hinge", "pull", "core", "carry"] as const).map((p) => [
+			p,
+			replay(
+				{
+					pattern: p,
+					level: "db",
+					ladder: ladderFor(p, "db", f),
+					startRank: 1,
+					startSets: 2,
+					conservative: false,
+					hold: false,
+					bands: [],
+					dumbbellsKg: [],
+					loadOf: () => ({ kind: "bw" }),
+					now: NOW,
+				},
+				[],
+			),
+		]),
+	);
+
+	test("the 10-minute version: 4 patterns × 2 rounds", () => {
+		const s = strengthSession({
+			label: "A",
+			minutes: 45,
+			version: "short",
+			states,
+			easy: false,
+		});
+		expect(s.format).toBe("circuit");
+		expect(s.rounds).toBe(2);
+		expect(s.exercises.map((e) => e.slot)).toEqual([
+			"squat@db",
+			"push@db",
+			"hinge@db",
+			"pull@db",
+		]);
+	});
+
+	test("format follows the minutes; an easy day takes a set off, never adds", () => {
+		expect(
+			strengthSession({
+				label: "A",
+				minutes: 20,
+				version: "full",
+				states,
+				easy: false,
+			}).format,
+		).toBe("circuit");
+		expect(
+			strengthSession({
+				label: "A",
+				minutes: 30,
+				version: "full",
+				states,
+				easy: false,
+			}).format,
+		).toBe("pairs");
+		const full = strengthSession({
+			label: "A",
+			minutes: 45,
+			version: "full",
+			states,
+			easy: false,
+		});
+		const easy = strengthSession({
+			label: "A",
+			minutes: 45,
+			version: "full",
+			states,
+			easy: true,
+		});
+		expect(full.format).toBe("full");
+		for (const [i, e] of easy.exercises.entries()) {
+			expect(e.sets).toBeLessThanOrEqual(full.exercises[i]?.sets ?? 0);
+			expect(e.targetRir).toBe(4);
+		}
+	});
+
+	test("mobility: floor moves filtered, balance at 65+", () => {
+		const m = mobilitySession({
+			n: 1,
+			filter: { ...f, floorOk: false },
+			balance: true,
+		});
+		expect(m.exercises.map((e) => e.exerciseId)).not.toContain("Cat_Stretch");
+		expect(m.exercises.some((e) => e.slot === "balance")).toBe(true);
+	});
+});
+
+describe("check-ins", () => {
+	const c = (
+		date: string,
+		energy: number,
+		mood = 3,
+		sleep = 3,
+	): DailyCheckin => ({
+		date,
+		energy,
+		mood,
+		sleep,
+		ill: "none",
+	});
+	const days = (n: number, f: (i: number) => DailyCheckin) =>
+		Array.from({ length: n }, (_, i) => f(i));
+	const date = (i: number) =>
+		new Date(Date.parse("2026-12-01T00:00:00Z") - i * DAY)
+			.toISOString()
+			.slice(0, 10);
+
+	test("ill below the neck means rest; a low day offers gentler options", () => {
+		expect(
+			adjustToday(
+				"strength",
+				{ ...c("2026-12-01", 4), ill: "below_neck_or_fever" },
+				[],
+			).options,
+		).toEqual(["rest"]);
+		const low = adjustToday("strength", c("2026-12-01", 1, 2, 2), []);
+		expect(low.level).toBe("low");
+		expect(low.options[0]).toBe("short_easy");
+		expect(
+			adjustToday("strength", c("2026-12-01", 4, 4, 4), []).options,
+		).toEqual(["as_planned"]);
+	});
+
+	test("ten low days in fourteen: referral flags", () => {
+		const list = days(14, (i) => c(date(i), i < 11 ? 2 : 4, i < 10 ? 1 : 4));
+		const w = wellness(list, "2026-12-01");
+		expect(w.flags).toContain("PERSISTENT_LOW_ENERGY");
+		expect(w.flags).toContain("PERSISTENT_LOW_MOOD");
+		expect(
+			wellness(
+				days(14, (i) => c(date(i), 3)),
+				"2026-12-01",
+			).flags,
+		).toEqual([]);
+	});
+
+	test("energy patterns only after four weeks and 20 check-ins", () => {
+		const list = days(28, (i) => c(date(i), i % 2 === 0 ? 4 : 3));
+		const active = new Set(
+			list.filter((_, i) => i % 2 === 1).map((x) => x.date),
+		);
+		const p = energyPattern(list, active);
+		expect(p?.afterActive).toBe(4);
+		expect(p?.other).toBe(3);
+		expect(energyPattern(list.slice(0, 19), active)).toBeNull();
+	});
+});

@@ -390,6 +390,7 @@ export const en = {
 		machine: "Machine",
 		cable: "Cable",
 		bodyweight: "Bodyweight",
+		band: "Band",
 		other: "Other",
 	},
 	muscleGroup: {

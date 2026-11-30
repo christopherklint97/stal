@@ -14,6 +14,7 @@ const LOAD_TYPES: LoadType[] = [
 	"machine",
 	"cable",
 	"bodyweight",
+	"band",
 	"other",
 ];
 

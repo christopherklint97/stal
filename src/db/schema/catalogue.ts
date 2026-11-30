@@ -10,17 +10,20 @@ export const exercises = sqliteTable(
 		/** Seeded: the dataset id (e.g. "Barbell_Squat"). Custom: "custom-<uuid>". */
 		id: text("id").primaryKey(),
 		name: text("name").notNull(),
+		/** Swedish name, where the curated seed has one (src/server/stal-exercises.ts). */
+		nameSv: text("name_sv"),
 		/** strength | powerlifting | olympic weightlifting | strongman | plyometrics | stretching | cardio */
 		category: text("category").notNull().default("strength"),
 		/** Dataset equipment label (barbell, dumbbell, cable, machine, body only, ...). */
 		equipment: text("equipment"),
-		/** How load is entered and rounded: barbell | dumbbell | machine | cable | bodyweight | other. */
+		/** How load is entered and rounded: barbell | dumbbell | machine | cable | bodyweight | band | other. */
 		loadType: text("load_type").notNull().default("other"),
 		mechanic: text("mechanic"), // compound | isolation
 		force: text("force"), // push | pull | static
 		level: text("level"),
 		instructions: json<string[]>("instructions").notNull().default([]),
-		source: text("source").notNull().default("custom"), // free-exercise-db | custom
+		instructionsSv: json<string[]>("instructions_sv"),
+		source: text("source").notNull().default("custom"), // free-exercise-db | stal | custom
 		sourceRef: text("source_ref"),
 		licence: text("licence"),
 		/** Custom exercises: the user who made it (only they see it). Null = the shared library. */

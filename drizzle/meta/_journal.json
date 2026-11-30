@@ -36,6 +36,13 @@
       "when": 1796063419356,
       "tag": "0004_login_known_ip",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796065205449,
+      "tag": "0005_health_energy",
+      "breakpoints": true
     }
   ]
 }

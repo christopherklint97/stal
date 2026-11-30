@@ -393,6 +393,7 @@ export const sv: Messages = {
 		machine: "Maskin",
 		cable: "Kabel",
 		bodyweight: "Kroppsvikt",
+		band: "Gummiband",
 		other: "Annat",
 	},
 	muscleGroup: {

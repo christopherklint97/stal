@@ -36,7 +36,11 @@ export function suggestLoad(
 ): Suggestion {
 	const fromHistory = smoothedE1rm(input.historyE1rms);
 	const base = fromHistory ?? input.baselineE1rm;
-	if (base == null || input.loadType === "bodyweight")
+	if (
+		base == null ||
+		input.loadType === "bodyweight" ||
+		input.loadType === "band"
+	)
 		return { weightKg: null, source: "none" };
 	let load = loadFromE1rm(
 		base,

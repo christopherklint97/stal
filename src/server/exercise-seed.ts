@@ -47,7 +47,7 @@ export function seedExercises(
 				name: e.name,
 				category: e.category,
 				equipment: e.equipment,
-				loadType: loadTypeOf(e.equipment),
+				loadType: loadTypeOf(e.equipment, e.category),
 				mechanic: e.mechanic,
 				force: e.force,
 				level: e.level,

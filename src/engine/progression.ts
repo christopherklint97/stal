@@ -403,7 +403,7 @@ export function prescribe(input: PrescribeInput): Prescription {
 		const last = lastComparable(input.state, plan.repMin, plan.repMax);
 		const lastTop = last ? topKg(last) : null;
 		const kg =
-			loadType === "bodyweight"
+			loadType === "bodyweight" || loadType === "band"
 				? null
 				: lastTop != null
 					? roundLoad(lastTop * DELOAD_LOAD, loadType, settings, "down")
@@ -434,7 +434,8 @@ export function prescribe(input: PrescribeInput): Prescription {
 		});
 	}
 
-	if (loadType === "bodyweight") return bodyweight(input);
+	if (loadType === "bodyweight" || loadType === "band")
+		return bodyweight(input);
 	if (plan.role === "main") return mainLift(input, rir);
 	return doubleProgression(input, rir);
 }

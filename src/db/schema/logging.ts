@@ -43,6 +43,8 @@ export const sessions = sqliteTable(
 		readinessSleep: integer("readiness_sleep"),
 		readinessSoreness: integer("readiness_soreness"),
 		readinessStress: integer("readiness_stress"),
+		/** Health & energy: the week-queue item it was started from, `<week start>:<item id>`. */
+		planItem: text("plan_item"),
 		/** End-of-session check-in per volume group: soreness going in and pump, 0–3 each. */
 		muscleFeedback:
 			json<Record<string, { soreness?: number; pump?: number }>>(
@@ -85,6 +87,10 @@ export const sessionExercises = sqliteTable(
 		progression: text("progression"),
 		/** Short reason shown with the prescription, e.g. "+2.5 kg: hit 3×8 at RIR 2". */
 		targetReason: text("target_reason"),
+		/** Health & energy: the ladder slot (`pattern@level`, "mobility" or "balance"). */
+		slot: text("slot"),
+		/** Health & energy effort chip: easy | good | hard | couldnt_finish (one per exercise). */
+		effort: text("effort"),
 		updatedAt: ms("updated_at").notNull(),
 		deletedAt: ms("deleted_at"),
 	},
@@ -118,6 +124,11 @@ export const setLogs = sqliteTable(
 		targetReps: integer("target_reps"),
 		targetWeightKg: real("target_weight_kg"),
 		targetRir: real("target_rir"),
+		/** Band used (her own label, e.g. "medium"), for band exercises. */
+		band: text("band"),
+		/** Seconds held or carried, for timed exercises. */
+		seconds: integer("seconds"),
+		targetSeconds: integer("target_seconds"),
 		/** Derived on write (src/engine/e1rm.ts). */
 		e1rmKg: real("e1rm_kg"),
 		updatedAt: ms("updated_at").notNull(),
