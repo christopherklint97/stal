@@ -29,7 +29,7 @@ import {
 	collisions,
 	type LiftDay,
 } from "#/engine/run/schedule.ts";
-import { format, getLocale, useT } from "#/i18n/index.ts";
+import { fmt, format, getLocale, useT } from "#/i18n/index.ts";
 import { intlLocale } from "#/i18n/locale.ts";
 import { ApiError, api } from "#/lib/api.ts";
 import type {
@@ -282,7 +282,7 @@ export function PlannedRunCard({
 				<span className="tabular font-semibold text-foreground">
 					{format(t.run.minutes, { n: run.minutes })}
 				</span>
-				{run.km != null && ` · ${format(t.run.about, { km: run.km })}`}
+				{run.km != null && ` · ${format(t.run.about, { km: fmt.kg(run.km) })}`}
 				{" · "}
 				{running.easyHr
 					? format(t.run.easyHr, {
