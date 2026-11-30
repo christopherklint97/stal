@@ -7,6 +7,7 @@ import { ensureExercises } from "./server/exercise-seed.ts";
 import { startJobs } from "./server/jobs.ts";
 import { handleLogin } from "./server/login.ts";
 import { rearmTimers } from "./server/rest-timers.ts";
+import { withDocumentCsp } from "./server/security-headers.ts";
 import "./server/jobs/index.ts";
 
 await ensureExercises(db);
@@ -34,10 +35,11 @@ export default createServerEntry({
 		// Nitro has already served every /assets file of the running build: this one is
 		// from another build, or does not exist.
 		if (pathname.startsWith("/assets/")) return archivedAsset(pathname);
-		if (g.kind === "public") return handler.fetch(request);
+		if (g.kind === "public")
+			return withDocumentCsp(await handler.fetch(request));
 		const { user, refresh } = g.auth;
 		return withHeaders(
-			await runAs(user, () => handler.fetch(request)),
+			await withDocumentCsp(await runAs(user, () => handler.fetch(request))),
 			refresh,
 		);
 	},
