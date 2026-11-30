@@ -1,7 +1,7 @@
 // The coach conversation loop: red-flag pre-check, then the model with tools, bounded rounds,
 // every message stored. Grounding: numbers in the final answer must appear in what the tools
 // returned (or the user wrote); others are flagged in the UI as unverified (03 §2.5).
-import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import { asc, desc, eq, isNull } from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import {
 	coachConversations,
@@ -16,6 +16,7 @@ import {
 	RED_FLAG_DAYS,
 	type RedFlagResult,
 } from "#/engine/red-flags.ts";
+import { mineAnd, owned, uid } from "../context.ts";
 import { coachFixtures } from "../env.ts";
 import { HttpError } from "../http.ts";
 import {
@@ -24,7 +25,9 @@ import {
 	CoachUnavailable,
 	chat,
 	coachEnabled,
+	emptyAnswerMessage,
 	models,
+	noKeyMessage,
 	openRouterChat,
 } from "./client.ts";
 import { fixtureChat } from "./fixtures.ts";
@@ -77,7 +80,7 @@ export function listConversations() {
 	return db
 		.select()
 		.from(coachConversations)
-		.where(isNull(coachConversations.archivedAt))
+		.where(mineAnd(coachConversations, isNull(coachConversations.archivedAt)))
 		.orderBy(desc(coachConversations.updatedAt))
 		.limit(30)
 		.all();
@@ -87,13 +90,13 @@ export function getConversation(id: string): ConversationDto {
 	const c = db
 		.select()
 		.from(coachConversations)
-		.where(eq(coachConversations.id, id))
+		.where(owned(coachConversations, id))
 		.get();
 	if (!c) throw new HttpError(404, "not found");
 	const messages = db
 		.select()
 		.from(coachMessages)
-		.where(eq(coachMessages.conversationId, id))
+		.where(mineAnd(coachMessages, eq(coachMessages.conversationId, id)))
 		.orderBy(asc(coachMessages.createdAt))
 		.all()
 		.map(toDto);
@@ -101,10 +104,13 @@ export function getConversation(id: string): ConversationDto {
 }
 
 export function archiveConversation(id: string) {
-	db.update(coachConversations)
+	const done = db
+		.update(coachConversations)
 		.set({ archivedAt: Date.now() })
-		.where(eq(coachConversations.id, id))
-		.run();
+		.where(owned(coachConversations, id))
+		.returning({ id: coachConversations.id })
+		.all();
+	if (done.length === 0) throw new HttpError(404, "not found");
 }
 
 let clock = 0;
@@ -125,6 +131,7 @@ function store(
 			conversationId,
 			createdAt: stamp(),
 			...m,
+			userId: uid(),
 		})
 		.returning()
 		.get();
@@ -142,6 +149,7 @@ export function recordPainFlags(
 		db.insert(painFlags)
 			.values({
 				id: crypto.randomUUID(),
+				userId: uid(),
 				region,
 				level,
 				rule,
@@ -201,17 +209,22 @@ export async function sendMessage(input: {
 		const c = db
 			.select()
 			.from(coachConversations)
-			.where(eq(coachConversations.id, conversationId))
+			.where(owned(coachConversations, conversationId))
 			.get();
 		if (!c) throw new HttpError(404, "conversation not found");
 		db.update(coachConversations)
 			.set({ updatedAt: now })
-			.where(eq(coachConversations.id, conversationId))
+			.where(owned(coachConversations, conversationId))
 			.run();
 	} else {
 		conversationId = crypto.randomUUID();
 		db.insert(coachConversations)
-			.values({ id: conversationId, title: text.slice(0, 60), updatedAt: now })
+			.values({
+				id: conversationId,
+				userId: uid(),
+				title: text.slice(0, 60),
+				updatedAt: now,
+			})
 			.run();
 	}
 	const created: MessageDto[] = [
@@ -236,10 +249,7 @@ export async function sendMessage(input: {
 	if (flags.level === "caution") recordPainFlags(flags, text, now);
 
 	if (!input.transport && !coachEnabled())
-		throw new CoachUnavailable(
-			"no_key",
-			"Add OPENROUTER_API_KEY to enable the coach.",
-		);
+		throw new CoachUnavailable("no_key", noKeyMessage());
 	const transport = transportFor(input.transport);
 
 	// 2. Context and history.
@@ -248,7 +258,8 @@ export async function sendMessage(input: {
 		.select()
 		.from(coachMessages)
 		.where(
-			and(
+			mineAnd(
+				coachMessages,
 				eq(coachMessages.conversationId, conversationId),
 				eq(coachMessages.kind, "chat"),
 			),
@@ -285,7 +296,7 @@ export async function sendMessage(input: {
 			return { role: "user", content: m.content };
 		}),
 	];
-	const sources: string[] = [text, messages[0].content as string];
+	const sources: string[] = [text, systemText(messages[0])];
 
 	// 3. Tool loop.
 	for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
@@ -301,9 +312,7 @@ export async function sendMessage(input: {
 		);
 		const calls = (res.message.tool_calls ?? []).slice(0, MAX_CALLS_PER_ROUND);
 		if (calls.length === 0 || last) {
-			const answer =
-				(res.message.content ?? "").trim() ||
-				"Sorry, I couldn't put an answer together. Try asking again.";
+			const answer = (res.message.content ?? "").trim() || emptyAnswerMessage();
 			const ungrounded = ungroundedNumbers(answer, sources);
 			created.push(
 				toDto(
@@ -357,6 +366,13 @@ export function conversationDrafts(conversationId: string) {
 	return db
 		.select()
 		.from(coachDrafts)
-		.where(eq(coachDrafts.conversationId, conversationId))
+		.where(mineAnd(coachDrafts, eq(coachDrafts.conversationId, conversationId)))
 		.all();
+}
+
+/** The system prompt's text, whether it was sent as a string or as parts. */
+function systemText(m: ChatMessage): string {
+	const c = m.content;
+	if (c == null) return "";
+	return typeof c === "string" ? c : c.map((p) => p.text).join("\n");
 }

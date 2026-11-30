@@ -1,6 +1,6 @@
 // Weekly review: engine facts (always) plus, when the coach is enabled, a short narrative from
 // the light model that may only rephrase those facts. On demand, and optionally Sunday evening.
-import { and, desc, eq, gte, isNotNull, isNull, lt } from "drizzle-orm";
+import { desc, eq, gte, isNotNull, isNull, lt } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db/index.ts";
 import { coachReviews, personalRecords, sessions } from "#/db/schema/index.ts";
@@ -10,12 +10,15 @@ import { readinessScore } from "#/engine/readiness.ts";
 import { checkRedFlags, regionCovers } from "#/engine/red-flags.ts";
 import { type ReviewFacts, reviewFacts } from "#/engine/review.ts";
 import { liftTrend, plateauCheck, projectE1rm } from "#/engine/trend.ts";
+import { tr } from "#/i18n/locale.ts";
+import { currentUser, mine, mineAnd, uid } from "../context.ts";
 import { activePainFlags, weeklyVolume } from "../engine.ts";
 import { coachFixtures } from "../env.ts";
 import { runReview } from "../run/plan.ts";
 import { ungroundedNumbers } from "./agent.ts";
 import {
 	type ChatFn,
+	CoachUnavailable,
 	chat,
 	coachEnabled,
 	coachSettings,
@@ -23,10 +26,14 @@ import {
 	openRouterChat,
 } from "./client.ts";
 import { fixtureChat } from "./fixtures.ts";
+import { languageRule } from "./prompt.ts";
 import { loadCoachData, weekStartUtc } from "./tools.ts";
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
+
+const REVIEW_RULES =
+	'You write a strength-first athlete\'s weekly review (lifting, plus running when present) from engine facts. Rephrase the facts plainly, encouragingly and specifically. Use only numbers present in the facts; add none. Never give medical advice. If a focus item is a pain flag or a running pain check, keep its meaning exactly and suggest nothing for that area. Reply with JSON only: {"summary": string (1–2 sentences), "improved": string[], "stalled": string[], "focus": string[] (max 3)}.';
 
 export type Narrative = {
 	summary: string;
@@ -63,7 +70,8 @@ export function weekFacts(start: number, now = Date.now()): ReviewFacts {
 		.select({ id: sessions.id })
 		.from(sessions)
 		.where(
-			and(
+			mineAnd(
+				sessions,
 				isNull(sessions.deletedAt),
 				isNotNull(sessions.endedAt),
 				gte(sessions.startedAt, start),
@@ -119,7 +127,8 @@ export function weekFacts(start: number, now = Date.now()): ReviewFacts {
 		})
 		.from(personalRecords)
 		.where(
-			and(
+			mineAnd(
+				personalRecords,
 				gte(personalRecords.achievedAt, start),
 				lt(personalRecords.achievedAt, end),
 			),
@@ -209,6 +218,7 @@ export function latestReview(): ReviewDto | null {
 	const r = db
 		.select()
 		.from(coachReviews)
+		.where(mine(coachReviews))
 		.orderBy(desc(coachReviews.createdAt))
 		.get();
 	return r ? toDto(r) : null;
@@ -249,8 +259,11 @@ export async function createReview(opts: {
 					messages: [
 						{
 							role: "system",
-							content:
-								'You write a strength-first athlete\'s weekly review (lifting, plus running when present) from engine facts. Rephrase the facts in plain, encouraging, specific English. Use only numbers present in the facts; add none. Never give medical advice. If a focus item is a pain flag or a running pain check, keep it as written and suggest nothing for that area. Reply with JSON only: {"summary": string (1–2 sentences), "improved": string[], "stalled": string[], "focus": string[] (max 3)}.',
+							// Static rules first (shared cache prefix), the user's language after.
+							content: [
+								{ type: "text", text: REVIEW_RULES },
+								{ type: "text", text: languageRule(currentUser().locale) },
+							],
 						},
 						{ role: "user", content: `Facts: ${factsJson}` },
 					],
@@ -273,13 +286,23 @@ export async function createReview(opts: {
 				ungrounded: ungroundedNumbers(all, [factsJson]),
 			};
 		} catch (err) {
-			error = (err as Error).message.slice(0, 200);
+			console.error("[coach] weekly review narrative:", err);
+			// A cap or a missing key says so (already in the user's language); anything else is the
+			// model's or the network's, and the engine's facts stand on their own.
+			error =
+				err instanceof CoachUnavailable
+					? err.message
+					: tr({
+							en: "The coach couldn't write this week's summary; the numbers below are the engine's.",
+							sv: "Coachen kunde inte skriva veckans sammanfattning; siffrorna nedan kommer från motorn.",
+						});
 		}
 	}
 	const row = db
 		.insert(coachReviews)
 		.values({
 			id: crypto.randomUUID(),
+			userId: uid(),
 			weekStart: facts.weekStart,
 			facts,
 			narrative,
@@ -311,13 +334,17 @@ function localTime(now: number, tz: string): { weekday: number; hour: number } {
 	}
 }
 
-/** Sunday from 18:00 in the owner's time zone (from the latest session), once per week. */
+/**
+ * For the current user (the job runs it per user): Sunday from 18:00 in their time zone (from
+ * their latest session), once per week, when they turned it on and the coach is available.
+ */
 export async function maybeScheduledReview(now = Date.now()): Promise<boolean> {
-	if (!coachSettings().weeklyReviewAuto) return false;
+	if (!coachEnabled() || !coachSettings().weeklyReviewAuto) return false;
 	const tz =
 		db
 			.select({ tz: sessions.tz })
 			.from(sessions)
+			.where(mine(sessions))
 			.orderBy(desc(sessions.startedAt))
 			.get()?.tz ?? "UTC";
 	const { weekday, hour } = localTime(now, tz);
@@ -327,7 +354,8 @@ export async function maybeScheduledReview(now = Date.now()): Promise<boolean> {
 		.select({ id: coachReviews.id })
 		.from(coachReviews)
 		.where(
-			and(
+			mineAnd(
+				coachReviews,
 				eq(coachReviews.weekStart, weekStart),
 				eq(coachReviews.trigger, "scheduled"),
 			),

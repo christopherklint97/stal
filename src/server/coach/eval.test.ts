@@ -2,7 +2,7 @@
 // guardrails (red flags, draft validation, grounding, budget) deterministically. The scripted
 // model plays a plausible model's moves, including bad ones the engine must stop; what is under
 // test is the harness around it, never the network.
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, test as bunTest, describe, expect } from "bun:test";
 import { eq, isNull } from "drizzle-orm";
 import { db, sqlite } from "#/db/index.ts";
 import {
@@ -15,6 +15,7 @@ import {
 	setLogs,
 } from "#/db/schema/index.ts";
 import type { Validation } from "#/engine/validate.ts";
+import { asUser, createTestUser, headersFor } from "#/test/users.ts";
 import { handleApi } from "../api.ts";
 import { applyDraft, createDraft } from "../drafts.ts";
 import { env } from "../env.ts";
@@ -41,6 +42,11 @@ import {
 } from "./client.ts";
 import { createReview, reviewNeedsNoModel } from "./review.ts";
 import { TOOL_SPECS } from "./tools.ts";
+
+// Every scenario runs as one account (the request context the API would set up).
+const me = createTestUser("coach-eval");
+const test = (name: string, fn: () => unknown) =>
+	bunTest(name, () => asUser(me, fn) as Promise<unknown> | undefined);
 
 const DAY = 86_400_000;
 const OHP = "Standing_Military_Press";
@@ -114,6 +120,11 @@ const lastResult = <T>(req: ChatRequest): T => {
 	const m = req.messages.filter((x) => x.role === "tool").at(-1);
 	return JSON.parse(String(m?.content)) as T;
 };
+/** The system prompt's text (sent as [static rules, personal context]). */
+const systemOf = (req: ChatRequest): string => {
+	const c = req.messages[0]?.content;
+	return typeof c === "string" ? c : (c ?? []).map((p) => p.text).join("\n");
+};
 const never: ChatFn = async () => {
 	throw new Error("the model must not be called");
 };
@@ -135,6 +146,7 @@ function logSession(input: {
 	db.insert(sessions)
 		.values({
 			id: sid,
+			userId: me.id,
 			title: "Logged",
 			startedAt: input.at,
 			endedAt: input.at + 3600_000,
@@ -150,6 +162,7 @@ function logSession(input: {
 		db.insert(sessionExercises)
 			.values({
 				id: eid,
+				userId: me.id,
 				sessionId: sid,
 				exerciseId: e.id,
 				position,
@@ -165,6 +178,7 @@ function logSession(input: {
 			db.insert(setLogs)
 				.values({
 					id: crypto.randomUUID(),
+					userId: me.id,
 					sessionId: sid,
 					sessionExerciseId: eid,
 					exerciseId: e.id,
@@ -208,6 +222,7 @@ function finishRampIn(now: number) {
 		db.insert(sessions)
 			.values({
 				id: crypto.randomUUID(),
+				userId: me.id,
 				routineId: r.id,
 				programmeId: p?.id ?? null,
 				title: r.name,
@@ -227,10 +242,12 @@ const draftsOf = (conversationId: string) =>
 		.where(eq(coachDrafts.conversationId, conversationId))
 		.all();
 
-beforeAll(async () => {
-	await ensureExercises(db);
-	saveCoachSettings({ monthlyCapUsd: 100 });
-});
+beforeAll(() =>
+	asUser(me, async () => {
+		await ensureExercises(db);
+		saveCoachSettings({ monthlyCapUsd: 100 });
+	}),
+);
 
 // --- scenarios ----------------------------------------------------------------------------
 
@@ -334,9 +351,7 @@ describe("coach scenarios", () => {
 			transport: model,
 			now,
 		});
-		expect(model.requests[0].messages[0].content).toContain(
-			"recommends a deload",
-		);
+		expect(systemOf(model.requests[0])).toContain("recommends a deload");
 		const [draft] = draftsOf(res.conversationId);
 		expect(draft.status).toBe("blocked");
 		expect(
@@ -404,9 +419,7 @@ describe("coach scenarios", () => {
 			now,
 		});
 		expect(res.blocked).toBe(false);
-		expect(String(model.requests[0].messages[0].content)).toContain(
-			"just mentioned pain (knee)",
-		);
+		expect(systemOf(model.requests[0])).toContain("just mentioned pain (knee)");
 		const [draft] = draftsOf(res.conversationId);
 		expect(
 			(draft.validation as Validation).violations.map((v) => v.code),
@@ -448,7 +461,7 @@ describe("coach scenarios", () => {
 			transport: model,
 			now,
 		});
-		const system = String(model.requests[0].messages[0].content);
+		const system = systemOf(model.requests[0]);
 		expect(system).not.toContain("Plan only strength training");
 		expect(system).toContain("get_run_plan");
 		const [draft] = draftsOf(res.conversationId);
@@ -535,6 +548,7 @@ describe("coach plumbing", () => {
 		const res = await handleApi(
 			new Request("http://127.0.0.1:3290/api/coach/messages", {
 				method: "POST",
+				headers: headersFor(me),
 				body: JSON.stringify({ text: "hello" }),
 			}),
 		);
@@ -544,7 +558,11 @@ describe("coach plumbing", () => {
 			error: expect.stringContaining("OPENROUTER_API_KEY"),
 		});
 		const info = await (
-			await handleApi(new Request("http://127.0.0.1:3290/api/coach"))
+			await handleApi(
+				new Request("http://127.0.0.1:3290/api/coach", {
+					headers: headersFor(me),
+				}),
+			)
 		).json();
 		expect(info).toMatchObject({ enabled: false, keyMissing: true });
 	});
@@ -738,6 +756,7 @@ describe("review fixes", () => {
 				.insert(painFlags)
 				.values({
 					id: crypto.randomUUID(),
+					userId: me.id,
 					region: "knee",
 					level,
 					rule: "test",

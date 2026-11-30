@@ -243,7 +243,10 @@ export type CoachStatus = {
 		promptTokens: number;
 		cachedTokens: number;
 		completionTokens: number;
+		/** The user's own cap (never above the global cap). */
 		capUsd: number;
+		/** All users together have used up the global monthly budget. */
+		globalCapReached: boolean;
 	};
 	conversations: { id: string; title: string; updatedAt: number }[];
 	/** Garmin device data reaches the coach's tools (attribution line). */

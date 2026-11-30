@@ -6,6 +6,7 @@ import { db, sqlite } from "#/db/index.ts";
 import { restTimers } from "#/db/schema/index.ts";
 import { syncAssetArchive } from "../asset-archive.ts";
 import { maybeScheduledReview } from "../coach/review.ts";
+import { allUserIds, ownerUserId, runAsUserId } from "../context.ts";
 import { env, isProd } from "../env.ts";
 import { registerJob } from "../jobs.ts";
 import { garminDue, syncGarmin } from "../run/garmin.ts";
@@ -53,20 +54,32 @@ registerJob({
 	run: () => (isProd ? syncAssetArchive() : undefined),
 });
 
-// Weekly review on Sunday evening, when enabled in Settings (src/server/coach/review.ts).
+// Weekly review on Sunday evening, per user, for those who turned it on in Settings
+// (src/server/coach/review.ts). One user's failure doesn't stop the others.
 registerJob({
 	name: "weekly-review",
 	everyMs: 60 * 60_000,
 	run: async () => {
-		await maybeScheduledReview();
+		for (const id of allUserIds()) {
+			try {
+				await runAsUserId(id, () => maybeScheduledReview());
+			} catch (err) {
+				console.error("[weekly-review] a user's review failed:", err);
+			}
+		}
 	},
 });
 
-// Garmin pull (official Personal API): nightly, never more than hourly; off without a key.
+// Garmin pull (official Personal API): nightly, never more than hourly; off without a key. The
+// key is the owner's, so the sync runs as the owner and imports into the owner's account.
 registerJob({
 	name: "garmin-sync",
 	everyMs: 15 * 60_000,
 	run: async () => {
-		if (garminDue()) await syncGarmin();
+		const owner = ownerUserId();
+		if (!owner) return;
+		await runAsUserId(owner, async () => {
+			if (garminDue()) await syncGarmin();
+		});
 	},
 });

@@ -1,7 +1,7 @@
 // The run plan service: stores the goal and settings, replays the engine over the logged runs
 // and check-ins (src/engine/run/*), and merges the week with the lifting programme on one
 // calendar. Nothing about the plan's progress is stored; it is recomputed on every read.
-import { and, desc, eq, gt, gte, inArray, isNull, lt, ne } from "drizzle-orm";
+import { desc, eq, gt, gte, inArray, isNull, lt, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db/index.ts";
 import {
@@ -58,11 +58,12 @@ import type {
 	RunningDto,
 	RunPlanDto,
 } from "#/lib/api-types.ts";
+import { mineAnd, owned, uid } from "../context.ts";
 import { exerciseInfos, recentCheckins, weeklyVolume } from "../engine.ts";
 import { HttpError } from "../http.ts";
 import { activeProgramme } from "../programme.ts";
 import { garminStatus } from "./garmin.ts";
-import { allRuns, ownerTz, runDetail, syncGateFlag } from "./runs.ts";
+import { allRuns, runDetail, syncGateFlag, userTz } from "./runs.ts";
 
 const DAY = 86_400_000;
 const LEG_REGIONS = new Set(["knee", "hip", "ankle", "whole_body"]);
@@ -115,7 +116,7 @@ function activeRow(): PlanRow | null {
 		db
 			.select()
 			.from(runPlans)
-			.where(eq(runPlans.status, "active"))
+			.where(mineAnd(runPlans, eq(runPlans.status, "active")))
 			.orderBy(desc(runPlans.createdAt))
 			.limit(1)
 			.get() ?? null
@@ -173,11 +174,12 @@ export function createRunPlan(input: z.infer<typeof runPlanInput>): RunPlanDto {
 	db.transaction((tx) => {
 		tx.update(runPlans)
 			.set({ status: "archived", updatedAt: Date.now() })
-			.where(eq(runPlans.status, "active"))
+			.where(mineAnd(runPlans, eq(runPlans.status, "active")))
 			.run();
 		tx.insert(runPlans)
 			.values({
 				id,
+				userId: uid(),
 				goal: input.goal,
 				startDate: input.startDate,
 				raceDate: input.raceDate,
@@ -191,7 +193,7 @@ export function createRunPlan(input: z.infer<typeof runPlanInput>): RunPlanDto {
 /** A race earlier than the plan can safely reach is refused (02 §5 timelines). */
 function checkRace(settings: PlanSettings, s?: RunState) {
 	if (settings.raceDay == null) return;
-	const today = localDay(Date.now(), ownerTz());
+	const today = localDay(Date.now(), userTz());
 	if (settings.raceDay <= today)
 		throw new HttpError(400, "The race date must be in the future.");
 	const state = s ?? replay({ plan: settings, runs: [], today });
@@ -210,7 +212,7 @@ function saveConfig(
 ) {
 	db.update(runPlans)
 		.set({ config, updatedAt: Date.now(), ...extra })
-		.where(eq(runPlans.id, id))
+		.where(owned(runPlans, id))
 		.run();
 }
 
@@ -236,7 +238,7 @@ export function updateRunSettings(
 export function archiveRunPlan(): void {
 	db.update(runPlans)
 		.set({ status: "archived", updatedAt: Date.now() })
-		.where(eq(runPlans.status, "active"))
+		.where(mineAnd(runPlans, eq(runPlans.status, "active")))
 		.run();
 }
 
@@ -298,7 +300,8 @@ function legRaiseWeeks(tz: string): number[] {
 		})
 		.from(coachDrafts)
 		.where(
-			and(
+			mineAnd(
+				coachDrafts,
 				eq(coachDrafts.status, "applied"),
 				inArray(coachDrafts.kind, [
 					"runner_strength",
@@ -359,7 +362,8 @@ function liftDays(
 		})
 		.from(sessions)
 		.where(
-			and(
+			mineAnd(
+				sessions,
 				isNull(sessions.deletedAt),
 				gte(sessions.startedAt, (week - 1) * DAY),
 				lt(sessions.startedAt, (week + 8) * DAY),
@@ -414,7 +418,8 @@ function chatLegFlag(now: number): "red" | "amber" | null {
 		.select({ region: painFlags.region, level: painFlags.level })
 		.from(painFlags)
 		.where(
-			and(
+			mineAnd(
+				painFlags,
 				isNull(painFlags.clearedAt),
 				gt(painFlags.expiresAt, now),
 				ne(painFlags.rule, "run_gate"),
@@ -454,7 +459,7 @@ type Computed = {
 function compute(now = Date.now(), planOverride?: RunPlanDto): Computed | null {
 	const plan = planOverride ?? activeRunPlan();
 	if (!plan) return null;
-	const tz = ownerTz();
+	const tz = userTz();
 	const today = localDay(now, tz);
 	const week = weekOf(today);
 	const settings = settingsOf(plan);
@@ -639,7 +644,8 @@ function strengthOf(c: Computed): RunningDto["strength"] {
 		.select({ id: coachDrafts.id })
 		.from(coachDrafts)
 		.where(
-			and(
+			mineAnd(
+				coachDrafts,
 				eq(coachDrafts.kind, "runner_strength"),
 				eq(coachDrafts.status, "pending"),
 			),
@@ -655,7 +661,7 @@ function strengthOf(c: Computed): RunningDto["strength"] {
 }
 
 export function runningState(now = Date.now()): RunningDto {
-	const tz = ownerTz();
+	const tz = userTz();
 	const today = localDay(now, tz);
 	const c = compute(now);
 	const garmin = garminStatus();
@@ -926,7 +932,8 @@ export function applyRunDraft(payload: RunDraftPayload): void {
 function pruneOverrides(
 	o: RunPlanConfig["overrides"],
 ): RunPlanConfig["overrides"] {
-	const week = weekOf(localDay(Date.now(), ownerTz()));
+	const week = weekOf(localDay(Date.now(), userTz()));
+
 	return Object.fromEntries(
 		Object.entries(o).filter(([k]) => Number(k.split(":")[0]) >= week),
 	);
