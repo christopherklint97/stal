@@ -9,29 +9,36 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { exercises } from "./catalogue.ts";
 import { bool, createdAt, json, ms, updatedAt } from "./helpers.ts";
+import { userId } from "./users.ts";
 
-export const programmes = sqliteTable("programme", {
-	id: text("id").primaryKey(),
-	name: text("name").notNull(),
-	/** comeback (Phase 1 generator); Phase 2 adds engine-built kinds. */
-	kind: text("kind").notNull(),
-	daysPerWeek: integer("days_per_week").notNull(),
-	status: text("status").notNull().default("active"), // active | archived
-	/** generator | user | ai_draft (Phase 2: drafts are proposed, then applied by the owner). */
-	createdBy: text("created_by").notNull().default("generator"),
-	/** YYYY-MM-DD, the Monday-or-whatever day week 1 starts. */
-	startDate: text("start_date").notNull(),
-	/** Generator inputs (days, ramp length, baselines) so the plan can be rebuilt or explained. */
-	config: json<Record<string, unknown>>("config").notNull(),
-	/** Rule trace: which rule set which number, with research references. */
-	rationale: json<string[]>("rationale").notNull().default([]),
-	createdAt: createdAt(),
-	updatedAt: updatedAt(),
-});
+export const programmes = sqliteTable(
+	"programme",
+	{
+		userId: userId(),
+		id: text("id").primaryKey(),
+		name: text("name").notNull(),
+		/** comeback (Phase 1 generator); Phase 2 adds engine-built kinds. */
+		kind: text("kind").notNull(),
+		daysPerWeek: integer("days_per_week").notNull(),
+		status: text("status").notNull().default("active"), // active | archived
+		/** generator | user | ai_draft (Phase 2: drafts are proposed, then applied by the owner). */
+		createdBy: text("created_by").notNull().default("generator"),
+		/** YYYY-MM-DD, the Monday-or-whatever day week 1 starts. */
+		startDate: text("start_date").notNull(),
+		/** Generator inputs (days, ramp length, baselines) so the plan can be rebuilt or explained. */
+		config: json<Record<string, unknown>>("config").notNull(),
+		/** Rule trace: which rule set which number, with research references. */
+		rationale: json<string[]>("rationale").notNull().default([]),
+		createdAt: createdAt(),
+		updatedAt: updatedAt(),
+	},
+	(t) => [index("programme_user_idx").on(t.userId, t.status)],
+);
 
 export const mesocycles = sqliteTable(
 	"mesocycle",
 	{
+		userId: userId(),
 		id: text("id").primaryKey(),
 		programmeId: text("programme_id")
 			.notNull()
@@ -51,6 +58,7 @@ export const mesocycles = sqliteTable(
 export const routines = sqliteTable(
 	"routine",
 	{
+		userId: userId(),
 		id: text("id").primaryKey(),
 		name: text("name").notNull(),
 		notes: text("notes").notNull().default(""),
@@ -68,12 +76,16 @@ export const routines = sqliteTable(
 		createdAt: createdAt(),
 		updatedAt: updatedAt(),
 	},
-	(t) => [index("routine_programme_idx").on(t.programmeId, t.week, t.day)],
+	(t) => [
+		index("routine_programme_idx").on(t.programmeId, t.week, t.day),
+		index("routine_user_idx").on(t.userId),
+	],
 );
 
 export const routineExercises = sqliteTable(
 	"routine_exercise",
 	{
+		userId: userId(),
 		id: text("id").primaryKey(),
 		routineId: text("routine_id")
 			.notNull()

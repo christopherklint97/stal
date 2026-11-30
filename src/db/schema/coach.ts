@@ -9,20 +9,27 @@ import {
 	text,
 } from "drizzle-orm/sqlite-core";
 import { bool, createdAt, json, ms } from "./helpers.ts";
+import { userId } from "./users.ts";
 
-export const coachConversations = sqliteTable("coach_conversation", {
-	id: text("id").primaryKey(),
-	title: text("title").notNull(),
-	createdAt: createdAt(),
-	updatedAt: ms("updated_at").notNull(),
-	archivedAt: ms("archived_at"),
-});
+export const coachConversations = sqliteTable(
+	"coach_conversation",
+	{
+		userId: userId(),
+		id: text("id").primaryKey(),
+		title: text("title").notNull(),
+		createdAt: createdAt(),
+		updatedAt: ms("updated_at").notNull(),
+		archivedAt: ms("archived_at"),
+	},
+	(t) => [index("coach_conversation_user_idx").on(t.userId, t.updatedAt)],
+);
 
 export type StoredToolCall = { id: string; name: string; arguments: string };
 
 export const coachMessages = sqliteTable(
 	"coach_message",
 	{
+		userId: userId(),
 		id: text("id").primaryKey(),
 		conversationId: text("conversation_id")
 			.notNull()
@@ -48,6 +55,7 @@ export const coachMessages = sqliteTable(
 export const coachDrafts = sqliteTable(
 	"coach_draft",
 	{
+		userId: userId(),
 		id: text("id").primaryKey(),
 		conversationId: text("conversation_id").references(
 			() => coachConversations.id,
@@ -66,27 +74,36 @@ export const coachDrafts = sqliteTable(
 		createdAt: createdAt(),
 		decidedAt: ms("decided_at"),
 	},
-	(t) => [index("coach_draft_status_idx").on(t.status, t.createdAt)],
+	(t) => [
+		index("coach_draft_status_idx").on(t.status, t.createdAt),
+		index("coach_draft_user_idx").on(t.userId, t.status),
+	],
 );
 
-export const coachReviews = sqliteTable("coach_review", {
-	id: text("id").primaryKey(),
-	/** YYYY-MM-DD, Monday of the reviewed week. */
-	weekStart: text("week_start").notNull(),
-	/** The engine's numbers the text explains (src/engine/review.ts). */
-	facts: json<Record<string, unknown>>("facts").notNull(),
-	/** { improved[], stalled[], focus[] } from the model; null when the coach is off. */
-	narrative: json<Record<string, unknown>>("narrative"),
-	model: text("model"),
-	/** manual | scheduled */
-	trigger: text("trigger").notNull().default("manual"),
-	createdAt: createdAt(),
-});
+export const coachReviews = sqliteTable(
+	"coach_review",
+	{
+		userId: userId(),
+		id: text("id").primaryKey(),
+		/** YYYY-MM-DD, Monday of the reviewed week. */
+		weekStart: text("week_start").notNull(),
+		/** The engine's numbers the text explains (src/engine/review.ts). */
+		facts: json<Record<string, unknown>>("facts").notNull(),
+		/** { improved[], stalled[], focus[] } from the model; null when the coach is off. */
+		narrative: json<Record<string, unknown>>("narrative"),
+		model: text("model"),
+		/** manual | scheduled */
+		trigger: text("trigger").notNull().default("manual"),
+		createdAt: createdAt(),
+	},
+	(t) => [index("coach_review_user_idx").on(t.userId, t.weekStart)],
+);
 
 /** Every model call, for the monthly spend cap and token accounting. */
 export const aiCalls = sqliteTable(
 	"ai_call",
 	{
+		userId: userId(),
 		id: text("id")
 			.primaryKey()
 			.$defaultFn(() => crypto.randomUUID()),
@@ -101,7 +118,10 @@ export const aiCalls = sqliteTable(
 		error: text("error"),
 		createdAt: createdAt(),
 	},
-	(t) => [index("ai_call_created_idx").on(t.createdAt)],
+	(t) => [
+		index("ai_call_created_idx").on(t.createdAt),
+		index("ai_call_user_created_idx").on(t.userId, t.createdAt),
+	],
 );
 
 /**
@@ -112,6 +132,7 @@ export const aiCalls = sqliteTable(
 export const painFlags = sqliteTable(
 	"pain_flag",
 	{
+		userId: userId(),
 		id: text("id").primaryKey(),
 		region: text("region").notNull(),
 		/** red | amber */
@@ -123,5 +144,8 @@ export const painFlags = sqliteTable(
 		expiresAt: ms("expires_at"),
 		clearedAt: ms("cleared_at"),
 	},
-	(t) => [index("pain_flag_region_idx").on(t.region, t.clearedAt)],
+	(t) => [
+		index("pain_flag_region_idx").on(t.region, t.clearedAt),
+		index("pain_flag_user_idx").on(t.userId, t.clearedAt),
+	],
 );

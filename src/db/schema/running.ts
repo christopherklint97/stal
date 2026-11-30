@@ -11,6 +11,7 @@ import {
 	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { bool, createdAt, json, ms, updatedAt } from "./helpers.ts";
+import { userId } from "./users.ts";
 
 export type RunLap = {
 	startMs: number;
@@ -34,6 +35,7 @@ export type RunSeries = {
 export const runs = sqliteTable(
 	"run",
 	{
+		userId: userId(),
 		id: text("id").primaryKey(),
 		/** manual | fit | garmin_api */
 		source: text("source").notNull(),
@@ -66,28 +68,35 @@ export const runs = sqliteTable(
 	(t) => [
 		index("run_started_idx").on(t.startedAt),
 		index("run_external_idx").on(t.externalId),
+		index("run_user_started_idx").on(t.userId, t.startedAt),
 	],
 );
 
-export const fitFiles = sqliteTable("fit_file", {
-	id: text("id").primaryKey(),
-	sha256: text("sha256").notNull().unique(),
-	filename: text("filename").notNull(),
-	size: integer("size").notNull(),
-	/** The original bytes, kept for re-parsing. */
-	data: blob("data", { mode: "buffer" }).notNull(),
-	/** fit | garmin_api */
-	source: text("source").notNull().default("fit"),
-	parsedAt: ms("parsed_at"),
-	/** Why it didn't become a run (not a running activity, parse error, duplicate). */
-	error: text("error"),
-	runId: text("run_id"),
-	createdAt: createdAt(),
-});
+export const fitFiles = sqliteTable(
+	"fit_file",
+	{
+		userId: userId(),
+		id: text("id").primaryKey(),
+		sha256: text("sha256").notNull(),
+		filename: text("filename").notNull(),
+		size: integer("size").notNull(),
+		/** The original bytes, kept for re-parsing. */
+		data: blob("data", { mode: "buffer" }).notNull(),
+		/** fit | garmin_api */
+		source: text("source").notNull().default("fit"),
+		parsedAt: ms("parsed_at"),
+		/** Why it didn't become a run (not a running activity, parse error, duplicate). */
+		error: text("error"),
+		runId: text("run_id"),
+		createdAt: createdAt(),
+	},
+	(t) => [uniqueIndex("fit_file_user_sha256_unique").on(t.userId, t.sha256)],
+);
 
 export const painCheckins = sqliteTable(
 	"pain_checkin",
 	{
+		userId: userId(),
 		id: text("id").primaryKey(),
 		runId: text("run_id")
 			.notNull()
@@ -123,23 +132,29 @@ export type RunPlanConfig = {
 	overrides: Record<string, { day?: number; type?: string; minutes?: number }>;
 };
 
-export const runPlans = sqliteTable("run_plan", {
-	id: text("id").primaryKey(),
-	/** run30 | 5k | 10k | half | marathon */
-	goal: text("goal").notNull(),
-	/** active | archived */
-	status: text("status").notNull().default("active"),
-	/** YYYY-MM-DD */
-	startDate: text("start_date").notNull(),
-	raceDate: text("race_date"),
-	config: json<RunPlanConfig>("config").notNull(),
-	createdAt: createdAt(),
-	updatedAt: updatedAt(),
-});
+export const runPlans = sqliteTable(
+	"run_plan",
+	{
+		userId: userId(),
+		id: text("id").primaryKey(),
+		/** run30 | 5k | 10k | half | marathon */
+		goal: text("goal").notNull(),
+		/** active | archived */
+		status: text("status").notNull().default("active"),
+		/** YYYY-MM-DD */
+		startDate: text("start_date").notNull(),
+		raceDate: text("race_date"),
+		config: json<RunPlanConfig>("config").notNull(),
+		createdAt: createdAt(),
+		updatedAt: updatedAt(),
+	},
+	(t) => [index("run_plan_user_idx").on(t.userId, t.status)],
+);
 
 export const healthMetrics = sqliteTable(
 	"health_metric",
 	{
+		userId: userId(),
 		/** YYYY-MM-DD (the watch's calendar date). */
 		date: text("date").notNull(),
 		/** resting_hr | hrv | sleep_score | sleep_seconds | body_battery_high | body_battery_low | vo2max */
@@ -149,5 +164,7 @@ export const healthMetrics = sqliteTable(
 		source: text("source").notNull(),
 		updatedAt: updatedAt(),
 	},
-	(t) => [uniqueIndex("health_metric_key").on(t.date, t.kind, t.source)],
+	(t) => [
+		uniqueIndex("health_metric_key").on(t.userId, t.date, t.kind, t.source),
+	],
 );
