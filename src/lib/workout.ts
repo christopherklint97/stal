@@ -1,6 +1,7 @@
 // The workout being logged, as pure state transitions. Each returns the new state and the rows
 // that changed; the caller writes those to the outbox first (src/lib/app-store.ts).
 
+import type { SetMode } from "#/components/workout/set-row.tsx";
 import type { Phase } from "#/engine/comeback.ts";
 import { e1rmOfSet, round1 } from "#/engine/e1rm.ts";
 import type { SessionPlan } from "#/engine/health/session.ts";
@@ -866,4 +867,21 @@ export function foldSession(boot: Bootstrap, s: ActiveSession): Bootstrap {
 		programme,
 		activeSession: null,
 	};
+}
+
+/**
+ * How an entry's sets are logged, from its sets and the exercise's load type. The library only
+ * reports band and bodyweight load types to someone with the Health & energy plan or bands.
+ */
+export function setModeOf(
+	sets: SetRow[],
+	exercise: ExerciseSummary | undefined,
+	health: boolean,
+): SetMode {
+	if (sets.some((s) => s.targetSeconds != null || s.seconds != null))
+		return "time";
+	if (exercise?.loadType === "band" || sets.some((s) => s.band != null))
+		return "band";
+	if (health && exercise?.loadType === "bodyweight") return "reps";
+	return "kg";
 }

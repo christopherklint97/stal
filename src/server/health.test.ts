@@ -12,10 +12,14 @@ import {
 	defaultHealthProfile,
 	type HealthProfile,
 } from "#/engine/health/profile.ts";
+import { prescribe } from "#/engine/progression.ts";
+import { withDefaults } from "#/engine/settings.ts";
+import { setModeOf } from "#/lib/workout.ts";
 import { asUser, createTestUser, headersFor } from "#/test/users.ts";
 import { handleApi } from "./api.ts";
 import type { RequestUser } from "./context.ts";
 import { ensureExercises } from "./exercise-seed.ts";
+import { listExercises } from "./exercises.ts";
 import {
 	goalOf,
 	healthToday,
@@ -158,6 +162,65 @@ describe("curated seed", () => {
 		expect(byId.get("Superman")?.category).toBe("strength");
 		expect(byId.get("Side_Bridge")?.instructions.length).toBeGreaterThan(0);
 		expect(byId.get("stal-bird-dog")?.source).toBe("stal");
+	});
+});
+
+describe("band and bodyweight loads are for the health plan", () => {
+	const IDS = [
+		"Band_Pull_Apart", // dataset "bands"
+		"stal-seated-band-row", // curated band work
+		"Bodyweight_Walking_Lunge", // no equipment listed
+		"Hyperextensions_Back_Extensions", // curated fix: "other" → bodyweight
+		"Pushups", // "body only", bodyweight as before
+	];
+	const loads = (u: RequestUser) =>
+		asUser(u, () =>
+			Object.fromEntries(listExercises(IDS).map((e) => [e.id, e.loadType])),
+		);
+
+	test("an owner on the strength goal still logs kg × reps on reclassified entries", () => {
+		const owner = createTestUser();
+		expect(loads(owner)).toEqual({
+			Band_Pull_Apart: "other",
+			"stal-seated-band-row": "other",
+			Bodyweight_Walking_Lunge: "other",
+			Hyperextensions_Back_Extensions: "other",
+			Pushups: "bodyweight",
+		});
+		const ex = asUser(owner, () => listExercises(["Band_Pull_Apart"])[0]);
+		expect(setModeOf([], ex, false)).toBe("kg");
+		// The strength engine keeps its kg prescription for it.
+		const p = prescribe({
+			plan: {
+				sets: 3,
+				repMin: 8,
+				repMax: 12,
+				targetRir: 2,
+				targetLoadKg: 20,
+				role: "accessory",
+			},
+			loadType: ex?.loadType ?? "other",
+			lowerBody: false,
+			phase: null,
+			state: undefined,
+			baselineE1rm: null,
+			settings: withDefaults(null),
+		});
+		expect(p.sets.every((s) => s.kg != null && s.kg > 0)).toBe(true);
+	});
+
+	test("the health plan sees band and bodyweight loads", () => {
+		const u = createTestUser();
+		asUser(u, () => saveGoal({ goal: "health", health: answers() }, MON));
+		expect(loads(u)).toEqual({
+			Band_Pull_Apart: "band",
+			"stal-seated-band-row": "band",
+			Bodyweight_Walking_Lunge: "bodyweight",
+			Hyperextensions_Back_Extensions: "bodyweight",
+			Pushups: "bodyweight",
+		});
+		const ex = asUser(u, () => listExercises(["Band_Pull_Apart"])[0]);
+		expect(setModeOf([], ex, true)).toBe("band");
 	});
 });
 

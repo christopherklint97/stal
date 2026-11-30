@@ -9,9 +9,10 @@ import {
 	sessions,
 	setLogs,
 	userExercisePrefs,
+	userProfiles,
 } from "#/db/schema/index.ts";
 import { MUSCLES } from "#/engine/muscles.ts";
-import type { LoadType } from "#/engine/settings.ts";
+import { kgLoadType, type LoadType } from "#/engine/settings.ts";
 import { currentLocale } from "#/i18n/locale.ts";
 import type { ExerciseDetail, ExerciseSummary } from "#/lib/api-types.ts";
 import type { SetType } from "#/lib/sync-ops.ts";
@@ -38,14 +39,29 @@ function hiddenIds(): Set<string> {
 	);
 }
 
-/**
- * The library (or just `ids`) as the current user sees it, with muscles. `archived` means
- * hidden for this user (or removed from the shared library).
- */
 /** The exercise's name in the signed-in user's language (Swedish where the seed has one). */
 export const localName = (e: { name: string; nameSv: string | null }) =>
 	(currentLocale() === "sv" && e.nameSv) || e.name;
 
+/**
+ * Band and bodyweight load entry belongs to the Health & energy plan, or to anyone with bands
+ * set up; everyone else keeps kg × reps on the library's reclassified entries.
+ */
+function bandLoads(): boolean {
+	const row = db
+		.select({ goal: userProfiles.goal, health: userProfiles.health })
+		.from(userProfiles)
+		.where(mine(userProfiles))
+		.get();
+	return (
+		row?.goal === "health" || (row?.health?.equipment.bands.length ?? 0) > 0
+	);
+}
+
+/**
+ * The library (or just `ids`) as the current user sees it, with muscles. `archived` means
+ * hidden for this user (or removed from the shared library).
+ */
 export function listExercises(ids?: string[]): ExerciseSummary[] {
 	const muscles = new Map<string, { primary: string[]; secondary: string[] }>();
 	const muscleRows = ids
@@ -61,6 +77,7 @@ export function listExercises(ids?: string[]): ExerciseSummary[] {
 		muscles.set(m.exerciseId, e);
 	}
 	const hidden = hiddenIds();
+	const bands = bandLoads();
 	return db
 		.select()
 		.from(exercises)
@@ -72,7 +89,11 @@ export function listExercises(ids?: string[]): ExerciseSummary[] {
 			name: localName(e),
 			category: e.category,
 			equipment: e.equipment,
-			loadType: e.loadType as LoadType,
+			// Custom exercises keep the load type their owner chose.
+			loadType:
+				bands || e.source === "custom"
+					? (e.loadType as LoadType)
+					: kgLoadType(e.loadType as LoadType, e.equipment),
 			mechanic: e.mechanic,
 			primary: muscles.get(e.id)?.primary ?? [],
 			secondary: muscles.get(e.id)?.secondary ?? [],

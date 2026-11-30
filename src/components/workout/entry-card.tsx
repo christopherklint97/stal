@@ -5,14 +5,10 @@ import { fmt, format, useT } from "#/i18n/index.ts";
 import type { ExerciseSummary, LastPerformance } from "#/lib/api-types.ts";
 import type { EntryRow, SetRow } from "#/lib/sync-ops.ts";
 import { cn } from "#/lib/utils.ts";
+import { setModeOf } from "#/lib/workout.ts";
 import { PrescriptionText } from "../exercise-line.tsx";
 import { Chip } from "../ui.tsx";
-import {
-	SET_GRID,
-	type SetMode,
-	type SetPatch,
-	SetRowView,
-} from "./set-row.tsx";
+import { SET_GRID, type SetPatch, SetRowView } from "./set-row.tsx";
 
 const setText = (s: { weightKg: number | null; reps: number | null }) =>
 	s.weightKg ? `${fmt.kg(s.weightKg)} × ${s.reps ?? "–"}` : `${s.reps ?? "–"}`;
@@ -26,20 +22,6 @@ export type HealthEntry = {
 	planned: PlannedExercise | null;
 	onEffort: (effort: Effort | null) => void;
 };
-
-/** How this entry's sets are logged, from its sets and the exercise's load type. */
-export function setModeOf(
-	sets: SetRow[],
-	exercise: ExerciseSummary | undefined,
-	health: boolean,
-): SetMode {
-	if (sets.some((s) => s.targetSeconds != null || s.seconds != null))
-		return "time";
-	if (exercise?.loadType === "band" || sets.some((s) => s.band != null))
-		return "band";
-	if (health && exercise?.loadType === "bodyweight") return "reps";
-	return "kg";
-}
 
 /** One exercise in the logger: its sets, with last time's numbers alongside. */
 export function EntryCard({
