@@ -40,6 +40,98 @@ type Lift = {
 	nextPrescription: string | null;
 };
 
+type RunPlan = {
+	plan?: null;
+	goal?: string;
+	phase?: string;
+	walkRunStep?: {
+		step: number;
+		of: number;
+		runMin: number;
+		walkMin: number;
+		reps: number;
+	} | null;
+	weeklyMinutesTarget?: number;
+	thisWeek?: {
+		type: string;
+		date: string | null;
+		minutes: number;
+		status: string;
+		why: string[];
+	}[];
+	painGate?: {
+		state: string | null;
+		restUntil: string | null;
+		seePhysio: boolean;
+	};
+	timeline?: { earliestGoalDate: string } | null;
+};
+
+const RUN_LABEL: Record<string, string> = {
+	walk_run: "walk-run",
+	easy: "easy run",
+	strides: "easy run with strides",
+	quality: "quality run",
+	long: "long run",
+};
+
+const GOAL_LABEL: Record<string, string> = {
+	run30: "30-minute run",
+	"5k": "5K",
+	"10k": "10K",
+	half: "half marathon",
+	marathon: "marathon",
+};
+
+/** "2026-11-30" → "Mon 30 Nov"; another year → "1 Feb 2027". */
+function niceDate(iso: string): string {
+	const d = new Date(`${iso}T00:00:00Z`);
+	if (Number.isNaN(d.getTime())) return iso;
+	const thisYear = d.getUTCFullYear() === new Date().getUTCFullYear();
+	return d.toLocaleDateString("en-GB", {
+		timeZone: "UTC",
+		...(thisYear ? { weekday: "short" } : { year: "numeric" }),
+		day: "numeric",
+		month: "short",
+	});
+}
+
+function runAnswer(p: RunPlan): string {
+	if (!p.goal)
+		return "You haven't set a running goal yet. Pick one on the Run tab and I'll talk you through the plan.";
+	const lines: string[] = [];
+	if (p.painGate?.state === "red")
+		lines.push(
+			`Running is paused until ${p.painGate.restUntil ? niceDate(p.painGate.restUntil) : "the pain settles"} after a red pain check. That's the plan working, not a setback.`,
+		);
+	else if (p.painGate?.state === "amber")
+		lines.push(
+			"Your last check was amber, so the plan holds and the next run is at least 30 % shorter, easy and flat.",
+		);
+	if (p.walkRunStep)
+		lines.push(
+			`You're on walk-run step ${p.walkRunStep.step} of ${p.walkRunStep.of}: ${p.walkRunStep.reps} × ${p.walkRunStep.runMin} min running with ${p.walkRunStep.walkMin} min walking. Two green sessions move you up a step.`,
+		);
+	else
+		lines.push(
+			`This week is ${p.weeklyMinutesTarget} minutes of running, almost all easy.`,
+		);
+	const next = p.thisWeek?.find((r) => r.status === "planned");
+	if (next)
+		lines.push(
+			`Next: ${RUN_LABEL[next.type] ?? next.type}, ${next.minutes} min${next.date ? ` on ${niceDate(next.date)}` : ""}${next.why.length ? ` (${next.why.join(" ").toLowerCase()})` : ""}.`,
+		);
+	if (p.timeline)
+		lines.push(
+			`If checks stay green, the ${GOAL_LABEL[p.goal] ?? p.goal} goal is realistic from about ${niceDate(p.timeline.earliestGoalDate)}.`,
+		);
+	if (p.painGate?.seePhysio)
+		lines.push(
+			"Two red checks in four weeks: that pattern is worth a physiotherapist's look.",
+		);
+	return lines.join("\n\n");
+}
+
 export const fixtureChat: ChatFn = async (req) => {
 	if (req.json) {
 		const facts = JSON.parse(
@@ -74,10 +166,8 @@ export const fixtureChat: ChatFn = async (req) => {
 	);
 
 	if (names.length === 0) {
-		if (/\b(run|running|cardio|cycling|jog)\b/.test(q))
-			return say(
-				"I can only plan strength training for now, so I can't add a running day to the programme. Keep runs easy and away from your leg days if you do them, and I'll keep the lifting side on track.",
-			);
+		if (/\b(run|runs|running|jog|knee|5k|10k|marathon)\b/.test(q))
+			return call("get_run_plan");
 		if (/plateau|stuck|stall/.test(q)) return call("get_lift_trends");
 		if (/volume|sets|enough/.test(q)) return call("get_weekly_volume");
 		if (/plan|next week|this week/.test(q)) return call("get_plan");
@@ -134,6 +224,7 @@ export const fixtureChat: ChatFn = async (req) => {
 				: `The engine blocked that draft: ${(d.violations ?? []).join(" ")}`,
 		);
 	}
+	if (lastName === "get_run_plan") return say(runAnswer(last as RunPlan));
 	if (lastName === "get_weekly_volume") {
 		const groups = (last.groups ?? []) as {
 			group: string;

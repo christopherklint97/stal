@@ -17,6 +17,8 @@ import { z } from "zod";
 import { db } from "#/db/index.ts";
 import { coachDrafts, routineExercises, setLogs } from "#/db/schema/index.ts";
 import { working } from "#/engine/progression.ts";
+import { GOAL_ORDER, type Goal } from "#/engine/run/plan.ts";
+import { runnerAdditions } from "#/engine/run/strength.ts";
 import {
 	applyToPlan,
 	type DoneSets,
@@ -40,6 +42,7 @@ import {
 	changeDaysPerWeek,
 } from "./programme.ts";
 import { saveRoutine } from "./routines.ts";
+import { applyRunDraft, runCtx } from "./run/plan.ts";
 
 const DAY = 86_400_000;
 export const DRAFT_TTL_DAYS = 7;
@@ -79,6 +82,38 @@ export const draftPayload = z.discriminatedUnion("kind", [
 		exercises: z.array(item).max(20),
 	}),
 	z.object({ kind: z.literal("days_per_week"), days: z.number().int() }),
+	z.object({
+		kind: z.literal("runner_strength"),
+		adds: z
+			.array(
+				z.object({
+					routineId: z.string().min(1).max(64),
+					week: z.number().int(),
+					exerciseId: z.string().min(1).max(64),
+					sets: z.number().int(),
+					repMin: z.number().int(),
+					repMax: z.number().int(),
+					targetRir: z.number(),
+				}),
+			)
+			.max(60),
+	}),
+	z.object({
+		kind: z.literal("move_run"),
+		key: z.string().min(1).max(32),
+		toDate: z.string().max(10),
+	}),
+	z.object({
+		kind: z.literal("run_goal"),
+		goal: z.enum(GOAL_ORDER as [Goal, ...Goal[]]),
+		raceDate: z.string().max(10).nullable().optional(),
+	}),
+	z.object({
+		kind: z.literal("run_type"),
+		key: z.string().min(1).max(32),
+		type: z.enum(["walk_run", "easy", "strides", "quality", "long"]),
+		minutes: z.number().optional(),
+	}),
 ]);
 
 export type DraftDto = {
@@ -188,6 +223,7 @@ export function validateCtx(plan = planSnapshot()): ValidateCtx {
 			region: f.region,
 			level: f.level,
 		})),
+		run: runCtx(),
 	};
 }
 
@@ -275,6 +311,8 @@ export function getDraft(
 	}
 	if (p.kind === "new_routine")
 		for (const e of p.exercises) ids.add(e.exerciseId);
+	if (p.kind === "runner_strength")
+		for (const a of p.adds) ids.add(a.exerciseId);
 	const names: Record<string, string> = {};
 	for (const i of ids) names[i] = ctx.exercise(i)?.name ?? i;
 	return { ...dto, names };
@@ -343,6 +381,39 @@ export function applyDraft(id: string): DraftDto & { routineId?: string } {
 			}
 		} else if (payload.kind === "days_per_week") {
 			changeDaysPerWeek(payload.days);
+		} else if (payload.kind === "runner_strength") {
+			for (const a of payload.adds) {
+				const info = ctx.exercise(a.exerciseId);
+				const position =
+					(tx
+						.select({ n: sql<number>`max(${routineExercises.position})` })
+						.from(routineExercises)
+						.where(eq(routineExercises.routineId, a.routineId))
+						.get()?.n ?? -1) + 1;
+				tx.insert(routineExercises)
+					.values({
+						id: crypto.randomUUID(),
+						routineId: a.routineId,
+						exerciseId: a.exerciseId,
+						position,
+						supersetGroup: null,
+						sets: a.sets,
+						repMin: a.repMin,
+						repMax: a.repMax,
+						targetRir: a.targetRir,
+						targetLoadKg: null,
+						restSeconds: info?.mechanic === "isolation" ? 90 : 120,
+						warmup: false,
+						role: "accessory",
+					})
+					.run();
+			}
+		} else if (
+			payload.kind === "move_run" ||
+			payload.kind === "run_goal" ||
+			payload.kind === "run_type"
+		) {
+			applyRunDraft(payload);
 		} else {
 			routineId = saveRoutine({
 				name: payload.name.trim(),
@@ -369,4 +440,22 @@ export function applyDraft(id: string): DraftDto & { routineId?: string } {
 		return claimed;
 	});
 	return { ...toDto(row), routineId };
+}
+
+/**
+ * Runner strength (engine/run/strength.ts): the engine drafts what the remaining build weeks
+ * lack, and the same validator decides; the owner applies it like any other draft.
+ */
+export function proposeRunnerStrength(): DraftDto {
+	const plan = planSnapshot();
+	if (!plan)
+		throw new HttpError(409, "There is no active programme to add to.");
+	const doneIds = plan.doneThisWeek.map((d) => d.exerciseId);
+	const adds = runnerAdditions(plan, doneIds);
+	return createDraft({
+		source: "engine",
+		payload: { kind: "runner_strength", adds },
+		rationale:
+			"Running needs strong quads, hips and calves. These fill the gaps in the remaining build weeks: hip abduction, hip extension and calf raises with the knee straight and bent (02 §3.3).",
+	});
 }

@@ -32,6 +32,22 @@ export function exportJson() {
 		sessionExercises: db.select().from(s.sessionExercises).all(),
 		sets: db.select().from(s.setLogs).all(),
 		personalRecords: db.select().from(s.personalRecords).all(),
+		runPlans: db.select().from(s.runPlans).all(),
+		runs: db.select().from(s.runs).all(),
+		painCheckins: db.select().from(s.painCheckins).all(),
+		healthMetrics: db.select().from(s.healthMetrics).all(),
+		// Raw FIT bytes stay out of the JSON; the parsed runs above carry their data.
+		fitFiles: db
+			.select({
+				id: s.fitFiles.id,
+				filename: s.fitFiles.filename,
+				size: s.fitFiles.size,
+				sha256: s.fitFiles.sha256,
+				runId: s.fitFiles.runId,
+				error: s.fitFiles.error,
+			})
+			.from(s.fitFiles)
+			.all(),
 	};
 }
 

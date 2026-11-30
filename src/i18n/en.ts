@@ -1,5 +1,8 @@
 // English UI strings. Placeholders: {name}; plurals: {n|one|other} where "#" is the number.
+import { run } from "./en-run.ts";
+
 export const en = {
+	run,
 	common: {
 		errorTitle: "Something went wrong",
 		backToToday: "Back to Today",
@@ -24,6 +27,7 @@ export const en = {
 		routines: "Routines",
 		history: "History",
 		exercises: "Exercises",
+		run: "Run",
 		coach: "Coach",
 		settings: "Settings",
 	},
@@ -450,6 +454,10 @@ export const en = {
 			swap_exercise: "Swap an exercise",
 			new_routine: "New routine",
 			days_per_week: "Training days per week",
+			runner_strength: "Runner strength",
+			move_run: "Move a run",
+			run_goal: "Running goal",
+			run_type: "Change a run",
 		},
 		changes: "What changes",
 		sessions: "{n|1 session|# sessions}",
@@ -464,6 +472,11 @@ export const en = {
 			days: "Days per week",
 			routine: "Routine",
 			add: "Adds",
+			goal: "Goal",
+			race: "Race day",
+			day: "Day",
+			type: "Run",
+			minutes: "Minutes",
 		},
 		violations: "Blocked because",
 		warnings: "Worth knowing",

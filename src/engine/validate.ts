@@ -24,6 +24,12 @@
 import { type Group, MAX_SETS_PER_SLOT, type Phase } from "./comeback.ts";
 import { groupWeights } from "./groups.ts";
 import { loadsSpine, type Region, regionCovers } from "./red-flags.ts";
+import type { RunnerAdd } from "./run/strength.ts";
+import {
+	type RunCtx,
+	type RunDraftPayload,
+	validateRunDraft,
+} from "./run/validate-run.ts";
 import type { LoadType } from "./settings.ts";
 import { DEFAULT_RIR, MAX_JUMP } from "./suggest.ts";
 import { BOUNDS, MAJOR, type MuscleMap } from "./volume.ts";
@@ -47,7 +53,7 @@ export type ExerciseInfo = {
 	category?: string;
 };
 
-/** Categories the programme can't plan yet (Phase 3 adds running). */
+/** Categories the lifting plan doesn't schedule (running has its own plan, run/plan.ts). */
 const NOT_PLANNED = new Set(["cardio", "stretching"]);
 
 export type PlanItem = {
@@ -109,7 +115,10 @@ export type DraftPayload =
 			name: string;
 			exercises: (PlanItem & { restSeconds?: number })[];
 	  }
-	| { kind: "days_per_week"; days: number };
+	| { kind: "days_per_week"; days: number }
+	/** Runner-strength accessories the engine adds to build weeks (run/strength.ts). */
+	| { kind: "runner_strength"; adds: RunnerAdd[] }
+	| RunDraftPayload;
 
 export type DraftKind = DraftPayload["kind"];
 
@@ -137,6 +146,8 @@ export type ValidateCtx = {
 	/** Heaviest working set of the latest exposure, kg. */
 	lastTopKg: (id: string) => number | null;
 	painFlags: readonly { region: Region; level: "red" | "amber" }[];
+	/** The run plan's facts for running drafts; null without a run plan. */
+	run?: RunCtx | null;
 };
 
 /** One edit to one routine exercise, for the server to write. */
@@ -350,6 +361,35 @@ export function applyToPlan(
 	return { plan: { ...plan, weeks }, edits, skippedDeloadSessions: skipped };
 }
 
+/** The plan with runner-strength additions appended to their sessions. */
+export function addToPlan(
+	plan: PlanSnapshot,
+	adds: readonly RunnerAdd[],
+): PlanSnapshot {
+	return {
+		...plan,
+		weeks: plan.weeks.map((w) => ({
+			...w,
+			sessions: w.sessions.map((s) => ({
+				...s,
+				exercises: [
+					...s.exercises,
+					...adds
+						.filter((a) => a.routineId === s.routineId)
+						.map((a) => ({
+							exerciseId: a.exerciseId,
+							sets: a.sets,
+							repMin: a.repMin,
+							repMax: a.repMax,
+							targetRir: a.targetRir,
+							targetLoadKg: null,
+						})),
+				],
+			})),
+		})),
+	};
+}
+
 const FIELDS = [
 	"sets",
 	"repMin",
@@ -400,6 +440,13 @@ export function validateDraft(
 		}
 		return ex;
 	};
+
+	if (
+		payload.kind === "move_run" ||
+		payload.kind === "run_goal" ||
+		payload.kind === "run_type"
+	)
+		return validateRunDraft(payload, ctx.run ?? null);
 
 	if (payload.kind === "new_routine") {
 		const name = payload.name.trim();
@@ -466,6 +513,74 @@ export function validateDraft(
 			code: "no_programme",
 			message: "There is no active programme to change.",
 		});
+		return done();
+	}
+
+	if (payload.kind === "runner_strength") {
+		if (payload.adds.length === 0)
+			violations.push({
+				code: "no_change",
+				message: "The plan already trains everything running needs.",
+			});
+		const after = addToPlan(plan, payload.adds);
+		const seen = new Set<string>();
+		for (const a of payload.adds) {
+			const ex = known(a.exerciseId);
+			if (!ex) continue;
+			const it: PlanItem = { ...a, targetLoadKg: null };
+			const w = plan.weeks.find((x) => x.week === a.week);
+			const s = w?.sessions.find((x) => x.routineId === a.routineId);
+			if (!w || !s)
+				violations.push({
+					code: "not_in_plan",
+					message: `Week ${a.week}: that session isn't in the remaining plan.`,
+					exerciseId: ex.id,
+				});
+			else if (w.phase !== "build" || w.deload)
+				violations.push({
+					code: "not_build_week",
+					message: `Week ${a.week} is a ${w.deload ? "deload" : "ramp-in"} week and keeps its planned volume.`,
+					exerciseId: ex.id,
+				});
+			else if (s.exercises.some((e) => e.exerciseId === ex.id))
+				violations.push({
+					code: "duplicate",
+					message: `${ex.name} is already in ${s.title} (week ${w.week}).`,
+					exerciseId: ex.id,
+				});
+			else if (s.exercises.length >= MAX_ROUTINE_EXERCISES)
+				violations.push({
+					code: "exercise_count",
+					message: `${s.title} (week ${w.week}) already has ${MAX_ROUTINE_EXERCISES} exercises.`,
+					exerciseId: ex.id,
+				});
+			if (seen.has(ex.id)) continue;
+			seen.add(ex.id);
+			checkItem(it, ex, ctx, violations);
+			for (const f of flagsCovering(ex, ctx))
+				violations.push({
+					code: f.level === "red" ? "pain_red" : "pain_amber",
+					message: `${ex.name} trains your ${f.region}, which has an active pain flag; no added work there until it's cleared.`,
+					exerciseId: ex.id,
+				});
+			changes.push({
+				exerciseId: ex.id,
+				field: "add",
+				before: null,
+				after: `${a.sets}×${a.repMin}–${a.repMax}`,
+				sessions: payload.adds.filter((x) => x.exerciseId === ex.id).length,
+			});
+		}
+		if (plan.deloadRecommended)
+			violations.push({
+				code: "deload_pending",
+				message:
+					"A deload is recommended right now; nothing adds work until it's done.",
+			});
+		checkVolume(plan, after, ctx, violations);
+		warnings.push(
+			"Leg sets go up, so running holds its weekly time for the week they start (one at a time).",
+		);
 		return done();
 	}
 

@@ -1,10 +1,23 @@
 // Response shapes shared by the server (src/server/*) and the app.
+
+import type { RunLap, RunPlanConfig, RunSeries } from "#/db/schema/running.ts";
 import type { DeloadCheck } from "#/engine/fatigue.ts";
 import type { PlateauFix } from "#/engine/plateau.ts";
 import type { LiftState } from "#/engine/progression.ts";
 import type { Checkin } from "#/engine/readiness.ts";
 import type { Bests } from "#/engine/records.ts";
 import type { Region } from "#/engine/red-flags.ts";
+import type { Gate, PainArea } from "#/engine/run/pain-gate.ts";
+import type {
+	Goal,
+	Level,
+	LogEntry,
+	Phase,
+	PlannedRun,
+	Timeline,
+} from "#/engine/run/plan.ts";
+import type { CalendarItem, Collision } from "#/engine/run/schedule.ts";
+import type { Exposure } from "#/engine/run/strength.ts";
 import type { GymSettings, LoadType } from "#/engine/settings.ts";
 import type { EntryRow, SessionRow, SetRow, SetType } from "./sync-ops.ts";
 
@@ -222,4 +235,140 @@ export type CoachStatus = {
 		capUsd: number;
 	};
 	conversations: { id: string; title: string; updatedAt: number }[];
+	/** Garmin device data reaches the coach's tools (attribution line). */
+	garminData: boolean;
+};
+
+// --- running (Phase 3) ---------------------------------------------------------------------
+
+export type RunCheckinDto = {
+	kind: "after_run" | "next_morning";
+	score: number;
+	area: PainArea | null;
+	limp: boolean;
+	swelling: boolean;
+	note: string;
+	at: number;
+};
+
+export type RunDto = {
+	id: string;
+	source: "manual" | "fit" | "garmin_api";
+	startedAt: number;
+	tz: string;
+	/** Local day number (engine/run/days.ts). */
+	day: number;
+	title: string;
+	plannedKey: string | null;
+	distanceM: number | null;
+	durationS: number;
+	movingS: number | null;
+	avgHr: number | null;
+	maxHr: number | null;
+	/** Steps per minute. */
+	avgCadence: number | null;
+	rpe: number | null;
+	elevationGainM: number | null;
+	hasFile: boolean;
+	checkins: RunCheckinDto[];
+	/** The pain gate from this run's check-ins; null = not checked in. */
+	gate?: { gate: Gate; provisional: boolean; codes: string[] } | null;
+};
+
+export type RunDetailDto = RunDto & {
+	laps: RunLap[];
+	series: RunSeries | null;
+	notes: string;
+	/** Over the +8 % single-run cap against the 30 days before it. */
+	spike: { pct: number; by: "time" | "distance" } | null;
+};
+
+export type CheckinDue = {
+	runId: string;
+	kind: "after_run" | "next_morning";
+	day: number;
+	title: string;
+};
+
+export type RunPlanDto = {
+	id: string;
+	goal: Goal;
+	startDate: string;
+	raceDate: string | null;
+	config: RunPlanConfig;
+};
+
+export type RunningDto = {
+	plan: RunPlanDto | null;
+	tz: string;
+	today: number;
+	phase: Phase;
+	/** Walk-run ladder step (0-based) and its shape. */
+	step: number;
+	steps: number;
+	ladder: readonly (readonly [number, number, number])[];
+	stepGreen: number;
+	level: Level;
+	weeklyMinutes: number;
+	buildWeeks: number;
+	stepBack: boolean;
+	timeline: Timeline | null;
+	week: {
+		start: number;
+		days: { day: number; items: CalendarItem[] }[];
+		collisions: Collision[];
+		/** Back-to-back easy days are fine once quality work has started. */
+		consecutiveOk: boolean;
+		runs: PlannedRun[];
+		dropped: PlannedRun[];
+		total: number;
+	} | null;
+	todayRun: PlannedRun | null;
+	nextRun: PlannedRun | null;
+	gate: {
+		state: Gate | null;
+		/** The last check-in's gate is still waiting for the morning check. */
+		provisional: boolean;
+		blockedUntil: number | null;
+		physio: boolean;
+		painFlag: "red" | "amber" | null;
+		cadenceCue: boolean;
+	};
+	checkinsDue: CheckinDue[];
+	recent: RunDto[];
+	load: {
+		start: number;
+		runMinutes: number;
+		runKm: number;
+		legSets: number;
+		sets: number;
+	}[];
+	log: LogEntry[];
+	strength: {
+		coverage: Record<Exposure, boolean>;
+		missing: number;
+		/** An open runner-strength draft. */
+		draftId: string | null;
+	} | null;
+	easyHr: [number, number] | null;
+	hrMaxSource: "setting" | "observed" | null;
+	pace: number | null;
+	garmin: { connected: boolean; attribution: boolean };
+};
+
+export type GarminDto = {
+	status: {
+		configured: boolean;
+		lastAttemptAt: number | null;
+		lastSuccessAt: number | null;
+		lastError: string | null;
+		activities: number;
+		metrics: number;
+		verified: boolean;
+	};
+	health: {
+		kind: string;
+		latest: { date: string; value: number } | null;
+		series: { date: string; value: number }[];
+	}[];
 };

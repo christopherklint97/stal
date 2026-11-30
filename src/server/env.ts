@@ -44,6 +44,15 @@ const schema = z.object({
 	/** Default monthly spend cap in USD (changeable in Settings). */
 	COACH_MONTHLY_CAP_USD: z.coerce.number().min(0).max(1000).default(5),
 	/**
+	 * Garmin Connect Personal API key (Garmin Connect → Settings → Personal API). Read from the
+	 * environment only; never stored or logged. Without it, runs come in by FIT upload.
+	 */
+	GARMIN_API_KEY: optional,
+	GARMIN_API_BASE_URL: z
+		.string()
+		.url()
+		.default("https://personal.connectapi.garmin.com"),
+	/**
 	 * Development only: a scripted model that answers without a key (screenshots, demos).
 	 * Ignored in production.
 	 */

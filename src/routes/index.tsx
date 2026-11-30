@@ -6,6 +6,7 @@ import {
 	Circle,
 	ClipboardCheck,
 	Dumbbell,
+	Footprints,
 	Play,
 	Sparkles,
 } from "lucide-react";
@@ -16,6 +17,12 @@ import {
 	ReadinessSheet,
 } from "#/components/engine.tsx";
 import { PrescriptionText } from "#/components/exercise-line.tsx";
+import {
+	CheckinPrompts,
+	dayLabel,
+	GateBanner,
+	PlannedRunCard,
+} from "#/components/run.tsx";
 import { SyncStatus } from "#/components/sync-status.tsx";
 import {
 	Button,
@@ -27,9 +34,14 @@ import {
 import type { Prescription } from "#/engine/progression.ts";
 import { useNow } from "#/hooks/use-now.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
-import type { Bootstrap, ProgrammeDto, RoutineDto } from "#/lib/api-types.ts";
+import type {
+	Bootstrap,
+	ProgrammeDto,
+	RoutineDto,
+	RunningDto,
+} from "#/lib/api-types.ts";
 import { useApp } from "#/lib/app-store.ts";
-import { useExerciseMap, useStartWorkout } from "#/lib/hooks.ts";
+import { useExerciseMap, useFetch, useStartWorkout } from "#/lib/hooks.ts";
 import { ctxFor, prescriptionFor } from "#/lib/workout.ts";
 
 export const Route = createFileRoute("/")({ component: Today });
@@ -116,6 +128,7 @@ function Today() {
 						</EmptyState>
 					</Card>
 				)}
+				<RunToday />
 				{!active && (
 					<section aria-labelledby="quick-start" className="space-y-2">
 						<h2
@@ -183,6 +196,43 @@ function Today() {
 					if (c) void start(c.routine, c.title, checkin);
 				}}
 			/>
+		</>
+	);
+}
+
+/** Today's run after the lifting (lift first on a shared day), check-ins and the pain gate. */
+function RunToday() {
+	const t = useT();
+	const { data: s, reload } = useFetch<RunningDto>("/api/running");
+	if (!s?.plan) return null;
+	return (
+		<>
+			<GateBanner running={s} />
+			<CheckinPrompts due={s.checkinsDue} onSaved={reload} />
+			{s.todayRun ? (
+				<PlannedRunCard
+					run={s.todayRun}
+					running={s}
+					heading={t.run.todayRun}
+					onChanged={reload}
+				/>
+			) : (
+				<Link to="/run" className={rowLink}>
+					<Footprints className="size-5 text-primary-ink" aria-hidden />
+					<span className="min-w-0 flex-1">
+						<span className="block">{t.run.noRunToday}</span>
+						{s.nextRun?.day != null && (
+							<span className="block text-muted-foreground text-xs">
+								{format(t.run.nextOn, {
+									type: t.run.type[s.nextRun.type].toLowerCase(),
+									day: dayLabel(s.nextRun.day, { weekday: "long" }),
+								})}
+							</span>
+						)}
+					</span>
+					<ChevronRight className="size-4" aria-hidden />
+				</Link>
+			)}
 		</>
 	);
 }

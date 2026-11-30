@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, sqlite } from "#/db/index.ts";
 import { painFlags } from "#/db/schema/index.ts";
+import { workoutName } from "#/engine/run/workout.ts";
 import { syncRequest } from "#/lib/sync-ops.ts";
 import { bootstrap } from "./bootstrap.ts";
 import {
@@ -27,6 +28,7 @@ import {
 	draftPayload,
 	getDraft,
 	listDrafts,
+	proposeRunnerStrength,
 	rejectDraft,
 } from "./drafts.ts";
 import {
@@ -63,6 +65,38 @@ import {
 } from "./push.ts";
 import { cancelTimer, upsertTimer } from "./rest-timers.ts";
 import { archiveRoutine, routineInput, saveRoutine } from "./routines.ts";
+import { encodeWorkout } from "./run/fit.ts";
+import {
+	garminHasData,
+	garminStatus,
+	healthSummary,
+	syncGarmin,
+} from "./run/garmin.ts";
+import {
+	afterCheckin,
+	archiveRunPlan,
+	createRunPlan,
+	moveInput,
+	moveRun,
+	plannedRun,
+	runDetailWithGate,
+	runningState,
+	runPlanInput,
+	runSettingsInput,
+	runsWithGate,
+	updateRunSettings,
+} from "./run/plan.ts";
+import {
+	checkinInput,
+	createManualRun,
+	deleteRun,
+	manualRunInput,
+	runFile,
+	runPatch,
+	saveCheckin,
+	updateRun,
+	uploadFiles,
+} from "./run/runs.ts";
 import { saveSettings } from "./settings.ts";
 import { applyOps } from "./sync.ts";
 
@@ -293,6 +327,7 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 			settings: coachSettings(),
 			spend: monthSpend(),
 			conversations: listConversations(),
+			garminData: garminHasData(),
 		}),
 	],
 	[
@@ -338,6 +373,110 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 	],
 	["GET", "/api/coach/review", () => latestReview()],
 	["POST", "/api/coach/review", () => createReview({ trigger: "manual" })],
+	// --- running ---
+	["GET", "/api/running", () => runningState()],
+	[
+		"POST",
+		"/api/running/plan",
+		async ({ request }) => createRunPlan(await body(request, runPlanInput)),
+	],
+	[
+		"POST",
+		"/api/running/plan/archive",
+		() => {
+			archiveRunPlan();
+			return { ok: true };
+		},
+	],
+	[
+		"PUT",
+		"/api/running/settings",
+		async ({ request }) =>
+			updateRunSettings(await body(request, runSettingsInput)),
+	],
+	[
+		"POST",
+		"/api/running/planned/:key/move",
+		async ({ request, params }) =>
+			moveRun(params.key, (await body(request, moveInput)).date),
+	],
+	[
+		"GET",
+		"/api/running/planned/:key/workout.fit",
+		({ params }) => {
+			const { run, easyHr, step } = plannedRun(params.key);
+			const name = workoutName(run, step);
+			const bytes = encodeWorkout({
+				name,
+				steps: run.steps,
+				easyTarget: easyHr
+					? { kind: "hr", low: easyHr[0], high: easyHr[1] }
+					: { kind: "open" },
+			});
+			return new Response(new Blob([new Uint8Array(bytes)]), {
+				headers: {
+					"content-type": "application/vnd.ant.fit",
+					"content-disposition": `attachment; filename="${name.replace(/[^\w-]+/g, "-").toLowerCase()}.fit"`,
+					"cache-control": "no-store",
+				},
+			});
+		},
+	],
+	["POST", "/api/running/strength", () => proposeRunnerStrength()],
+	[
+		"GET",
+		"/api/runs",
+		({ url }) => runsWithGate(Number(url.searchParams.get("before")) || null),
+	],
+	[
+		"POST",
+		"/api/runs",
+		async ({ request }) => createManualRun(await body(request, manualRunInput)),
+	],
+	["POST", "/api/runs/upload", ({ request }) => uploadFiles(request)],
+	["GET", "/api/runs/:id", ({ params }) => runDetailWithGate(params.id)],
+	[
+		"PATCH",
+		"/api/runs/:id",
+		async ({ request, params }) =>
+			updateRun(params.id, await body(request, runPatch)),
+	],
+	[
+		"DELETE",
+		"/api/runs/:id",
+		({ params }) => {
+			deleteRun(params.id);
+			return { ok: true };
+		},
+	],
+	[
+		"POST",
+		"/api/runs/:id/checkin",
+		async ({ request, params }) => {
+			saveCheckin(params.id, await body(request, checkinInput));
+			return { gate: afterCheckin(params.id) };
+		},
+	],
+	[
+		"GET",
+		"/api/runs/:id/file",
+		({ params }) => {
+			const f = runFile(params.id);
+			return new Response(new Blob([new Uint8Array(f.data)]), {
+				headers: {
+					"content-type": "application/vnd.ant.fit",
+					"content-disposition": `attachment; filename="${f.name.replace(/[^\w.-]+/g, "-")}"`,
+					"cache-control": "no-store",
+				},
+			});
+		},
+	],
+	[
+		"GET",
+		"/api/garmin",
+		() => ({ status: garminStatus(), health: healthSummary() }),
+	],
+	["POST", "/api/garmin/sync", async () => ({ status: await syncGarmin() })],
 	[
 		"PUT",
 		"/api/settings",

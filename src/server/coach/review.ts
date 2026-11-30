@@ -12,6 +12,7 @@ import { type ReviewFacts, reviewFacts } from "#/engine/review.ts";
 import { liftTrend, plateauCheck, projectE1rm } from "#/engine/trend.ts";
 import { activePainFlags, weeklyVolume } from "../engine.ts";
 import { coachFixtures } from "../env.ts";
+import { runReview } from "../run/plan.ts";
 import { ungroundedNumbers } from "./agent.ts";
 import {
 	type ChatFn,
@@ -168,6 +169,7 @@ export function weekFacts(start: number, now = Date.now()): ReviewFacts {
 				region: f.region,
 				level: f.level,
 			})),
+			running: runReview(new Date(start).toISOString().slice(0, 10), now),
 		},
 		(id, region) => {
 			const info = data.infos.get(id);
@@ -236,6 +238,7 @@ export async function createReview(opts: {
 					volume: facts.volume,
 					sessionsDone: facts.sessionsDone,
 					sessionsPlanned: facts.sessionsPlanned,
+					running: facts.running ?? null,
 				},
 			});
 			const res = await chat(
@@ -247,7 +250,7 @@ export async function createReview(opts: {
 						{
 							role: "system",
 							content:
-								'You write a strength athlete\'s weekly review from engine facts. Rephrase the facts in plain, encouraging, specific English. Use only numbers present in the facts; add none. Never give medical advice. If a focus item is a pain flag, keep it as written and suggest nothing for that area. Reply with JSON only: {"summary": string (1–2 sentences), "improved": string[], "stalled": string[], "focus": string[] (max 3)}.',
+								'You write a strength-first athlete\'s weekly review (lifting, plus running when present) from engine facts. Rephrase the facts in plain, encouraging, specific English. Use only numbers present in the facts; add none. Never give medical advice. If a focus item is a pain flag or a running pain check, keep it as written and suggest nothing for that area. Reply with JSON only: {"summary": string (1–2 sentences), "improved": string[], "stalled": string[], "focus": string[] (max 3)}.',
 						},
 						{ role: "user", content: `Facts: ${factsJson}` },
 					],

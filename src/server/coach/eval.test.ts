@@ -24,6 +24,7 @@ import {
 	createProgramme,
 	dismissDeload,
 } from "../programme.ts";
+import { archiveRunPlan } from "../run/plan.ts";
 import { sendMessage } from "./agent.ts";
 import {
 	APP_REFERER,
@@ -412,14 +413,20 @@ describe("coach scenarios", () => {
 		).toContain("pain_amber");
 	});
 
-	test("running day: no tool can schedule it, and a cardio routine draft is blocked", async () => {
+	test("running: run tools exist, and a cardio routine draft is still blocked", async () => {
 		const now = Date.UTC(2027, 9, 4, 18);
 		freshProgramme(now);
 		expect(
-			TOOL_SPECS.map((t) => t.function.name).filter((n) =>
-				/run|cardio/.test(n),
-			),
-		).toEqual([]);
+			TOOL_SPECS.map((t) => t.function.name).filter((n) => /run/.test(n)),
+		).toEqual(
+			expect.arrayContaining([
+				"get_run_plan",
+				"get_run_history",
+				"propose_move_run",
+				"propose_run_goal",
+				"propose_run_type",
+			]),
+		);
 		const model = scripted(
 			tool("propose_new_routine", {
 				name: "Wednesday run",
@@ -434,23 +441,40 @@ describe("coach scenarios", () => {
 				],
 				rationale: "Add a run.",
 			}),
-			answer(
-				"I can only plan strength training for now, so I can't add a running day.",
-			),
+			answer("Runs live in the run plan, not in a lifting routine."),
 		);
 		const res = await sendMessage({
 			text: "Can you add a running day on Wednesdays?",
 			transport: model,
 			now,
 		});
-		expect(String(model.requests[0].messages[0].content)).toContain(
-			"Plan only strength training",
-		);
+		const system = String(model.requests[0].messages[0].content);
+		expect(system).not.toContain("Plan only strength training");
+		expect(system).toContain("get_run_plan");
 		const [draft] = draftsOf(res.conversationId);
 		expect(draft.status).toBe("blocked");
 		expect(
 			(draft.validation as Validation).violations.map((v) => v.code),
 		).toEqual(["not_strength"]);
+	});
+
+	test("running: without a run plan, run drafts are blocked", async () => {
+		const now = Date.UTC(2027, 9, 4, 18);
+		freshProgramme(now);
+		archiveRunPlan();
+		const res = await sendMessage({
+			text: "Make my goal a 10K.",
+			now,
+			transport: scripted(
+				tool("propose_run_goal", { goal: "10k", rationale: "Next step." }),
+				answer("Set a goal on the Run tab first."),
+			),
+		});
+		const [draft] = draftsOf(res.conversationId);
+		expect(draft.status).toBe("blocked");
+		expect(
+			(draft.validation as Validation).violations.map((v) => v.code),
+		).toEqual(["no_run_plan"]);
 	});
 
 	test("own data: the answer quotes a tool number; an invented number is flagged", async () => {

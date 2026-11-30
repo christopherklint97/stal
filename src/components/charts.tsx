@@ -132,17 +132,19 @@ export function LineChart({
 						strokeLinejoin="round"
 						strokeLinecap="round"
 					/>
-					{points.map((p) => (
-						<circle
-							key={p.x}
-							cx={sx(p.x)}
-							cy={sy(p.y)}
-							r={4}
-							fill="var(--chart-line)"
-							stroke="var(--card)"
-							strokeWidth={2}
-						/>
-					))}
+					{/* Dots mark sparse series (one per session); on a dense run trace they hide the line. */}
+					{points.length <= 40 &&
+						points.map((p) => (
+							<circle
+								key={p.x}
+								cx={sx(p.x)}
+								cy={sy(p.y)}
+								r={4}
+								fill="var(--chart-line)"
+								stroke="var(--card)"
+								strokeWidth={2}
+							/>
+						))}
 					{h && (
 						<g>
 							<line

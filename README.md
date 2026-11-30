@@ -27,6 +27,19 @@ from a small home server (a Raspberry Pi 5 is plenty) and is reachable only over
   summaries; any plan change is a draft the engine validates against hard limits and you apply
   or reject. Pain and warning signs are caught by a fixed check before any model call. Weekly
   review on demand or on Sunday evenings, with a monthly spend cap.
+- **Running (deterministic, knee-first):** a return-to-running plan from a walk-run ladder to
+  30 minutes, 5K, 10K, half and marathon, with realistic timelines. Hard limits nothing can
+  exceed, coach drafts included: a single run at most 8 % longer than the longest in the last
+  30 days, about 80/20 easy to hard, a marathon long run of at most 3 hours and a 3-week taper.
+  A pain check after each run and the next morning sets the gate: green progresses, amber holds
+  and cuts the next run by 30 %, red pauses running for 3 days and drops back two levels; two
+  reds in four weeks prompt a physiotherapist visit. Missed runs are skipped, never doubled up.
+- **One week for lifting and running:** lifts come first on a shared day, no long or hard run in
+  the 24 hours before heavy legs, warnings when a move clashes, runner-strength exercises added
+  to the lifting plan and counted in its volume, running minutes shown next to leg sets.
+- **Runs in, workouts out:** FIT upload (several files or a zip), manual entry, or Garmin's
+  official Personal API (optional, pull-only). Each planned run downloads as a structured FIT
+  workout for the watch (copy it to `GARMIN/NewFiles` over USB).
 - **Your data:** JSON and CSV export, nightly SQLite backups.
 
 ## Stack
@@ -56,15 +69,20 @@ The exercise library is seeded from `vendor/free-exercise-db` on first start.
 The coach is off without `OPENROUTER_API_KEY`. For local work on the coach screens,
 `COACH_FIXTURES=1` swaps the model for scripted replies (ignored in production). Tests never
 call the network: the coach takes an injected transport, and `src/server/coach/eval.test.ts`
-runs the evaluation scenarios (plateau, overreaching, knee pain, a running day, a question about
-your own data) against scripted model turns.
+runs the evaluation scenarios (plateau, overreaching, knee pain, running drafts, a question
+about your own data) against scripted model turns.
 
 Screenshots at iPhone size, light and dark:
 
 ```sh
 ./scripts/shots.sh <out-dir>                                              # logging screens
 SHOTS_SCRIPT=scripts/shots-engine.ts COACH_FIXTURES=1 ./scripts/shots.sh <out-dir>  # engine and coach
+GARMIN_API_KEY=shots-fake-key GARMIN_API_BASE_URL=http://127.0.0.1:3298 \
+  SHOTS_SCRIPT=scripts/shots-run.ts COACH_FIXTURES=1 ./scripts/shots.sh <out-dir>  # running
 ```
+
+The running screenshots use synthetic FIT files and a local fake of the Garmin API on port 3298;
+no real account or personal data.
 
 ## Security
 
@@ -122,6 +140,11 @@ over `data/stal.db` (remove any `stal.db-wal` and `stal.db-shm`), start it again
 ## Licence and attribution
 
 Stål is free software under the GNU Affero General Public License v3.0 (see `LICENSE`).
+
+FIT files are decoded with [fit-file-parser](https://github.com/jimmykane/fit-parser) (MIT),
+a dependency. Workout files for the watch are written by a small encoder in this repository
+(`src/server/run/fit-writer.ts`), based on the public FIT protocol description. No Garmin SDK
+code is used. Garmin is a trademark of Garmin Ltd. or its subsidiaries.
 
 Exercise data: [free-exercise-db](https://github.com/yuhonas/free-exercise-db), released into
 the public domain under the Unlicense; see `vendor/free-exercise-db/NOTICE.md`.

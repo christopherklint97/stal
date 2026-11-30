@@ -1,7 +1,17 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { History as HistoryIcon, Trophy, WifiOff } from "lucide-react";
+import {
+	Dumbbell,
+	History as HistoryIcon,
+	Trophy,
+	WifiOff,
+} from "lucide-react";
 import { useEffect, useState } from "react";
-import { Button, EmptyState, PageHeader } from "#/components/ui.tsx";
+import {
+	Button,
+	buttonClass,
+	EmptyState,
+	PageHeader,
+} from "#/components/ui.tsx";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import { api } from "#/lib/api.ts";
 import type { HistorySession } from "#/lib/api-types.ts";
@@ -32,7 +42,15 @@ function HistoryPage() {
 
 	return (
 		<>
-			<PageHeader title={t.history.title} />
+			<PageHeader
+				title={t.history.title}
+				action={
+					<Link to="/exercises" className={buttonClass("secondary", "sm")}>
+						<Dumbbell className="size-4" aria-hidden />
+						{t.nav.exercises}
+					</Link>
+				}
+			/>
 			<div className="space-y-2 px-4">
 				{first.error && !first.data && (
 					<EmptyState

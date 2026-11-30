@@ -345,4 +345,43 @@ describe("weekly review facts", () => {
 		expect(shoulder.focus.some((f) => f.includes("Bring chest"))).toBe(false);
 		expect(shoulder.focus.some((f) => f.includes("Squat"))).toBe(true);
 	});
+	test("running: week summary, missed runs, gate states", () => {
+		const running = {
+			level: "walk-run step 3 of 9",
+			runsDone: 2,
+			runsPlanned: 3,
+			minutes: 56,
+			km: 6.2,
+			gates: { green: 2, amber: 0, red: 0, unchecked: 0 },
+			gate: "green" as const,
+			restUntil: null,
+			physio: false,
+		};
+		const green = reviewFacts({ ...input(), running });
+		expect(green.improved).toContain(
+			"Running: 2 runs, 56 min, 6.2 km, every pain check green.",
+		);
+		expect(green.stalled.some((l) => l.startsWith("2 of 3 planned runs"))).toBe(
+			true,
+		);
+		expect(green.focus).toContain(
+			"Running: walk-run step 3 of 9; two green checks move you on.",
+		);
+		const red = reviewFacts({
+			...input(),
+			running: {
+				...running,
+				gates: { green: 1, amber: 0, red: 1, unchecked: 0 },
+				gate: "red",
+				restUntil: "2026-12-02",
+				physio: true,
+			},
+		});
+		expect(red.stalled).toContain("Pain checks after runs: 0 amber, 1 red.");
+		expect(red.focus.some((f) => f.includes("paused until 2026-12-02"))).toBe(
+			true,
+		);
+		expect(red.focus.some((f) => f.includes("physiotherapist"))).toBe(true);
+		expect(red.focus.some((f) => f.includes("two green checks"))).toBe(false);
+	});
 });
