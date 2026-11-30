@@ -175,7 +175,7 @@ export async function setPassword(
 	userId: string,
 	password: string,
 	keepSession?: string,
-): Promise<void> {
+): Promise<number> {
 	const now = Date.now();
 	db.update(users)
 		.set({
@@ -185,7 +185,7 @@ export async function setPassword(
 		})
 		.where(eq(users.id, userId))
 		.run();
-	revokeUserSessions(userId, keepSession);
+	return revokeUserSessions(userId, keepSession);
 }
 
 // ------------------------------------------------------------- rate limiting

@@ -1,12 +1,26 @@
 // The JSON API under /api, behind the auth gate (src/server/auth.ts). One small router keeps
-// every endpoint in one place and testable with plain Requests.
+// every endpoint in one place and testable with plain Requests. Every handler runs as the
+// signed-in user (src/server/context.ts); modules scope their queries by it.
 
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, sqlite } from "#/db/index.ts";
-import { painFlags } from "#/db/schema/index.ts";
+import { painFlags, users } from "#/db/schema/index.ts";
 import { workoutName } from "#/engine/run/workout.ts";
+import { LOCALES } from "#/i18n/locale.ts";
 import { syncRequest } from "#/lib/sync-ops.ts";
+import {
+	authenticate,
+	badOrigin,
+	clearedCookie,
+	clientIp,
+	MAX_PASSWORD,
+	passwordLimiter,
+	passwordProblem,
+	revokeSession,
+	setPassword,
+	verifyPassword,
+} from "./auth.ts";
 import { bootstrap } from "./bootstrap.ts";
 import {
 	archiveConversation,
@@ -22,6 +36,7 @@ import {
 	saveCoachSettings,
 } from "./coach/client.ts";
 import { createReview, latestReview } from "./coach/review.ts";
+import { currentUser, owned, runAs, uid } from "./context.ts";
 import {
 	applyDraft,
 	createDraft,
@@ -60,7 +75,7 @@ import {
 import {
 	deletePushSubscription,
 	pushEnabled,
-	pushToOwner,
+	pushToUser,
 	savePushSubscription,
 } from "./push.ts";
 import { cancelTimer, upsertTimer } from "./rest-timers.ts";
@@ -129,6 +144,23 @@ async function body<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
 
 const id = z.string().min(1).max(64);
 
+function me() {
+	const u = currentUser();
+	const row = db
+		.select({ locale: users.locale })
+		.from(users)
+		.where(eq(users.id, u.id))
+		.get();
+	return {
+		id: u.id,
+		username: u.username,
+		displayName: u.displayName,
+		role: u.role,
+		/** The stored choice; null = follow the browser. */
+		locale: row?.locale ?? null,
+	};
+}
+
 const routes: [method: string, pattern: string, handler: Handler][] = [
 	[
 		"GET",
@@ -139,6 +171,80 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 		},
 	],
 	["GET", "/api/bootstrap", () => bootstrap()],
+	// --- account ---
+	["GET", "/api/me", () => me()],
+	[
+		"PUT",
+		"/api/me",
+		async ({ request }) => {
+			const input = await body(
+				request,
+				z.object({
+					locale: z.enum(LOCALES).nullable().optional(),
+					displayName: z.string().trim().max(60).optional(),
+				}),
+			);
+			const patch: Partial<typeof users.$inferInsert> = {
+				updatedAt: Date.now(),
+			};
+			if (input.locale !== undefined) patch.locale = input.locale;
+			if (input.displayName !== undefined)
+				patch.displayName = input.displayName;
+			db.update(users).set(patch).where(eq(users.id, uid())).run();
+			return me();
+		},
+	],
+	[
+		"POST",
+		"/api/auth/logout",
+		() => {
+			const { sessionId } = currentUser();
+			if (sessionId) revokeSession(sessionId);
+			const res = json({ ok: true });
+			res.headers.append("set-cookie", clearedCookie());
+			// Belt and braces: the app clears its own caches and IndexedDB before calling this.
+			res.headers.set("clear-site-data", '"cache", "storage"');
+			return res;
+		},
+	],
+	[
+		"POST",
+		"/api/auth/password",
+		async ({ request }) => {
+			const input = await body(
+				request,
+				z.object({
+					current: z.string().min(1).max(MAX_PASSWORD),
+					next: z.string().min(1).max(MAX_PASSWORD),
+				}),
+			);
+			const user = currentUser();
+			const ip = clientIp(request);
+			const limit = passwordLimiter.check(ip, user.username);
+			if (!limit.ok)
+				return json(
+					{ error: "rate_limited", retryAfterS: limit.retryAfterS },
+					{
+						status: 429,
+						headers: { "retry-after": String(limit.retryAfterS) },
+					},
+				);
+			const row = db.select().from(users).where(eq(users.id, user.id)).get();
+			if (!(await verifyPassword(input.current, row?.passwordHash))) {
+				passwordLimiter.fail(ip, user.username);
+				throw new HttpError(403, "wrong_password");
+			}
+			const problem = passwordProblem(input.next, user.username);
+			if (problem) throw new HttpError(400, problem);
+			passwordLimiter.succeed(ip, user.username);
+			const signedOut = await setPassword(
+				user.id,
+				input.next,
+				user.sessionId ?? undefined,
+			);
+			return { ok: true, signedOut };
+		},
+	],
 	[
 		"POST",
 		"/api/sync",
@@ -312,7 +418,7 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 		({ params }) => {
 			db.update(painFlags)
 				.set({ clearedAt: Date.now() })
-				.where(eq(painFlags.id, params.id))
+				.where(owned(painFlags, params.id))
 				.run();
 			return { ok: true };
 		},
@@ -542,7 +648,7 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 		"POST",
 		"/api/push/test",
 		async () => ({
-			sent: await pushToOwner({
+			sent: await pushToUser({
 				title: "Stål",
 				body: "Notifications work.",
 				path: "/settings",
@@ -595,8 +701,24 @@ export async function handleApi(request: Request): Promise<Response> {
 	const params = Object.fromEntries(
 		route.names.map((n, i) => [n, decodeURIComponent(m[i + 1])]),
 	);
+	if (url.pathname === "/api/health")
+		return json(await route.handler({ request, params, url }));
+	// The server entry already gated this request; check again here so the API can never run
+	// without a user, whoever calls it.
+	if (badOrigin(request)) return json({ error: "bad_origin" }, { status: 403 });
+	const auth = authenticate(request);
+	if (!auth) return json({ error: "unauthenticated" }, { status: 401 });
+	return runAs(auth.user, () => dispatch(route.handler, request, params, url));
+}
+
+async function dispatch(
+	handler: Handler,
+	request: Request,
+	params: Record<string, string>,
+	url: URL,
+): Promise<Response> {
 	try {
-		const out = await route.handler({ request, params, url });
+		const out = await handler({ request, params, url });
 		return out instanceof Response ? out : json(out);
 	} catch (err) {
 		if (err instanceof HttpError)
