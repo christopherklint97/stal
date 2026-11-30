@@ -54,10 +54,8 @@ export type GoalSpec = {
 	runDays: number;
 	/** Peak weekly running time, minutes (02 §5 peak weekly volume at ~7 min/km). */
 	peakWeekMin: number;
-	/** Longest long run the goal needs, minutes (02 §5 peak long run; marathon time cap 3 h). */
+	/** Longest long run the goal table asks for, minutes (02 §5 peak long run; 3 h cap). */
 	longMin: number;
-	/** Long run's largest share of the week once quality work starts (see GOALS note). */
-	longShare: number;
 	/** Realistic minimum from the first walk-run session, weeks (02 §5 table). */
 	minWeeks: number;
 	maxWeeks: number;
@@ -70,16 +68,14 @@ export type GoalSpec = {
 	unlockWeek: number;
 };
 
-// 02 §5 table. Weekly peaks are the table's km at an easy ~7 min/km. Long-run shares: Daniels'
-// ≤ 30–35 % fits 5K/10K, but the table's own completion-goal peaks (18–20 km long in a 30–45 km
-// half week; 28–32 km in a 45–65 km marathon week) imply ~40 % and ~45 %, so those goals use
-// that (design choice, flagged for review).
+// 02 §5 table. Weekly peaks are the table's km at an easy ~7 min/km. The long run is capped at
+// LONG_SHARE_MAX of the week for every goal; where the table's peak long run is more than that
+// share of its peak week (half, marathon), the share cap wins and the peak long run is shorter.
 export const GOALS: Record<Goal, GoalSpec> = {
 	run30: {
 		runDays: 3,
 		peakWeekMin: 120,
 		longMin: 40,
-		longShare: 0.35,
 		minWeeks: 8,
 		maxWeeks: 12,
 		raceWeeks: 8,
@@ -91,7 +87,6 @@ export const GOALS: Record<Goal, GoalSpec> = {
 		runDays: 3,
 		peakWeekMin: 150,
 		longMin: 50,
-		longShare: 0.35,
 		minWeeks: 9,
 		maxWeeks: 16,
 		raceWeeks: 16,
@@ -103,7 +98,6 @@ export const GOALS: Record<Goal, GoalSpec> = {
 		runDays: 3,
 		peakWeekMin: 230,
 		longMin: 80,
-		longShare: 0.35,
 		minWeeks: 22,
 		maxWeeks: 26,
 		raceWeeks: 22,
@@ -115,7 +109,6 @@ export const GOALS: Record<Goal, GoalSpec> = {
 		runDays: 4,
 		peakWeekMin: 300,
 		longMin: 120,
-		longShare: 0.4,
 		minWeeks: 35,
 		maxWeeks: 43,
 		raceWeeks: 35,
@@ -127,7 +120,6 @@ export const GOALS: Record<Goal, GoalSpec> = {
 		runDays: 4,
 		peakWeekMin: 400,
 		longMin: 180,
-		longShare: 0.45,
 		minWeeks: 65,
 		maxWeeks: 78,
 		raceWeeks: 65,
@@ -159,6 +151,11 @@ export const STEP_RPE_MAX = 4;
 export const LADDER_RUN_DAYS = 3;
 export const MIN_RUN_MIN = 20;
 export const LONG_RUN_CAP_MIN = 180;
+/** Long run's largest share of the week's running (02 §5 long run: ≤ 30–35 %, Daniels). */
+export const LONG_SHARE_MAX = 0.35;
+/** A long run this long counts as a half done: the half block's capped peak long run is ~104 min. */
+export const HALF_DONE_MIN = 100;
+
 export const STEP_BACK_EVERY = 4;
 export const STEP_BACK_MULT = 0.75;
 export const RED_VOLUME_MULT = 0.5;
@@ -291,7 +288,8 @@ export function ceilingFor(
 	let cap = GOALS.run30.peakWeekMin;
 	for (const g of GOAL_ORDER) {
 		const spec = GOALS[g];
-		const halfDone = s.longestEverMin >= 120 || s.longestEverKm >= 21.1;
+		const halfDone =
+			s.longestEverMin >= HALF_DONE_MIN || s.longestEverKm >= GOALS.half.km;
 		if (weeks >= spec.unlockWeek && (g !== "marathon" || halfDone))
 			cap = Math.max(cap, spec.peakWeekMin);
 		if (g === plan.goal) break;
@@ -541,9 +539,8 @@ export function weekTarget(
 		(plan.goal === "half" || plan.goal === "marathon") &&
 		s.buildWeeks >= SECOND_QUALITY_AFTER_WEEKS;
 	const n = goal.runDays;
-	const share = quality ? goal.longShare : Math.min(0.35, goal.longShare);
 	const long = Math.floor(
-		Math.min(total * share, LONG_RUN_CAP_MIN, goal.longMin),
+		Math.min(total * LONG_SHARE_MAX, LONG_RUN_CAP_MIN, goal.longMin),
 	);
 	const runs: RunSpec[] = [];
 	const [hardRep, easyRep] =
@@ -598,6 +595,15 @@ export function weekTarget(
 				hardMinutes: 0,
 			};
 		}
+	// The share cap holds on the minutes actually planned (easy runs round down).
+	const li = ordered.length - 1;
+	const others = sum() - ordered[li].minutes;
+	const maxLong = Math.max(
+		MIN_RUN_MIN,
+		Math.floor((LONG_SHARE_MAX * others) / (1 - LONG_SHARE_MAX)),
+	);
+	if (ordered[li].minutes > maxLong)
+		ordered[li] = { ...ordered[li], minutes: maxLong };
 	return { total: Math.round(sum()), runs: ordered, codes };
 }
 
@@ -997,10 +1003,12 @@ export function timeline(
 		sim.longestEverMin,
 		sim.phase === "continuous" ? ladderMinutes(WALK_RUN.length - 1) : 0,
 	);
+	// The long run the plan itself sets this week (table peak, share cap, 3 h cap).
+	let plannedLong = Number.POSITIVE_INFINITY;
 	const reached = () =>
 		sim.phase === "continuous" &&
 		(plan.goal === "run30" ||
-			(sim.base >= goal.peakWeekMin && long >= goal.longMin));
+			(sim.base >= goal.peakWeekMin && long >= plannedLong));
 	let guard = 0;
 	while (!reached() && guard++ < 260) {
 		if (sim.phase === "walk_run") {
@@ -1021,7 +1029,7 @@ export function timeline(
 			}
 		} else {
 			const t = weekTarget(sim, plan, week);
-			const plannedLong = t.runs.find((r) => r.type === "long")?.minutes ?? 0;
+			plannedLong = t.runs.find((r) => r.type === "long")?.minutes ?? 0;
 			long = Math.max(long, Math.min(plannedLong, Math.floor(long * 1.08)));
 			const stepBack = isStepBackWeek(sim);
 			sim.buildWeeks++;

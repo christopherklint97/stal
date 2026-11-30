@@ -3,7 +3,10 @@ import { capFor } from "./caps.ts";
 import { weekOf } from "./days.ts";
 import {
 	GOALS,
+	HALF_DONE_MIN,
+	LONG_SHARE_MAX,
 	ladderMinutes,
+	MIN_RUN_MIN,
 	type PlanSettings,
 	type RunEvent,
 	replay,
@@ -253,6 +256,65 @@ describe("continuous weeks (02 §8.5 plan_next_week)", () => {
 		expect(t.runs.find((r) => r.type === "long")?.minutes).toBeLessThanOrEqual(
 			180,
 		);
+	});
+
+	test("the long run is at most 35 % of the week's running, half and marathon too", () => {
+		for (const goal of ["10k", "half", "marathon"] as const) {
+			const p = plan({ startPhase: "continuous", goal });
+			for (const base of [60, 120, 200, GOALS[goal].peakWeekMin]) {
+				for (const buildWeeks of [2, 12, 30]) {
+					const s = replay({ plan: p, runs: [], today: START });
+					s.base = base;
+					s.buildWeeks = buildWeeks;
+					const t = weekTarget(s, p, START);
+					const long = t.runs.find((r) => r.type === "long")?.minutes ?? 0;
+					const sum = t.runs.reduce((m, r) => m + r.minutes, 0);
+					expect(long).toBeLessThanOrEqual(
+						Math.max(MIN_RUN_MIN, LONG_SHARE_MAX * t.total),
+					);
+					expect(long / sum).toBeLessThanOrEqual(LONG_SHARE_MAX + 1e-9);
+				}
+			}
+		}
+		// At peak volume the half's long run (~104 min) still counts as a half done, so the
+		// marathon unlocks and both timelines finish.
+		const p = plan({ startPhase: "continuous", goal: "half" });
+		const s = replay({ plan: p, runs: [], today: START });
+		s.base = GOALS.half.peakWeekMin;
+		s.buildWeeks = 30;
+		const peakLong = weekTarget(s, p, START).runs.find(
+			(r) => r.type === "long",
+		);
+		expect(peakLong?.minutes).toBeGreaterThanOrEqual(HALF_DONE_MIN);
+		for (const goal of ["half", "marathon"] as const) {
+			const q = plan({ startPhase: "continuous", goal });
+			const tl = timeline(
+				q,
+				replay({ plan: q, runs: [], today: START }),
+				START,
+			);
+			expect(tl.projectedWeeks).toBeLessThan(100);
+		}
+	});
+
+	test("the share cap doesn't beat the single-run cap: +8 % still governs", () => {
+		const p = plan({ startPhase: "continuous", goal: "marathon" });
+		const s = replay({ plan: p, runs: [], today: START });
+		s.base = GOALS.marathon.peakWeekMin;
+		s.buildWeeks = 30;
+		// Longest run in the last 30 days: 60 min, so no run may pass 64.8 min.
+		const history = [{ id: "h", day: START - 3, minutes: 60, km: null }];
+		const w = weekRuns({
+			plan: p,
+			state: s,
+			week: START,
+			today: START,
+			runs: history,
+			done: [],
+		});
+		const long = w.runs.find((r) => r.type === "long");
+		expect(long?.minutes).toBeLessThanOrEqual(64);
+		expect(long?.reasons.map((r) => r.code)).toContain("spike_cap");
 	});
 
 	test("marathon taper is three weeks", () => {
