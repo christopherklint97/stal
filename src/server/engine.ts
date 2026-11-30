@@ -247,6 +247,7 @@ export function engineState(input: {
 		mainLifts: Object.values(MAIN_LIFT_EXERCISE),
 		readiness: recentReadiness(checkins, now),
 		deloadThisWeek: week?.phase === "deload" || Boolean(week?.reactiveDeload),
+		rampIn: week?.phase === "ramp_in",
 		weeksSinceDeload: since,
 	});
 	const dismissed =
@@ -265,36 +266,38 @@ export function engineState(input: {
 			)
 				items.set(e.exerciseId, e);
 	const plateaus: PlateauDto[] = [];
-	for (const [id, item] of items) {
-		const state = states[id];
-		if (!state) continue;
-		const res = plateauCheck({
-			points: e1rmPoints(state),
-			now,
-			deloadAts: state.exposures
-				.filter((e) => e.mode === "deload")
-				.map((e) => e.at),
-			adherence: adherence(state, now),
-		});
-		if (!res.plateau) continue;
-		const info = infos.get(id);
-		const group = info?.group ?? null;
-		plateaus.push({
-			exerciseId: id,
-			current: res.trend.current,
-			slopePctWk: res.trend.slopePctWk,
-			spanWeeks: res.trend.spanWeeks,
-			fixes: plateauFixes({
+	// No plateau fixes during the ramp-in: loads are held back on purpose there.
+	if (week?.phase !== "ramp_in")
+		for (const [id, item] of items) {
+			const state = states[id];
+			if (!state) continue;
+			const res = plateauCheck({
+				points: e1rmPoints(state),
+				now,
+				deloadAts: state.exposures
+					.filter((e) => e.mode === "deload")
+					.map((e) => e.at),
+				adherence: adherence(state, now),
+			});
+			if (!res.plateau) continue;
+			const info = infos.get(id);
+			const group = info?.group ?? null;
+			plateaus.push({
 				exerciseId: id,
-				item,
-				isolation: info?.mechanic === "isolation",
-				group,
-				groupSets: group ? (programme?.targets?.[group] ?? null) : null,
-				weeksSinceDeload: since,
-				available: (v) => Boolean(infos.get(v) && !infos.get(v)?.archived),
-			}),
-		});
-	}
+				current: res.trend.current,
+				slopePctWk: res.trend.slopePctWk,
+				spanWeeks: res.trend.spanWeeks,
+				fixes: plateauFixes({
+					exerciseId: id,
+					item,
+					isolation: info?.mechanic === "isolation",
+					group,
+					groupSets: group ? (programme?.targets?.[group] ?? null) : null,
+					weeksSinceDeload: since,
+					available: (v) => Boolean(infos.get(v) && !infos.get(v)?.archived),
+				}),
+			});
+		}
 	const pending = db
 		.select({ id: coachDrafts.id })
 		.from(coachDrafts)

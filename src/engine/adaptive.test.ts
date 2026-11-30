@@ -149,6 +149,14 @@ describe("reactive deload", () => {
 			deloadCheck({ ...base, deloadThisWeek: false, weeksSinceDeload: 1 })
 				.blockedBy,
 		).toBe("recent_deload");
+		expect(
+			deloadCheck({
+				...base,
+				deloadThisWeek: false,
+				rampIn: true,
+				weeksSinceDeload: null,
+			}).blockedBy,
+		).toBe("ramp_in");
 	});
 });
 

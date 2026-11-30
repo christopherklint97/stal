@@ -1,23 +1,32 @@
 #!/usr/bin/env bash
 # Screenshots of the main screens, light and dark, at iPhone size (for design review).
 #   ./scripts/shots.sh <out-dir>
-# Each theme gets a fresh throwaway database and its own dev server on 127.0.0.1:3290.
+# Each theme gets a fresh throwaway database and its own dev server on 127.0.0.1:$SHOTS_PORT
+# (default 3297). The run stops if something else already answers on that port.
 # CHROMIUM=/path/to/chromium uses a system browser instead of Playwright's.
 # THEMES="light" limits the run to one theme.
+# SHOTS_SCRIPT=scripts/shots-engine.ts captures the engine and coach screens instead;
+# COACH_FIXTURES=1 gives the dev server a scripted coach (no key, no network).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=${1:?usage: scripts/shots.sh <out-dir>}
-PORT=3290
+PORT=${SHOTS_PORT:-3297}
 BASE=http://127.0.0.1:$PORT
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 
 for theme in ${THEMES:-dark light}; do
 	# The previous theme's server may still be letting go of the port.
-	for _ in $(seq 1 30); do curl -s -m 1 -o /dev/null "$BASE/api/health" || break; sleep 1; done
+	busy=1
+	for _ in $(seq 1 30); do curl -s -m 1 -o /dev/null "$BASE/api/health" || { busy=0; break; }; sleep 1; done
+	if [ "$busy" = 1 ]; then
+		echo "port $PORT is in use by another server; set SHOTS_PORT" >&2
+		exit 1
+	fi
 	tmp=$(mktemp -d)
 	DATABASE_URL="$tmp/shots.db" bun scripts/migrate.ts >/dev/null
 	DATABASE_URL="$tmp/shots.db" DATA_DIR="$tmp" PUBLIC_URL=$BASE AUTH_TRANSPORT=tcp DEV_LOGIN=owner@example.com \
+		COACH_FIXTURES=${COACH_FIXTURES:-} OPENROUTER_API_KEY= \
 		setsid bun --bun vite dev --port $PORT --strictPort --host 127.0.0.1 >"$tmp/dev.log" 2>&1 &
 	pid=$!
 	trap 'kill -- -$pid 2>/dev/null || true' EXIT
@@ -36,7 +45,7 @@ for theme in ${THEMES:-dark light}; do
 	fi
 	# The first page load compiles the app; warm it up so screenshots don't race it.
 	curl -sf -m 120 "$BASE/" >/dev/null || true
-	BASE=$BASE THEME=$theme OUT="$OUT" bun scripts/shots.ts
+	BASE=$BASE THEME=$theme OUT="$OUT" bun "${SHOTS_SCRIPT:-scripts/shots.ts}"
 	kill -- -$pid 2>/dev/null || true
 	wait $pid 2>/dev/null || true
 	rm -rf "$tmp"

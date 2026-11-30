@@ -138,8 +138,10 @@ export function weekFacts(start: number, now = Date.now()): ReviewFacts {
 	);
 	return reviewFacts({
 		weekStart: new Date(start).toISOString().slice(0, 10),
-		sessionsDone: done.length,
-		sessionsPlanned: planned.length,
+		// Planned-vs-done comes from the programme week (the same numbers the programme page
+		// shows); without a programme, every finished session this week counts.
+		sessionsDone: prog ? prog.doneSessions : done.length,
+		sessionsPlanned: prog ? prog.plannedSessions : planned.length,
 		setsDone: prog?.doneSets ?? 0,
 		setsPlanned: prog?.plannedSets ?? 0,
 		volume: volume

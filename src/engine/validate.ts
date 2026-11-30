@@ -579,16 +579,24 @@ export function validateDraft(
 			});
 	}
 	checkVolume(plan, res.plan, ctx, violations);
-	const first = res.edits[0];
-	if (first)
-		for (const f of FIELDS)
-			if (c[f] !== undefined && first.before[f] !== first.after[f])
-				changes.push({
-					exerciseId: ex.id,
-					field: f,
-					before: first.before[f],
-					after: first.after[f],
-					sessions: res.edits.length,
-				});
+	// Sessions can differ (Upper 1 at 5–8, Upper 2 at 8–12): list every distinct "before".
+	for (const f of FIELDS) {
+		if (c[f] === undefined) continue;
+		const touched = res.edits.filter((e) => e.before[f] !== e.after[f]);
+		if (touched.length === 0) continue;
+		const befores = [...new Set(touched.map((e) => e.before[f]))].sort(
+			(a, b) => (a ?? -1) - (b ?? -1),
+		);
+		changes.push({
+			exerciseId: ex.id,
+			field: f,
+			before:
+				befores.length === 1
+					? befores[0]
+					: befores.map((b) => (b == null ? "–" : String(b))).join(" / "),
+			after: touched[0].after[f],
+			sessions: touched.length,
+		});
+	}
 	return done();
 }

@@ -36,7 +36,7 @@ export type DeloadCheck = {
 	agreeing: number;
 	recommend: boolean;
 	/** Why there is no recommendation despite signals. */
-	blockedBy: "deload_now" | "recent_deload" | null;
+	blockedBy: "deload_now" | "ramp_in" | "recent_deload" | null;
 };
 
 /** Signals that must agree (the task and 02 §2.3: never one signal alone). */
@@ -105,6 +105,11 @@ export function deloadCheck(input: {
 	/** Readiness levels of check-ins in the last 7 days. */
 	readiness: readonly ("low" | "normal")[];
 	deloadThisWeek: boolean;
+	/**
+	 * The week is a comeback ramp-in: volume is already about half at RIR 3–4, so a deload
+	 * would only halve it again; flat numbers there are expected (design choice).
+	 */
+	rampIn?: boolean;
 	weeksSinceDeload: number | null;
 }): DeloadCheck {
 	const { now, states } = input;
@@ -152,10 +157,12 @@ export function deloadCheck(input: {
 	const agreeing = signals.filter((s) => s.hit).length;
 	const blockedBy = input.deloadThisWeek
 		? "deload_now"
-		: input.weeksSinceDeload != null &&
-				input.weeksSinceDeload < MIN_WEEKS_BETWEEN
-			? "recent_deload"
-			: null;
+		: input.rampIn
+			? "ramp_in"
+			: input.weeksSinceDeload != null &&
+					input.weeksSinceDeload < MIN_WEEKS_BETWEEN
+				? "recent_deload"
+				: null;
 	return {
 		signals,
 		agreeing,

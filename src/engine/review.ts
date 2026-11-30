@@ -39,6 +39,9 @@ export type ReviewFacts = ReviewInput & {
 	focus: string[];
 };
 
+/** "Estimated 1RM …" → "estimated 1RM …" (keeps acronyms). */
+const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
 const kg = (n: number) => `${Math.round(n * 10) / 10} kg`;
 
 export function reviewFacts(input: ReviewInput): ReviewFacts {
@@ -85,7 +88,7 @@ export function reviewFacts(input: ReviewInput): ReviewFacts {
 		focus.push(
 			`Take a deload week: ${input.deload.signals
 				.filter((s) => s.hit)
-				.map((s) => SIGNAL_TEXT[s.code].toLowerCase())
+				.map((s) => lowerFirst(SIGNAL_TEXT[s.code]))
 				.join("; ")}.`,
 		);
 	else if (input.nextWeek?.phase === "deload")

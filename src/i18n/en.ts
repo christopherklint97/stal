@@ -412,7 +412,7 @@ export const en = {
 		keyMissingBody:
 			"Add OPENROUTER_API_KEY to enable the coach. Everything else (prescriptions, deloads, volume, the weekly review facts) works without it.",
 		capTitle: "Monthly budget used up",
-		placeholder: "Ask about a lift, your volume, or a change…",
+		placeholder: "Ask the coach…",
 		send: "Send",
 		newChat: "New chat",
 		history: "Earlier chats",

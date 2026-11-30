@@ -9,7 +9,7 @@ import {
 	Sparkles,
 } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { DraftCard, type DraftView, StatusPill } from "#/components/drafts.tsx";
+import { DraftCard, type DraftView } from "#/components/drafts.tsx";
 import {
 	Button,
 	Card,
@@ -69,7 +69,6 @@ function CoachPage() {
 												</span>
 											)}
 										</span>
-										<StatusPill status={d.status} />
 										<ChevronRight className="size-4" aria-hidden />
 									</Link>
 								</li>
@@ -231,9 +230,10 @@ function Chat({
 					</Button>
 				)}
 			</div>
-			{status.fixtures && (
-				<p className="text-muted-foreground text-xs">{t.coach.fixtures}</p>
-			)}
+			<p className="text-muted-foreground text-xs">
+				{t.coach.disclaimer}
+				{status.fixtures && ` ${t.coach.fixtures}`}
+			</p>
 			<section aria-live="polite" className="space-y-3">
 				{visible.length === 0 && !sending && (
 					<div className="space-y-2">
@@ -266,7 +266,6 @@ function Chat({
 				)}
 				<div ref={end} />
 			</section>
-			<p className="text-muted-foreground text-xs">{t.coach.disclaimer}</p>
 			<form
 				onSubmit={submit}
 				className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-10 flex gap-2 rounded-2xl border bg-card p-2 shadow-sm"

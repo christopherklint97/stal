@@ -47,7 +47,8 @@ export const fixtureChat: ChatFn = async (req) => {
 		) as { improved: string[]; stalled: string[]; focus: string[] };
 		return say(
 			JSON.stringify({
-				summary: "A solid week overall.",
+				summary:
+					"Here is your week so far, straight from the engine's numbers.",
 				improved: facts.improved,
 				stalled: facts.stalled,
 				focus: facts.focus,
@@ -86,7 +87,12 @@ export const fixtureChat: ChatFn = async (req) => {
 	const lastName = names.at(-1);
 	if (lastName === "get_lift_trends") {
 		const lifts = (last.lifts ?? []) as Lift[];
+		// Prefer the lift the question names ("bench", "squat"), then any plateau.
+		const words = q.split(/\W+/).filter((w) => w.length > 3);
+		const named = (l: Lift) =>
+			words.some((w) => l.exercise.toLowerCase().includes(w));
 		const stuck =
+			lifts.find((l) => l.plateau && named(l)) ??
 			lifts.find((l) => l.plateau) ??
 			lifts.find((l) => l.trendPctPerWeek <= 0.25);
 		if (
@@ -109,11 +115,19 @@ export const fixtureChat: ChatFn = async (req) => {
 	}
 	if (lastName?.startsWith("propose_")) {
 		const d = last as { status?: string; violations?: string[] };
+		const proposal = after
+			.flatMap((m) => (m.role === "assistant" ? (m.tool_calls ?? []) : []))
+			.find((c) => c.function.name.startsWith("propose_"));
+		const target = (
+			JSON.parse(proposal?.function.arguments ?? "{}") as {
+				exerciseId?: string;
+			}
+		).exerciseId;
 		const ex = (
 			tools.find((t) => Array.isArray(t.body.lifts))?.body.lifts as
 				| Lift[]
 				| undefined
-		)?.find((l) => l.plateau || l.trendPctPerWeek <= 0.25);
+		)?.find((l) => l.exerciseId === target);
 		return say(
 			d.status === "pending"
 				? `${ex ? `${ex.exercise} has been flat at about ${ex.currentE1rmKg} kg. ` : ""}I've drafted a change to 6–10 reps for the rest of the block. Review it below and apply it if it suits you; deload weeks stay as planned.`

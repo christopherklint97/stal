@@ -121,7 +121,7 @@ function Review({ review }: { review: ReviewDto }) {
 				<Stat label={t.review.sets} value={`${f.setsDone}/${f.setsPlanned}`} />
 				<Stat
 					label={t.review.readiness}
-					value={f.readinessAvg == null ? "–" : fmt.kg(f.readinessAvg)}
+					value={f.readinessAvg == null ? "–" : `${fmt.kg(f.readinessAvg)}/5`}
 				/>
 			</dl>
 			{list(t.review.improved, n?.improved ?? f.improved)}

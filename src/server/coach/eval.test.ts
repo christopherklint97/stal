@@ -16,7 +16,7 @@ import {
 import type { Validation } from "#/engine/validate.ts";
 import { handleApi } from "../api.ts";
 import { ensureExercises } from "../exercise-seed.ts";
-import { createProgramme } from "../programme.ts";
+import { activeProgramme, createProgramme } from "../programme.ts";
 import { sendMessage } from "./agent.ts";
 import {
 	type ChatFn,
@@ -183,6 +183,29 @@ function freshProgramme(now: number) {
 		.run();
 }
 
+/** Mark the ramp-in sessions done (weeks ago), so the programme is in its build phase. */
+function finishRampIn(now: number) {
+	const p = activeProgramme(now);
+	const ramp = new Set(
+		p?.weeks.filter((w) => w.phase === "ramp_in").map((w) => w.week),
+	);
+	for (const r of p?.sessions.filter((x) => ramp.has(x.week)) ?? []) {
+		const at = now - 30 * DAY + r.week * 7 * DAY + r.day * DAY;
+		db.insert(sessions)
+			.values({
+				id: crypto.randomUUID(),
+				routineId: r.id,
+				programmeId: p?.id ?? null,
+				title: r.name,
+				startedAt: at,
+				endedAt: at + 3600_000,
+				tz: "Europe/Stockholm",
+				updatedAt: at,
+			})
+			.run();
+	}
+}
+
 const draftsOf = (conversationId: string) =>
 	db
 		.select()
@@ -254,6 +277,7 @@ describe("coach scenarios", () => {
 	test("overreaching: the engine recommends a deload and blocks a draft that adds sets", async () => {
 		const now = Date.UTC(2027, 5, 1, 18);
 		freshProgramme(now);
+		finishRampIn(now);
 		// Missed reps on two lifts and two low check-ins in the last week.
 		logSession({
 			at: now - 6 * DAY,
