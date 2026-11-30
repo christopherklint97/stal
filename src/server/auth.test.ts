@@ -1,9 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { eq } from "drizzle-orm";
 import { db } from "#/db/index.ts";
-import { authSessions, users } from "#/db/schema/index.ts";
+import { authSessions, loginKnownIps, users } from "#/db/schema/index.ts";
 import { createTestUser, headersFor, ORIGIN } from "#/test/users.ts";
 import { handleApi } from "./api.ts";
 import {
@@ -14,10 +14,15 @@ import {
 	createSession,
 	gate,
 	hashPassword,
+	isKnownLogin,
+	KNOWN_IP_TTL_MS,
 	LoginLimiter,
+	rememberLogin,
 	revokeUserSessions,
 	SESSION_TTL_MS,
+	Slots,
 	safeRedirect,
+	scryptSlots,
 	setPassword,
 	verifyPassword,
 } from "./auth.ts";
@@ -179,20 +184,190 @@ describe("login rate limits", () => {
 		expect(res.status).toBe(429);
 	});
 
-	test("the window passes; a success clears the counters", () => {
+	test("the window passes; a success clears the username's counter", () => {
 		const limiter = new LoginLimiter();
 		const t0 = 1_000_000;
-		for (let i = 0; i < 10; i++) limiter.fail("ip", "name", t0);
-		expect(limiter.check("ip", "name", t0 + 1000).ok).toBe(false);
-		expect(limiter.check("ip", "name", t0 + 15 * 60_000 + 1).ok).toBe(true);
-		limiter.succeed("ip", "name");
-		expect(limiter.check("ip", "name", t0 + 1000).ok).toBe(true);
+		for (let i = 0; i < 10; i++) limiter.begin("ip", "name", { now: t0 });
+		expect(limiter.begin("ip", "name", { now: t0 + 1000 }).ok).toBe(false);
+		const later = limiter.begin("ip2", "name", { now: t0 + 15 * 60_000 + 1 });
+		expect(later.ok).toBe(true);
+		if (later.ok) limiter.succeed("ip2", "name", later.at);
+		expect(limiter.begin("ip3", "name", { now: t0 + 1000 }).ok).toBe(true);
 	});
 
-	test("global cap across all IPs and names", () => {
+	test("a success takes back only its own attempt from the IP counter", async () => {
+		const mine = await makeUser();
 		const limiter = new LoginLimiter();
-		for (let i = 0; i < 100; i++) limiter.fail(`ip${i}`, `n${i}`, 5000);
-		expect(limiter.check("fresh-ip", "fresh-name", 5001).ok).toBe(false);
+		const ip = "198.51.100.40";
+		for (let i = 0; i < 9; i++)
+			await handleLogin(loginReq(`victim${i}`, "guess!!!!!", { ip }), limiter);
+		// Signing in to one's own account doesn't reset the guesses at others.
+		expect(
+			(await handleLogin(loginReq(mine.username, PASSWORD, { ip }), limiter))
+				.status,
+		).toBe(303);
+		expect(
+			(await handleLogin(loginReq("victim9", "guess!!!!!", { ip }), limiter))
+				.status,
+		).toBe(401);
+		expect(
+			(await handleLogin(loginReq("victim10", "guess!!!!!", { ip }), limiter))
+				.status,
+		).toBe(429);
+	});
+
+	test("parallel guesses are counted before the password check (no race)", async () => {
+		const limiter = new LoginLimiter({
+			...new LoginLimiter().opts,
+			ip: { max: 3, ms: 15 * 60_000 },
+		});
+		const res = await Promise.all(
+			Array.from({ length: 20 }, (_, i) =>
+				handleLogin(
+					loginReq(`p${i}`, "wrong password!", { ip: "198.51.100.30" }),
+					limiter,
+					new Slots(100),
+				),
+			),
+		);
+		const statuses = res.map((r) => r.status);
+		expect(statuses.filter((s) => s === 401)).toHaveLength(3);
+		expect(statuses.filter((s) => s === 429)).toHaveLength(17);
+	});
+
+	test("parallel burst: at most 2 scrypt runs at once, the rest get 429 at once", async () => {
+		const limiter = new LoginLimiter();
+		const started = performance.now();
+		const res = await Promise.all(
+			Array.from({ length: 30 }, (_, i) =>
+				handleLogin(
+					loginReq(`burst${i}`, "wrong password!", { ip: `192.0.2.${i}` }),
+					limiter,
+				),
+			),
+		);
+		const statuses = res.map((r) => r.status);
+		expect(statuses.filter((s) => s === 401)).toHaveLength(2);
+		expect(statuses.filter((s) => s === 429)).toHaveLength(28);
+		for (const r of res.filter((r) => r.status === 429))
+			expect(r.headers.get("retry-after")).toBe("1");
+		expect(performance.now() - started).toBeLessThan(5000);
+		expect(scryptSlots.inUse).toBe(0);
+		// Refused-while-busy attempts weren't counted: those addresses can still try.
+		const again = await handleLogin(
+			loginReq("burst5", "wrong password!", { ip: "192.0.2.5" }),
+			limiter,
+		);
+		expect(again.status).toBe(401);
+	});
+
+	test("global limit slows attempts down instead of refusing them", async () => {
+		const u = await makeUser();
+		const limiter = new LoginLimiter({
+			...new LoginLimiter().opts,
+			global: { max: 3, ms: 60 * 60_000 },
+			slowMs: 300,
+		});
+		for (let i = 0; i < 3; i++) {
+			const a = limiter.begin(`ip${i}`, `n${i}`);
+			expect(a.ok && a.delayMs).toBe(0);
+		}
+		const slowed = limiter.begin("fresh-ip", "fresh-name");
+		expect(slowed).toMatchObject({ ok: true, delayMs: 300 });
+		const t = performance.now();
+		const res = await handleLogin(
+			loginReq(u.username, PASSWORD, { ip: "198.51.100.90" }),
+			limiter,
+		);
+		expect(res.status).toBe(303);
+		expect(performance.now() - t).toBeGreaterThanOrEqual(290);
+	});
+
+	test("a username lockout doesn't apply from an address the user signed in from before", async () => {
+		const u = await makeUser();
+		const limiter = new LoginLimiter();
+		const home = "198.51.100.10";
+		expect(
+			(await handleLogin(loginReq(u.username, PASSWORD, { ip: home }), limiter))
+				.status,
+		).toBe(303);
+		expect(isKnownLogin(u.username, home)).toBe(true);
+		// Someone guesses the username from many addresses until it locks.
+		for (let i = 0; i < 10; i++)
+			await handleLogin(
+				loginReq(u.username, "wrong password!", { ip: `203.0.113.${i}` }),
+				limiter,
+			);
+		expect(
+			(
+				await handleLogin(
+					loginReq(u.username, PASSWORD, { ip: "203.0.113.200" }),
+					limiter,
+				)
+			).status,
+		).toBe(429);
+		// From home the owner still gets in.
+		expect(
+			(await handleLogin(loginReq(u.username, PASSWORD, { ip: home }), limiter))
+				.status,
+		).toBe(303);
+		// Through the tunnel the remembered address is the client's, not loopback.
+		expect(isKnownLogin(u.username, "127.0.0.1")).toBe(false);
+	});
+
+	test("known addresses: only a hash is stored, and they expire after 90 days", async () => {
+		const u = await makeUser();
+		const ip = "198.51.100.11";
+		rememberLogin(u.id, ip, Date.now() - KNOWN_IP_TTL_MS - 1000);
+		expect(isKnownLogin(u.username, ip)).toBe(false);
+		rememberLogin(u.id, ip);
+		expect(isKnownLogin(u.username, ip)).toBe(true);
+		expect(isKnownLogin(u.username, "198.51.100.12")).toBe(false);
+		const rows = db
+			.select()
+			.from(loginKnownIps)
+			.where(eq(loginKnownIps.userId, u.id))
+			.all();
+		expect(rows).toHaveLength(1);
+		expect(JSON.stringify(rows)).not.toContain(ip);
+		// Rows unused for 90 days are pruned on the next sign-in.
+		rememberLogin(u.id, "198.51.100.13", Date.now() + KNOWN_IP_TTL_MS + 1000);
+		expect(
+			db
+				.select()
+				.from(loginKnownIps)
+				.where(eq(loginKnownIps.userId, u.id))
+				.all(),
+		).toHaveLength(1);
+	});
+
+	test("limit trips are logged once, without the password", async () => {
+		const limiter = new LoginLimiter();
+		const secret = "hunter2-very-secret";
+		const logged: string[] = [];
+		const spy = spyOn(console, "warn").mockImplementation((...a) => {
+			logged.push(a.map(String).join(" "));
+		});
+		try {
+			for (let i = 0; i < 13; i++)
+				await handleLogin(
+					loginReq('who"ever', secret, { ip: "198.51.100.55" }),
+					limiter,
+				);
+		} finally {
+			spy.mockRestore();
+		}
+		const trips = logged.map((l) => JSON.parse(l));
+		expect(trips).toHaveLength(2);
+		expect(trips).toContainEqual({
+			event: "rate_limit",
+			limiter: "login",
+			kind: "ip",
+			ip: "198.51.100.55",
+			username: 'who"ever',
+		});
+		expect(trips.map((t) => t.kind).sort()).toEqual(["ip", "user"]);
+		expect(logged.join("\n")).not.toContain(secret);
 	});
 });
 
@@ -213,6 +388,56 @@ describe("client address", () => {
 			headers: { "cf-connecting-ip": "1.2.3.4, <script>" },
 		});
 		expect(clientIp(junk)).toBe("::1");
+	});
+
+	test("no TCP peer: no address, and login / change password fail closed", async () => {
+		const bare = new Request(`${ORIGIN}/login`, {
+			headers: { "cf-connecting-ip": "203.0.113.50" },
+		});
+		expect(clientIp(bare)).toBeNull();
+		const u = await makeUser();
+		const limiter = new LoginLimiter();
+		const errors = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			for (let i = 0; i < 12; i++) {
+				const res = await handleLogin(
+					new Request(`${ORIGIN}/login`, {
+						method: "POST",
+						headers: {
+							origin: ORIGIN,
+							"content-type": "application/x-www-form-urlencoded",
+						},
+						body: new URLSearchParams({
+							username: u.username,
+							password: PASSWORD,
+						}).toString(),
+					}),
+					limiter,
+				);
+				expect(res.status).toBe(503);
+				expect(res.headers.get("set-cookie")).toBeNull();
+			}
+			// Nothing was counted in a shared bucket: a real client is unaffected.
+			expect(
+				(await handleLogin(loginReq(u.username, PASSWORD), limiter)).status,
+			).toBe(303);
+			const token = createSession(u.id, "ua");
+			const pw = await handleApi(
+				new Request(`${ORIGIN}/api/auth/password`, {
+					method: "POST",
+					headers: {
+						cookie: `${cookieName()}=${token}`,
+						origin: ORIGIN,
+						"content-type": "application/json",
+					},
+					body: JSON.stringify({ current: PASSWORD, next: "a new secret 123" }),
+				}),
+			);
+			expect(pw.status).toBe(503);
+			expect(errors).toHaveBeenCalled();
+		} finally {
+			errors.mockRestore();
+		}
 	});
 
 	test("rotating a spoofed header from a non-loopback peer cannot dodge the IP limit", async () => {

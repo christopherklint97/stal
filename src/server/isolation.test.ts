@@ -14,6 +14,7 @@ import {
 import type { RunningDto } from "#/lib/api-types.ts";
 import { asUser, createTestUser, headersFor, ORIGIN } from "#/test/users.ts";
 import { apiRoutes, handleApi } from "./api.ts";
+import { rememberLogin } from "./auth.ts";
 import type { RequestUser } from "./context.ts";
 import { createDraft } from "./drafts.ts";
 import { ensureExercises } from "./exercise-seed.ts";
@@ -282,6 +283,8 @@ beforeAll(async () => {
 			achievedAt: t,
 		})
 		.run();
+	// An address B signed in from (login records are never returned by the API).
+	rememberLogin(b.id, "198.51.100.200");
 	const conversation = randomUUID();
 	const painFlag = randomUUID();
 	let draft = "";

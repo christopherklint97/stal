@@ -113,17 +113,23 @@ Only the owner account gets Garmin sync (see below).
 
 - **Sign-in:** username and password, hashed with scrypt (N=2^15, r=8, p=1, per-password salt).
   Unknown user, wrong password and an account without a password all take the same time and get
-  the same message. Usernames and passwords are never logged.
+  the same message. Passwords are never logged.
 - **Sessions:** a random 256-bit token in a cookie (`__Host-` prefixed, `HttpOnly`, `Secure`,
   `SameSite=Lax`, 90 days, renewed at most once a day while in use). The server stores only the
   token's SHA-256, so sessions can be revoked: signing out ends this one, a password change ends
   all others, `scripts/user.ts passwd` and `signout` end all.
-- **Rate limits:** failed sign-ins are limited per client address (10 per 15 minutes), per
-  username (10 per 15 minutes, so spreading guesses over addresses does not help) and overall
-  (100 per hour); past a limit even a correct password is refused until the window passes. The
-  client address is `CF-Connecting-IP` only when the connection comes from loopback (the
-  Cloudflare tunnel); otherwise the TCP peer. The counters are in memory: a restart clears them.
-  Changing the password in Settings has its own limit (5 wrong current passwords per 15 minutes).
+- **Rate limits:** sign-in attempts are counted before the password is checked, per client
+  address (10 per 15 minutes) and per username (10 per 15 minutes, so spreading guesses over
+  addresses does not help); past either limit even a correct password is refused until the
+  window passes. The username limit does not apply from an address that user has signed in from
+  in the last 90 days (stored as a hash of user and address), so someone guessing a username
+  can't lock its owner out. Past 100 attempts an hour overall, every attempt is slowed down
+  rather than refused. At most two password checks run at once (scrypt takes 32 MiB each); more
+  get an immediate 429. A tripped limit is logged once with the address and username. The client
+  address is `CF-Connecting-IP` only when the connection comes from loopback (the Cloudflare
+  tunnel); otherwise the TCP peer, and without one sign-in is refused (503). The counters are in
+  memory: a restart clears them. Changing the password in Settings has its own limit (5 wrong
+  current passwords per 15 minutes).
 - **Default deny:** everything needs a session except the sign-in page, `GET /api/health` and
   static build files (JavaScript, CSS, icons; they contain no data). Pages redirect to the
   sign-in page, API calls get 401.

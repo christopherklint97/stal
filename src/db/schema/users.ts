@@ -81,3 +81,20 @@ export const userExercisePrefs = sqliteTable(
 	},
 	(t) => [primaryKey({ columns: [t.userId, t.exerciseId] })],
 );
+
+/**
+ * Addresses a user has signed in from, so a lockout of their username (someone guessing it
+ * from elsewhere) doesn't lock them out at home. Only SHA-256(user id + address) is stored;
+ * rows unused for 90 days are dropped.
+ */
+export const loginKnownIps = sqliteTable(
+	"login_known_ip",
+	{
+		userId: text("user_id")
+			.notNull()
+			.references(() => users.id, { onDelete: "cascade" }),
+		ipHash: text("ip_hash").notNull(),
+		lastSeenAt: ms("last_seen_at").notNull(),
+	},
+	(t) => [primaryKey({ columns: [t.userId, t.ipHash] })],
+);

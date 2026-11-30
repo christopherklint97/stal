@@ -18,7 +18,9 @@ import {
 	passwordLimiter,
 	passwordProblem,
 	revokeSession,
+	scryptSlots,
 	setPassword,
+	sleep,
 	verifyPassword,
 } from "./auth.ts";
 import { bootstrap, me } from "./bootstrap.ts";
@@ -204,28 +206,45 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 			);
 			const user = currentUser();
 			const ip = clientIp(request);
-			const limit = passwordLimiter.check(ip, user.username);
-			if (!limit.ok)
-				return json(
-					{ error: "rate_limited", retryAfterS: limit.retryAfterS },
-					{
-						status: 429,
-						headers: { "retry-after": String(limit.retryAfterS) },
-					},
+			if (!ip) {
+				console.error(
+					JSON.stringify({
+						event: "password_change_refused",
+						reason: "no_peer_address",
+					}),
 				);
-			const row = db.select().from(users).where(eq(users.id, user.id)).get();
-			if (!(await verifyPassword(input.current, row?.passwordHash))) {
-				passwordLimiter.fail(ip, user.username);
-				throw new HttpError(403, "wrong_password");
+				throw new HttpError(503, "unavailable");
 			}
-			const problem = passwordProblem(input.next, user.username);
-			if (problem) throw new HttpError(400, problem);
-			passwordLimiter.succeed(ip, user.username);
-			const signedOut = await setPassword(
-				user.id,
-				input.next,
-				user.sessionId ?? undefined,
-			);
+			const limited = (retryAfterS: number) =>
+				json(
+					{ error: "rate_limited", retryAfterS },
+					{ status: 429, headers: { "retry-after": String(retryAfterS) } },
+				);
+			// Counted before the password check, so parallel requests can't slip past the limit.
+			const attempt = passwordLimiter.begin(ip, user.username);
+			if (!attempt.ok) return limited(attempt.retryAfterS);
+			if (attempt.delayMs) await sleep(attempt.delayMs);
+			const release = scryptSlots.take();
+			if (!release) {
+				passwordLimiter.cancel(ip, user.username, attempt.at);
+				return limited(1);
+			}
+			let signedOut: number;
+			try {
+				const row = db.select().from(users).where(eq(users.id, user.id)).get();
+				if (!(await verifyPassword(input.current, row?.passwordHash)))
+					throw new HttpError(403, "wrong_password");
+				passwordLimiter.succeed(ip, user.username, attempt.at);
+				const problem = passwordProblem(input.next, user.username);
+				if (problem) throw new HttpError(400, problem);
+				signedOut = await setPassword(
+					user.id,
+					input.next,
+					user.sessionId ?? undefined,
+				);
+			} finally {
+				release();
+			}
 			return { ok: true, signedOut };
 		},
 	],

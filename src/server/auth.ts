@@ -1,5 +1,5 @@
-// Login: username + password (scrypt), server-side sessions, a default-deny gate and a
-// failed-login limiter. There is no sign-up; accounts come from scripts/user.ts.
+// Login: username + password (scrypt), server-side sessions, a default-deny gate and
+// login rate limits. There is no sign-up; accounts come from scripts/user.ts.
 //
 // - Passwords: `scrypt$<salt b64>$<key b64>` (N=2^15, r=8, p=1, 64-byte key). Unknown users
 //   still cost one scrypt run against a dummy hash, so timing doesn't reveal which names exist.
@@ -11,11 +11,11 @@
 // - Writes (POST/PUT/PATCH/DELETE, login included) need Origin == PUBLIC_URL (CSRF).
 // - Client IP for the limiter: `CF-Connecting-IP` only when the TCP peer is loopback (cloudflared
 //   on the same host); anything else uses the peer address, so the header can't be forged from
-//   outside.
+//   outside. No peer address at all: sign-in is refused.
 import { createHash, randomBytes } from "node:crypto";
 import { and, eq, gt, lt, ne } from "drizzle-orm";
 import { db } from "#/db/index.ts";
-import { authSessions, users } from "#/db/schema/index.ts";
+import { authSessions, loginKnownIps, users } from "#/db/schema/index.ts";
 import { pickLocale } from "#/i18n/locale.ts";
 import { type RequestUser, toRequestUser } from "./context.ts";
 import { env } from "./env.ts";
@@ -191,25 +191,53 @@ export async function setPassword(
 
 // ------------------------------------------------------------- rate limiting
 
-export type LimitResult = { ok: boolean; retryAfterS: number };
+export type Attempt =
+	| {
+			ok: true;
+			/** Identifies this attempt for `succeed`. */
+			at: number;
+			/** Wait this long before checking the password (the global slow-down). */
+			delayMs: number;
+	  }
+	| { ok: false; retryAfterS: number };
 
 type Window = { max: number; ms: number };
 
 /**
- * Failed logins per client IP, per username and across everything. Once a limit is hit,
- * attempts are refused (429) without checking the password, so guessing can't continue.
- * A success clears the IP's and the username's counters. In memory: a restart forgets.
+ * Login attempts per client IP, per username and across everything.
+ *
+ * `begin` checks the limits and counts the attempt in one synchronous step, before the
+ * password is checked, so parallel requests can't all slip under a limit while their scrypt
+ * runs. A success clears the username's counter and takes back its own count from the IP and
+ * global ones (so signing in to one account can't reset the IP counter for guesses at others).
+ *
+ * - Per IP and per username: refused (429) once full.
+ * - Per username, from an address the user has signed in from before (`knownIp`): not
+ *   applied, so guessing a username from elsewhere doesn't lock its owner out at home.
+ * - Global: never refuses; once full, each attempt waits `slowMs` before the password check.
+ *
+ * In memory: a restart forgets. Limit trips are logged once per window, without passwords.
  */
 export class LoginLimiter {
 	private byIp = new Map<string, number[]>();
 	private byUser = new Map<string, number[]>();
 	private all: number[] = [];
+	private tripped = new Map<string, number>();
+	private seq = 0;
 
 	constructor(
-		readonly opts: { ip: Window; user: Window; global: Window } = {
+		readonly opts: {
+			ip: Window;
+			user: Window;
+			global: Window;
+			slowMs: number;
+			name: string;
+		} = {
 			ip: { max: 10, ms: 15 * 60_000 },
 			user: { max: 10, ms: 15 * 60_000 },
 			global: { max: 100, ms: 60 * 60_000 },
+			slowMs: 1500,
+			name: "login",
 		},
 	) {}
 
@@ -230,29 +258,81 @@ export class LoginLimiter {
 		keep(this.byIp, this.opts.ip);
 		keep(this.byUser, this.opts.user);
 		this.all = this.all.filter((t) => t > now - this.opts.global.ms);
+		for (const [k, until] of this.tripped)
+			if (until <= now) this.tripped.delete(k);
 	}
 
-	check(ip: string, username: string, now = Date.now()): LimitResult {
+	/** Log a limit trip once until it clears. No passwords; the username is JSON-escaped. */
+	private trip(
+		kind: "ip" | "user" | "global",
+		ip: string,
+		user: string,
+		untilMs: number,
+		now: number,
+	) {
+		const key = `${kind}\n${kind === "ip" ? ip : kind === "user" ? user : ""}`;
+		if (this.tripped.has(key)) return;
+		this.tripped.set(key, now + untilMs);
+		console.warn(
+			JSON.stringify({
+				event: "rate_limit",
+				limiter: this.opts.name,
+				kind,
+				ip,
+				username: user.slice(0, 64),
+			}),
+		);
+	}
+
+	/** Check the limits and, if allowed, count this attempt (before the password check). */
+	begin(
+		ip: string,
+		username: string,
+		o: { knownIp?: boolean; now?: number } = {},
+	): Attempt {
+		const now = o.now ?? Date.now();
 		this.prune(now);
 		const user = normalizeUsername(username);
-		const wait = Math.max(
-			LoginLimiter.wait(this.byIp.get(ip), this.opts.ip, now),
-			LoginLimiter.wait(this.byUser.get(user), this.opts.user, now),
-			LoginLimiter.wait(this.all, this.opts.global, now),
-		);
-		return { ok: wait <= 0, retryAfterS: Math.max(1, Math.ceil(wait / 1000)) };
+		const ipWait = LoginLimiter.wait(this.byIp.get(ip), this.opts.ip, now);
+		const userWait = o.knownIp
+			? 0
+			: LoginLimiter.wait(this.byUser.get(user), this.opts.user, now);
+		if (ipWait > 0) this.trip("ip", ip, user, ipWait, now);
+		if (userWait > 0) this.trip("user", ip, user, userWait, now);
+		const wait = Math.max(ipWait, userWait);
+		if (wait > 0)
+			return { ok: false, retryAfterS: Math.max(1, Math.ceil(wait / 1000)) };
+		const globalWait = LoginLimiter.wait(this.all, this.opts.global, now);
+		if (globalWait > 0) this.trip("global", ip, user, globalWait, now);
+		// Distinct stamps, so `succeed`/`cancel` take back exactly this attempt.
+		const at = now + (this.seq++ % 1000) / 1000;
+		this.byIp.set(ip, [...(this.byIp.get(ip) ?? []), at]);
+		this.byUser.set(user, [...(this.byUser.get(user) ?? []), at]);
+		this.all.push(at);
+		return { ok: true, at, delayMs: globalWait > 0 ? this.opts.slowMs : 0 };
 	}
 
-	fail(ip: string, username: string, now = Date.now()) {
+	private takeBack(ip: string, user: string, at: number) {
+		const drop = (ts: number[] | undefined) => ts?.filter((t) => t !== at);
+		const ipTs = drop(this.byIp.get(ip));
+		if (ipTs?.length) this.byIp.set(ip, ipTs);
+		else this.byIp.delete(ip);
+		const userTs = drop(this.byUser.get(user));
+		if (userTs?.length) this.byUser.set(user, userTs);
+		else this.byUser.delete(user);
+		this.all = this.all.filter((t) => t !== at);
+	}
+
+	/** The attempt was refused before the password was checked (server busy): uncount it. */
+	cancel(ip: string, username: string, at: number) {
+		this.takeBack(ip, normalizeUsername(username), at);
+	}
+
+	/** The password was right: clear the username's counter and uncount this attempt. */
+	succeed(ip: string, username: string, at: number) {
 		const user = normalizeUsername(username);
-		this.byIp.set(ip, [...(this.byIp.get(ip) ?? []), now]);
-		this.byUser.set(user, [...(this.byUser.get(user) ?? []), now]);
-		this.all.push(now);
-	}
-
-	succeed(ip: string, username: string) {
-		this.byIp.delete(ip);
-		this.byUser.delete(normalizeUsername(username));
+		this.takeBack(ip, user, at);
+		this.byUser.delete(user);
 	}
 }
 
@@ -262,7 +342,87 @@ export const passwordLimiter = new LoginLimiter({
 	ip: { max: 10, ms: 15 * 60_000 },
 	user: { max: 5, ms: 15 * 60_000 },
 	global: { max: 100, ms: 60 * 60_000 },
+	slowMs: 1500,
+	name: "password_change",
 });
+
+/**
+ * A fixed number of concurrent slots. Each scrypt run takes 32 MiB and most of a CPU core
+ * for ~100 ms; requests that would run one beyond the slots get an immediate 429 instead of
+ * queueing, so a burst of logins can't exhaust the container's memory or CPU.
+ */
+export class Slots {
+	private used = 0;
+	constructor(readonly size: number) {}
+	/** A release function, or null when every slot is taken. */
+	take(): (() => void) | null {
+		if (this.used >= this.size) return null;
+		this.used++;
+		let released = false;
+		return () => {
+			if (!released) {
+				released = true;
+				this.used--;
+			}
+		};
+	}
+	get inUse() {
+		return this.used;
+	}
+}
+
+/** Shared by login and change password (2 × 32 MiB at most). */
+export const scryptSlots = new Slots(2);
+
+export const sleep = (ms: number) =>
+	new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+// ------------------------------------------------------------ known addresses
+
+export const KNOWN_IP_TTL_MS = 90 * 86_400_000;
+const knownIpHash = (userId: string, ip: string) => sha256(`${userId}\n${ip}`);
+
+/** Has this username signed in from this address within the last 90 days? */
+export function isKnownLogin(
+	username: string,
+	ip: string,
+	now = Date.now(),
+): boolean {
+	if (username.length > 64) return false;
+	const user = db
+		.select({ id: users.id })
+		.from(users)
+		.where(eq(users.username, normalizeUsername(username)))
+		.get();
+	if (!user) return false;
+	const row = db
+		.select({ lastSeenAt: loginKnownIps.lastSeenAt })
+		.from(loginKnownIps)
+		.where(
+			and(
+				eq(loginKnownIps.userId, user.id),
+				eq(loginKnownIps.ipHash, knownIpHash(user.id, ip)),
+			),
+		)
+		.get();
+	return Boolean(row && row.lastSeenAt > now - KNOWN_IP_TTL_MS);
+}
+
+/** Remember a successful sign-in from this address; forget addresses unused for 90 days. */
+export function rememberLogin(userId: string, ip: string, now = Date.now()) {
+	db.insert(loginKnownIps)
+		.values({ userId, ipHash: knownIpHash(userId, ip), lastSeenAt: now })
+		.onConflictDoUpdate({
+			target: [loginKnownIps.userId, loginKnownIps.ipHash],
+			set: { lastSeenAt: now },
+		})
+		.run();
+	db.delete(loginKnownIps)
+		.where(lt(loginKnownIps.lastSeenAt, now - KNOWN_IP_TTL_MS))
+		.run();
+}
+
+// ------------------------------------------------------------- client address
 
 export function isLoopback(address: string | null | undefined): boolean {
 	if (!address) return false;
@@ -279,13 +439,19 @@ export function peerAddress(request: Request): string | null {
 	return typeof ip === "string" && ip ? ip : null;
 }
 
-/** The client's address for rate limiting. */
-export function clientIp(request: Request, peer = peerAddress(request)) {
+/**
+ * The client's address for rate limiting, or null when the server didn't report the TCP peer.
+ * Callers must then refuse (fail closed) rather than put every client in one shared bucket.
+ */
+export function clientIp(
+	request: Request,
+	peer = peerAddress(request),
+): string | null {
 	if (isLoopback(peer)) {
 		const cf = request.headers.get("cf-connecting-ip")?.trim();
 		if (cf && cf.length <= 64 && /^[0-9a-fA-F:.]+$/.test(cf)) return cf;
 	}
-	return peer ?? "unknown";
+	return peer;
 }
 
 // ----------------------------------------------------------------------- gate

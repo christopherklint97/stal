@@ -5,10 +5,15 @@ import {
 	checkCredentials,
 	clientIp,
 	createSession,
+	isKnownLogin,
 	type LoginLimiter,
 	loginLimiter,
+	rememberLogin,
+	type Slots,
 	safeRedirect,
+	scryptSlots,
 	sessionCookie,
+	sleep,
 } from "./auth.ts";
 
 const TEXT = {
@@ -20,6 +25,8 @@ const TEXT = {
 		submit: "Sign in",
 		failed: "Wrong username or password.",
 		limited: "Too many attempts. Try again in {min} min.",
+		busy: "The server is busy. Try again in a moment.",
+		unavailable: "Signing in isn't possible right now. Try again later.",
 		bad: "Something was missing. Try again.",
 		help: "No account? Accounts are created by whoever runs this server.",
 	},
@@ -31,6 +38,8 @@ const TEXT = {
 		submit: "Logga in",
 		failed: "Fel användarnamn eller lösenord.",
 		limited: "För många försök. Försök igen om {min} min.",
+		busy: "Servern är upptagen. Försök igen om en stund.",
+		unavailable: "Det går inte att logga in just nu. Försök igen senare.",
 		bad: "Något saknades. Försök igen.",
 		help: "Inget konto? Konton skapas av den som driver servern.",
 	},
@@ -118,6 +127,7 @@ const MAX_FORM = 4096;
 export async function handleLogin(
 	request: Request,
 	limiter: LoginLimiter = loginLimiter,
+	slots: Slots = scryptSlots,
 ): Promise<Response> {
 	const url = new URL(request.url);
 	const locale = localeOf(request, url);
@@ -137,29 +147,47 @@ export async function handleLogin(
 	if (!username || !password)
 		return html(loginPage({ locale, next, username, error: t.bad }), 400);
 
-	const ip = clientIp(request);
-	const limit = limiter.check(ip, username);
-	if (!limit.ok)
-		return html(
-			loginPage({
-				locale,
-				next,
-				username,
-				error: t.limited.replace(
-					"{min}",
-					String(Math.max(1, Math.ceil(limit.retryAfterS / 60))),
-				),
-			}),
-			429,
-			{ "retry-after": String(limit.retryAfterS) },
-		);
+	const refuse = (error: string, status: number, retryAfterS: number) =>
+		html(loginPage({ locale, next, username, error }), status, {
+			"retry-after": String(retryAfterS),
+		});
 
-	const user = await checkCredentials(username, password);
-	if (!user) {
-		limiter.fail(ip, username);
-		return html(loginPage({ locale, next, username, error: t.failed }), 401);
+	// No client address: refuse rather than share one rate-limit bucket between everyone.
+	const ip = clientIp(request);
+	if (!ip) {
+		console.error(
+			JSON.stringify({ event: "login_refused", reason: "no_peer_address" }),
+		);
+		return refuse(t.unavailable, 503, 60);
 	}
-	limiter.succeed(ip, username);
+	const attempt = limiter.begin(ip, username, {
+		knownIp: isKnownLogin(username, ip),
+	});
+	if (!attempt.ok)
+		return refuse(
+			t.limited.replace(
+				"{min}",
+				String(Math.max(1, Math.ceil(attempt.retryAfterS / 60))),
+			),
+			429,
+			attempt.retryAfterS,
+		);
+	if (attempt.delayMs) await sleep(attempt.delayMs);
+	const release = slots.take();
+	if (!release) {
+		limiter.cancel(ip, username, attempt.at);
+		return refuse(t.busy, 429, 1);
+	}
+	let user: Awaited<ReturnType<typeof checkCredentials>>;
+	try {
+		user = await checkCredentials(username, password);
+	} finally {
+		release();
+	}
+	if (!user)
+		return html(loginPage({ locale, next, username, error: t.failed }), 401);
+	limiter.succeed(ip, username, attempt.at);
+	rememberLogin(user.id, ip);
 	const token = createSession(user.id, request.headers.get("user-agent"));
 	return new Response(null, {
 		status: 303,
