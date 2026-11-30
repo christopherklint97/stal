@@ -1,0 +1,317 @@
+// Trends, deload signals, volume, blocks, plateau fixes and the weekly review.
+import { describe, expect, test } from "bun:test";
+import { blockSpecs, comebackEndTargets, nextTargets } from "./block.ts";
+import { deloadCheck, missedReps } from "./fatigue.ts";
+import { nextRepRange, plateauFixes } from "./plateau.ts";
+import {
+	advanceLiftState,
+	type Exposure,
+	emptyLiftState,
+} from "./progression.ts";
+import { reviewFacts } from "./review.ts";
+import { liftTrend, plateauCheck, projectE1rm } from "./trend.ts";
+import { adjustTarget, hardSetsByGroup, heatLevel } from "./volume.ts";
+
+const DAY = 86_400_000;
+const NOW = Date.UTC(2026, 10, 30);
+
+const series = (weeks: number, perWeek: number, start: number, pctWk: number) =>
+	Array.from({ length: weeks * perWeek }, (_, i) => ({
+		at: NOW - (weeks * 7 - (i * 7) / perWeek) * DAY + DAY,
+		e1rm: start * (1 + (pctWk / 100) * ((i / perWeek) | 0)),
+	}));
+
+describe("trend and plateau", () => {
+	test("rising e1RM has a positive slope and is not a plateau", () => {
+		const pts = series(6, 2, 100, 1.5);
+		const t = liftTrend(pts, NOW);
+		expect(t.slopePctWk).toBeGreaterThan(1);
+		expect(
+			plateauCheck({ points: pts, now: NOW, deloadAts: [], adherence: 1 })
+				.plateau,
+		).toBe(false);
+	});
+
+	test("flat for 6 weeks with enough sessions is a plateau", () => {
+		const pts = series(6, 2, 100, 0);
+		expect(
+			plateauCheck({ points: pts, now: NOW, deloadAts: [], adherence: 0.9 }),
+		).toMatchObject({ plateau: true });
+	});
+
+	test("a deload in the window or poor adherence means wait", () => {
+		const pts = series(6, 2, 100, 0);
+		expect(
+			plateauCheck({
+				points: pts,
+				now: NOW,
+				deloadAts: [NOW - 10 * DAY],
+				adherence: 1,
+			}).because,
+		).toBe("deload_in_window");
+		expect(
+			plateauCheck({ points: pts, now: NOW, deloadAts: [], adherence: 0.5 })
+				.because,
+		).toBe("low_adherence");
+		expect(
+			plateauCheck({
+				points: pts.slice(-4),
+				now: NOW,
+				deloadAts: [],
+				adherence: 1,
+			}).because,
+		).toBe("too_few_sessions");
+	});
+
+	test("projection is capped at 1 %/week and falling projects flat", () => {
+		const up = liftTrend(series(6, 2, 100, 5), NOW);
+		const proj = projectE1rm(up, 4) ?? 0;
+		expect(proj).toBeLessThanOrEqual((up.current ?? 0) * 1.04 + 1e-9);
+		const down = liftTrend(series(6, 2, 100, -1), NOW);
+		expect(projectE1rm(down, 4)).toBeCloseTo(down.current ?? 0);
+	});
+});
+
+const exp = (
+	i: number,
+	kg: number,
+	reps: number[],
+	target = 5,
+	rir = 2,
+): Exposure => ({
+	sessionId: `s${i}`,
+	at: NOW - (20 - i) * DAY,
+	mode: "lp",
+	targetSets: reps.length,
+	repMin: target,
+	repMax: target,
+	targetRir: 2,
+	sets: reps.map((r) => ({
+		setType: "normal",
+		kg,
+		reps: r,
+		rir,
+		targetReps: target,
+		targetKg: kg,
+	})),
+});
+const state = (...xs: Exposure[]) =>
+	xs.reduce(advanceLiftState, emptyLiftState());
+
+describe("reactive deload", () => {
+	const missing = state(exp(18, 100, [5, 4, 3]));
+	const dropping = state(exp(10, 90, [8, 8], 8, 2), exp(18, 90, [6, 6], 8, 1));
+
+	test("one signal alone never recommends a deload", () => {
+		expect(missedReps(missing, NOW)).toBe(true);
+		const c = deloadCheck({
+			now: NOW,
+			states: { a: missing, b: missing },
+			mainLifts: [],
+			readiness: [],
+			deloadThisWeek: false,
+			weeksSinceDeload: 6,
+		});
+		expect(c.agreeing).toBe(1);
+		expect(c.recommend).toBe(false);
+	});
+
+	test("two agreeing signals recommend one", () => {
+		const c = deloadCheck({
+			now: NOW,
+			states: { a: missing, b: missing, c: dropping, d: dropping },
+			mainLifts: [],
+			readiness: ["low", "low", "normal"],
+			deloadThisWeek: false,
+			weeksSinceDeload: 6,
+		});
+		expect(
+			c.signals
+				.filter((s) => s.hit)
+				.map((s) => s.code)
+				.sort(),
+		).toEqual(["low_readiness", "missed_reps", "rep_dropoff"]);
+		expect(c.recommend).toBe(true);
+	});
+
+	test("not during a deload or right after one", () => {
+		const base = {
+			now: NOW,
+			states: { a: missing, b: missing },
+			mainLifts: [],
+			readiness: ["low", "low"] as const,
+		};
+		expect(
+			deloadCheck({ ...base, deloadThisWeek: true, weeksSinceDeload: 0 })
+				.blockedBy,
+		).toBe("deload_now");
+		expect(
+			deloadCheck({ ...base, deloadThisWeek: false, weeksSinceDeload: 1 })
+				.blockedBy,
+		).toBe("recent_deload");
+	});
+});
+
+describe("volume", () => {
+	const muscles = (id: string) =>
+		({
+			bench: { primary: ["chest"], secondary: ["triceps", "shoulders"] },
+			curl: { primary: ["biceps"], secondary: [] },
+		})[id];
+
+	test("hard sets: direct 1, synergist ½, warm-ups and easy sets excluded", () => {
+		const out = hardSetsByGroup(
+			[
+				{ exerciseId: "bench", setType: "normal", rir: 2 },
+				{ exerciseId: "bench", setType: "normal", rir: null },
+				{ exerciseId: "bench", setType: "warmup", rir: 6 },
+				{ exerciseId: "curl", setType: "normal", rir: 5 },
+			],
+			muscles,
+		);
+		expect(out).toEqual({ chest: 2, triceps: 1, shoulders: 1 });
+	});
+
+	test("±2 per mesocycle inside 8–20", () => {
+		const none = {
+			soreness: 1,
+			pump: 2,
+			plateaued: 0,
+			regressed: 0,
+			missedReps: 0,
+		};
+		expect(adjustTarget("chest", 12, { ...none, plateaued: 1 }).to).toBe(14);
+		expect(adjustTarget("chest", 20, { ...none, plateaued: 1 }).to).toBe(20);
+		expect(
+			adjustTarget("chest", 12, { ...none, soreness: 3, regressed: 1 }).to,
+		).toBe(10);
+		expect(
+			adjustTarget("chest", 8, { ...none, soreness: 3, missedReps: 1 }).to,
+		).toBe(8);
+		expect(adjustTarget("chest", 12, none).to).toBe(12);
+	});
+
+	test("heat levels", () => {
+		expect(heatLevel(0, 10)).toBe("none");
+		expect(heatLevel(4, 10)).toBe("low");
+		expect(heatLevel(7, 10)).toBe("building");
+		expect(heatLevel(10, 10)).toBe("target");
+		expect(heatLevel(21, 18)).toBe("high");
+	});
+});
+
+describe("next block", () => {
+	test("4–6 weeks ending in a deload, first half 2 under target", () => {
+		const targets = comebackEndTargets();
+		const specs = blockSpecs({ firstWeek: 9, mesocycle: 3, weeks: 5, targets });
+		expect(specs.map((s) => s.phase)).toEqual([
+			"build",
+			"build",
+			"build",
+			"build",
+			"deload",
+		]);
+		expect(specs.map((s) => s.week)).toEqual([9, 10, 11, 12, 13]);
+		expect(specs.map((s) => s.targets.chest)).toEqual([10, 10, 12, 12, 6]);
+		expect(specs[0].rirCompound).toBe(3);
+		expect(specs.at(-1)?.loadMultiplier).toBe(0.95);
+		expect(
+			blockSpecs({ firstWeek: 1, mesocycle: 0, weeks: 9, targets }),
+		).toHaveLength(6);
+		expect(
+			blockSpecs({ firstWeek: 1, mesocycle: 0, weeks: 2, targets }),
+		).toHaveLength(4);
+	});
+
+	test("targets move by the group's signals", () => {
+		const { targets } = nextTargets(comebackEndTargets(), {
+			chest: {
+				soreness: 1,
+				pump: 2,
+				plateaued: 1,
+				regressed: 0,
+				missedReps: 0,
+			},
+		});
+		expect(targets.chest).toBe(14);
+		expect(targets.back).toBe(12);
+	});
+});
+
+describe("plateau fixes", () => {
+	const item = {
+		exerciseId: "Barbell_Squat",
+		sets: 3,
+		repMin: 3,
+		repMax: 5,
+		targetRir: 2,
+		targetLoadKg: null,
+	};
+	test("deload first, then rep range, variation and volume", () => {
+		const fixes = plateauFixes({
+			exerciseId: "Barbell_Squat",
+			item,
+			isolation: false,
+			group: "quads",
+			groupSets: 12,
+			weeksSinceDeload: 6,
+			available: () => true,
+		});
+		expect(fixes.map((f) => f.code)).toEqual([
+			"deload_first",
+			"rep_range",
+			"variation",
+			"volume",
+		]);
+		expect(fixes[2]).toMatchObject({ to: "Front_Squat_Clean_Grip" });
+	});
+	test("rep ranges move away from the current one", () => {
+		expect(nextRepRange([3, 5], false)).toEqual([6, 10]);
+		expect(nextRepRange([8, 12], false)).toEqual([4, 6]);
+		expect(nextRepRange([10, 15], true)).toEqual([12, 15]);
+		expect(nextRepRange([12, 15], true)).toEqual([8, 12]);
+	});
+});
+
+describe("weekly review facts", () => {
+	test("lines come from engine numbers", () => {
+		const r = reviewFacts({
+			weekStart: "2026-11-23",
+			sessionsDone: 3,
+			sessionsPlanned: 4,
+			setsDone: 50,
+			setsPlanned: 60,
+			volume: [{ group: "chest", done: 5, target: 12 }],
+			lifts: [
+				{
+					exerciseId: "a",
+					name: "Bench",
+					current: 101,
+					weekChange: 1.5,
+					slopePctWk: 1,
+					projected4w: 105,
+					plateau: false,
+				},
+				{
+					exerciseId: "b",
+					name: "Squat",
+					current: 140,
+					weekChange: 0,
+					slopePctWk: 0,
+					projected4w: 140,
+					plateau: true,
+				},
+			],
+			prs: [],
+			deload: null,
+			nextWeek: { week: 6, phase: "build" },
+			readinessAvg: 4,
+		});
+		expect(r.improved[0]).toBe(
+			"Bench: e1RM up 1.5 kg to 101 kg, on track for about 105 kg in 4 weeks.",
+		);
+		expect(r.stalled).toContain("Squat: e1RM flat around 140 kg for 4+ weeks.");
+		expect(r.stalled).toContain("3 of 4 planned sessions done.");
+		expect(r.focus.some((f) => f.includes("Squat"))).toBe(true);
+	});
+});

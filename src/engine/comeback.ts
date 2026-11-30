@@ -51,7 +51,7 @@ export const MINOR_GROUPS: readonly Group[] = ["calves", "abs"];
 
 export type Role = "main" | "secondary" | "accessory";
 
-type Slot = {
+export type Slot = {
 	ex: string;
 	group: Group;
 	/** Synergists count 0.5 set each (fractional counting, Pelland et al. 2026; 02 §1.2). */
@@ -301,7 +301,7 @@ const S = {
 
 const ss = (slot: Slot, group: string): Slot => ({ ...slot, superset: group });
 
-type Template = { title: string; slots: Slot[] }[];
+export type Template = { title: string; slots: Slot[] }[];
 
 // Splits (02 §1.3): train every muscle at least 2×/week; squat and bench 2×/week, deadlift
 // 1–2×/week; with volume equated, frequency mostly spreads volume. Session layouts follow the
@@ -572,7 +572,7 @@ export function distribute(
 	return sets.map((s) => Math.min(cap, s));
 }
 
-function clampDays(days: number): 3 | 4 | 5 | 6 {
+export function clampDays(days: number): 3 | 4 | 5 | 6 {
 	const d = Math.round(days);
 	return (d <= 3 ? 3 : d >= 6 ? 6 : d) as 3 | 4 | 5 | 6;
 }
@@ -585,7 +585,7 @@ function restFor(slot: Slot, settings: GymSettings): number {
 }
 
 function rirFor(
-	slot: Slot,
+	slot: Pick<Slot, "isolation" | "spinal">,
 	phase: Phase,
 	phaseWeek: number,
 	rampWeeks: 2 | 3,
@@ -649,6 +649,117 @@ export function loadFromE1rm(
 	);
 }
 
+/** What a programme week is built from: phase, direct-set targets and reps in reserve. */
+export type WeekSpec = {
+	week: number;
+	phase: Phase;
+	mesocycle: number;
+	targets: Record<Group, number>;
+	rirCompound: number;
+	rirIsolation: number;
+	loadMultiplier: number;
+};
+
+/** The comeback's week specs: ramp-in, 4-week build, deload. */
+export function comebackSpecs(rampWeeks: 2 | 3): WeekSpec[] {
+	const ramp: 2 | 3 = rampWeeks === 2 ? 2 : 3;
+	const phases: { phase: Phase; weeks: number }[] = [
+		{ phase: "ramp_in", weeks: ramp },
+		{ phase: "build", weeks: BUILD_TARGETS.chest.length },
+		{ phase: "deload", weeks: 1 },
+	];
+	const out: WeekSpec[] = [];
+	let week = 1;
+	phases.forEach(({ phase, weeks: n }, idx) => {
+		for (let pw = 0; pw < n; pw++, week++) {
+			const compound = rirFor({ isolation: false }, phase, pw, ramp);
+			const isolation = rirFor({ isolation: true }, phase, pw, ramp);
+			out.push({
+				week,
+				phase,
+				mesocycle: idx,
+				targets: weekTargets(phase, pw, ramp),
+				rirCompound: compound,
+				rirIsolation: isolation,
+				loadMultiplier: phase === "deload" ? DELOAD.loadMultiplier : 1,
+			});
+		}
+	});
+	return out;
+}
+
+/**
+ * One programme week from a template and a spec: each group's direct-set target is spread over
+ * the slots that train it, across the week's sessions (distribute()).
+ */
+export function buildWeek(
+	days: 3 | 4 | 5 | 6,
+	spec: WeekSpec,
+	startE1rm: Partial<Record<MainLift, number>>,
+	settings: GymSettings,
+): PlannedWeek {
+	const template = TEMPLATES[days];
+	const setsBySlot = new Map<string, number>();
+	const groups = new Set(template.flatMap((s) => s.slots.map((x) => x.group)));
+	for (const g of groups) {
+		const refs: { key: string; role: Role }[] = [];
+		template.forEach((s, si) => {
+			s.slots.forEach((slot, xi) => {
+				if (slot.group === g)
+					refs.push({ key: `${si}:${xi}`, role: slot.role });
+			});
+		});
+		const counts = distribute(spec.targets[g] ?? 0, refs);
+		for (const [i, ref] of refs.entries()) setsBySlot.set(ref.key, counts[i]);
+	}
+	return {
+		week: spec.week,
+		phase: spec.phase,
+		mesocycle: spec.mesocycle,
+		loadMultiplier: spec.loadMultiplier,
+		sessions: template.map((s, si) => ({
+			day: si + 1,
+			title: s.title,
+			exercises: s.slots.flatMap((slot, xi): PlannedExercise[] => {
+				const sets = setsBySlot.get(`${si}:${xi}`) ?? 0;
+				if (sets <= 0) return [];
+				const raw = slot.isolation ? spec.rirIsolation : spec.rirCompound;
+				const rir = slot.spinal ? Math.max(SPINAL_MIN_RIR, raw) : raw;
+				const base = slot.lift ? startE1rm[slot.lift] : undefined;
+				return [
+					{
+						exerciseId: slot.ex,
+						role: slot.role,
+						sets,
+						repMin: slot.reps[0],
+						repMax: slot.reps[1],
+						targetRir: rir,
+						restSeconds: restFor(slot, settings),
+						warmup: settings.warmups && slot.role !== "accessory",
+						supersetGroup: slot.superset ?? null,
+						group: slot.group,
+						synergists: slot.syn ?? [],
+						lift: slot.lift ?? null,
+						loadType: slot.loadType,
+						isolation: Boolean(slot.isolation),
+						startLoadKg:
+							base != null
+								? loadFromE1rm(
+										base,
+										slot.reps[1],
+										rir,
+										slot.loadType,
+										settings,
+										spec.loadMultiplier,
+									)
+								: null,
+					},
+				];
+			}),
+		})),
+	};
+}
+
 export function generateComeback(
 	input: ComebackInput,
 	settings: GymSettings,
@@ -661,21 +772,16 @@ export function generateComeback(
 		const est = startingE1rm(input.baselines[lift], input.monthsOff);
 		if (est != null) startE1rm[lift] = est;
 	}
-
-	const phases: { phase: Phase; weeks: number }[] = [
-		{ phase: "ramp_in", weeks: ramp },
-		{ phase: "build", weeks: BUILD_TARGETS.chest.length },
-		{ phase: "deload", weeks: 1 },
-	];
-	const mesocycles: MesocyclePlan[] = [];
-	const weeks: PlannedWeek[] = [];
-	let week = 1;
-	phases.forEach(({ phase, weeks: n }, idx) => {
-		mesocycles.push({
+	const specs = comebackSpecs(ramp);
+	const mesocycles: MesocyclePlan[] = (
+		["ramp_in", "build", "deload"] as const
+	).map((phase, idx) => {
+		const ws = specs.filter((w) => w.mesocycle === idx);
+		return {
 			idx,
 			phase,
-			startWeek: week,
-			weeks: n,
+			startWeek: ws[0].week,
+			weeks: ws.length,
 			rules:
 				phase === "ramp_in"
 					? { volumeMultipliers: RAMP_MULTIPLIERS[ramp], rir: RAMP_RIR[ramp] }
@@ -686,74 +792,9 @@ export function generateComeback(
 								rirIsolation: BUILD_RIR_ISOLATION,
 							}
 						: { ...DELOAD },
-		});
-		for (let pw = 0; pw < n; pw++, week++) {
-			const targets = weekTargets(phase, pw, ramp);
-			// Per group, the slots of the whole week in session order.
-			const setsBySlot = new Map<string, number>();
-			const groups = new Set(
-				template.flatMap((s) => s.slots.map((x) => x.group)),
-			);
-			for (const g of groups) {
-				const refs: { key: string; role: Role }[] = [];
-				template.forEach((s, si) => {
-					s.slots.forEach((slot, xi) => {
-						if (slot.group === g)
-							refs.push({ key: `${si}:${xi}`, role: slot.role });
-					});
-				});
-				const counts = distribute(targets[g], refs);
-				for (const [i, ref] of refs.entries())
-					setsBySlot.set(ref.key, counts[i]);
-			}
-			const loadMultiplier = phase === "deload" ? DELOAD.loadMultiplier : 1;
-			weeks.push({
-				week,
-				phase,
-				mesocycle: idx,
-				loadMultiplier,
-				sessions: template.map((s, si) => ({
-					day: si + 1,
-					title: s.title,
-					exercises: s.slots.flatMap((slot, xi): PlannedExercise[] => {
-						const sets = setsBySlot.get(`${si}:${xi}`) ?? 0;
-						if (sets <= 0) return [];
-						const rir = rirFor(slot, phase, pw, ramp);
-						const base = slot.lift ? startE1rm[slot.lift] : undefined;
-						return [
-							{
-								exerciseId: slot.ex,
-								role: slot.role,
-								sets,
-								repMin: slot.reps[0],
-								repMax: slot.reps[1],
-								targetRir: rir,
-								restSeconds: restFor(slot, settings),
-								warmup: settings.warmups && slot.role !== "accessory",
-								supersetGroup: slot.superset ?? null,
-								group: slot.group,
-								synergists: slot.syn ?? [],
-								lift: slot.lift ?? null,
-								loadType: slot.loadType,
-								isolation: Boolean(slot.isolation),
-								startLoadKg:
-									base != null
-										? loadFromE1rm(
-												base,
-												slot.reps[1],
-												rir,
-												slot.loadType,
-												settings,
-												loadMultiplier,
-											)
-										: null,
-							},
-						];
-					}),
-				})),
-			});
-		}
+		};
 	});
+	const weeks = specs.map((spec) => buildWeek(days, spec, startE1rm, settings));
 
 	const rationale = [
 		`${days} days a week: ${template.map((s) => s.title).join(", ")}. Every muscle at least twice a week; squat and bench twice, deadlift once (02 §1.3).`,

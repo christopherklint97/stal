@@ -11,12 +11,12 @@ import {
 	EmptyState,
 	PageHeader,
 } from "#/components/ui.tsx";
+import { groupOf } from "#/engine/groups.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import { api } from "#/lib/api.ts";
 import type { ProgrammeDto } from "#/lib/api-types.ts";
 import { refresh, useApp } from "#/lib/app-store.ts";
 import { useExerciseMap } from "#/lib/hooks.ts";
-import { groupOf } from "#/lib/muscle-groups.ts";
 
 export const Route = createFileRoute("/programme/")({
 	component: ProgrammePage,
