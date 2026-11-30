@@ -383,7 +383,9 @@ function liftDays(
 			name: s.title,
 			heavyLower: r
 				? isHeavyLower(r.exercises)
-				: /squat|deadlift|lower|legs/i.test(s.title),
+				: /squat|deadlift|lower|legs|knäböj|marklyft|underkropp|\bben\b/iu.test(
+						s.title,
+					),
 			done: true,
 		};
 	});
