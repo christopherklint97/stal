@@ -105,6 +105,9 @@ function OnboardingForm() {
 		Math.min((search.step ?? 1) - 1, STEPS.length - 1),
 	);
 	const [saving, setSaving] = useState(false);
+	// Steps she has seen on this visit: a reviewed screen or pregnancy answer resets its
+	// reminder clock on the server.
+	const [seen] = useState(() => new Set<string>());
 	const [error, setError] = useState(false);
 
 	const patch = (x: Partial<HealthProfile>) =>
@@ -161,7 +164,16 @@ function OnboardingForm() {
 		try {
 			await api("/api/goal", {
 				method: "PUT",
-				body: goal === "health" ? { goal, health: profile() } : { goal },
+				body:
+					goal === "health"
+						? {
+								goal,
+								health: profile(),
+								reviewed: (["screen", "pregnancy"] as const).filter((k) =>
+									seen.has(k),
+								),
+							}
+						: { goal },
 			});
 			await refresh();
 			await navigate({
@@ -176,6 +188,7 @@ function OnboardingForm() {
 
 	const last = goal === "strength" ? 0 : STEPS.length - 1;
 	const kind = STEPS[step];
+	seen.add(kind);
 	const days = WEEKDAYS.map((d) => ({ d, label: t.health.weekday[d] }));
 	const cue = (label: "A" | "B") =>
 		p.cues.find((c) => c.label === label) ?? {

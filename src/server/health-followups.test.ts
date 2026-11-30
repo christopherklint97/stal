@@ -21,6 +21,7 @@ import { handleApi } from "./api.ts";
 import type { RequestUser } from "./context.ts";
 import { ensureExercises } from "./exercise-seed.ts";
 import { healthToday, saveGoal } from "./health.ts";
+import { dismissReminder, pushReminders } from "./reminders.ts";
 import { runningState } from "./run/plan.ts";
 
 beforeAll(() => ensureExercises(db));
@@ -355,3 +356,101 @@ const sumRuns = (h: HealthDto) =>
 	h.queue
 		.filter((q) => q.kind === "run" && !q.dropped)
 		.reduce((n, q) => n + q.minutes, 0);
+
+describe("health reminders", () => {
+	const DAY = 86_400_000;
+	const T0 = Date.parse("2026-01-05T10:00:00Z");
+
+	test("the yearly re-screen shows on Today, can be dismissed, and comes back", async () => {
+		const u = createTestUser();
+		asUser(u, () => saveGoal({ goal: "health", health: answers() }, T0));
+		const at = T0 + 366 * DAY;
+		const h = asUser(u, () => healthToday(at)) as HealthDto;
+		expect(h.reminders.map((r) => r.kind)).toEqual(["rescreen"]);
+		asUser(u, () => dismissReminder("rescreen", at));
+		expect((asUser(u, () => healthToday(at)) as HealthDto).reminders).toEqual(
+			[],
+		);
+		const next = asUser(u, () => healthToday(at + 28 * DAY)) as HealthDto;
+		expect(next.reminders.map((r) => r.kind)).toEqual(["rescreen"]);
+		// Going through the screen again (same answers) restarts the clock.
+		asUser(u, () =>
+			saveGoal(
+				{ goal: "health", health: answers(), reviewed: ["screen"] },
+				at + 28 * DAY,
+			),
+		);
+		expect(
+			(asUser(u, () => healthToday(at + 29 * DAY)) as HealthDto).reminders,
+		).toEqual([]);
+	});
+
+	test("dismissing over HTTP: unknown kinds are refused, ones not due are 404", async () => {
+		const u = createTestUser();
+		asUser(u, () =>
+			saveGoal({ goal: "health", health: answers() }, Date.now()),
+		);
+		expect(
+			(await call(u, "POST", "/api/reminders/rescreen/dismiss", {})).status,
+		).toBe(404);
+		expect(
+			(await call(u, "POST", "/api/reminders/nope/dismiss", {})).status,
+		).toBe(400);
+	});
+
+	test("pregnancy: every four weeks from her latest answer; a reviewed answer resets it", () => {
+		const u = createTestUser();
+		const preg = answers({
+			pregnancy: { status: "pregnant", since: null, due: "2026-09-01" },
+		});
+		const saved = asUser(u, () =>
+			saveGoal({ goal: "health", health: preg }, T0),
+		);
+		expect(saved.health?.pregnancy.since).toBe("2026-01-05");
+		const at = T0 + 28 * DAY;
+		expect(
+			(asUser(u, () => healthToday(at)) as HealthDto).reminders.map(
+				(r) => r.kind,
+			),
+		).toEqual(["pregnancy"]);
+		// Saving other answers keeps the date; reviewing the pregnancy step moves it.
+		asUser(u, () => saveGoal({ goal: "health", health: preg }, at));
+		expect(
+			(asUser(u, () => healthToday(at)) as HealthDto).reminders.length,
+		).toBe(1);
+		asUser(u, () =>
+			saveGoal({ goal: "health", health: preg, reviewed: ["pregnancy"] }, at),
+		);
+		expect((asUser(u, () => healthToday(at)) as HealthDto).reminders).toEqual(
+			[],
+		);
+	});
+
+	test("web push: once per occurrence, in the day, only when a device took it", async () => {
+		const u = createTestUser();
+		asUser(u, () => saveGoal({ goal: "health", health: answers() }, T0));
+		// 366 days on, 11:00 in Stockholm.
+		const day = T0 + 366 * DAY;
+		const sent: string[] = [];
+		const ok = async (m: { tag?: string }) => {
+			sent.push(m.tag ?? "");
+			return 1;
+		};
+		const none = async () => 0;
+		expect(await asUser(u, () => pushReminders(day, none))).toBe(0);
+		expect(await asUser(u, () => pushReminders(day, ok))).toBe(1);
+		expect(sent).toEqual(["health-rescreen"]);
+		// Already pushed: not again for this occurrence.
+		expect(await asUser(u, () => pushReminders(day + 3600_000, ok))).toBe(0);
+		// Not at night, her time (03:00 in Stockholm).
+		const night = Date.parse("2027-02-02T02:00:00Z");
+		expect(await asUser(u, () => pushReminders(night, ok))).toBe(0);
+		// The next occurrence is pushed again.
+		expect(await asUser(u, () => pushReminders(day + 28 * DAY, ok))).toBe(1);
+		// A dismissed one isn't pushed.
+		asUser(u, () => dismissReminder("rescreen", day + 56 * DAY));
+		expect(await asUser(u, () => pushReminders(day + 56 * DAY, ok))).toBe(0);
+		// Without push set up, nothing is sent.
+		expect(await asUser(u, () => pushReminders(day + 84 * DAY, null))).toBe(0);
+	});
+});

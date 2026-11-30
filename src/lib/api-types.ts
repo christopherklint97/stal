@@ -13,6 +13,7 @@ import type {
 	HealthMode,
 	HealthProfile,
 } from "#/engine/health/profile.ts";
+import type { Reminder } from "#/engine/health/reminders.ts";
 import type { SessionPlan } from "#/engine/health/session.ts";
 import type {
 	ActivityKind,
@@ -235,6 +236,8 @@ export type HealthDto = {
 	 * (runs in the queue) or "held" (her mode pauses running; those runs are walks for now).
 	 */
 	runPath: "off" | "setup" | "active" | "held";
+	/** Re-screen, light-plan and pregnancy reminders due and not dismissed (§5.3–5.4). */
+	reminders: Reminder[];
 };
 
 export type CheckinDto = Checkin & { at: number };

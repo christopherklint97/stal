@@ -100,6 +100,7 @@ import { mine, mineAnd, owned, uid } from "./context.ts";
 import { activePainFlags } from "./engine.ts";
 import { goalOf, replanHealthWeek } from "./goal.ts";
 import { HttpError } from "./http.ts";
+import { healthReminders } from "./reminders.ts";
 import { healthRunHold, runWeekForHealth } from "./run/plan.ts";
 
 // --- profile ---
@@ -187,7 +188,19 @@ export const healthProfileInput = z.object({
 
 export const goalInput = z.discriminatedUnion("goal", [
 	z.object({ goal: z.literal("strength") }),
-	z.object({ goal: z.literal("health"), health: healthProfileInput }),
+	z.object({
+		goal: z.literal("health"),
+		health: healthProfileInput,
+		/**
+		 * Onboarding steps she went through on this save: a reviewed screen restarts the
+		 * 12-month re-screen clock (and the light-plan reminder), a reviewed pregnancy answer
+		 * the four-week one.
+		 */
+		reviewed: z
+			.array(z.enum(["screen", "pregnancy"]))
+			.max(2)
+			.optional(),
+	}),
 ]);
 
 const validTz = (tz: string) => {
@@ -223,11 +236,25 @@ export function saveGoal(input: z.infer<typeof goalInput>, now = Date.now()) {
 				...screen,
 				at:
 					before &&
+					!input.reviewed?.includes("screen") &&
 					JSON.stringify(before.screen.answers) ===
 						JSON.stringify(screen.answers)
 						? before.screen.at
 						: now,
 			},
+			// For a pregnancy, `since` is the date of her latest answer (§5.4 status expiry).
+			pregnancy:
+				p.pregnancy.status === "pregnant"
+					? {
+							...p.pregnancy,
+							since:
+								before?.pregnancy.status === "pregnant" &&
+								before.pregnancy.since &&
+								!input.reviewed?.includes("pregnancy")
+									? before.pregnancy.since
+									: isoOf(localDay(now, validTz(p.tz))),
+						}
+					: p.pregnancy,
 			tz: validTz(p.tz),
 			onboardedAt: before?.onboardedAt ?? now,
 		} as HealthProfile;
@@ -926,6 +953,7 @@ export function healthToday(now = Date.now()): HealthDto | null {
 		welcomeBack,
 		sessions: sessionsOut,
 		runPath: run.path,
+		reminders: healthReminders(now),
 	};
 }
 

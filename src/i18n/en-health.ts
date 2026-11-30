@@ -234,6 +234,29 @@ export const health = {
 		onboard: "Set up your Health & energy plan",
 		onboardBody: "Answer a few questions and get your first week.",
 	},
+	reminders: {
+		rescreen: {
+			title: "Yearly health check",
+			body: "It's been a year since you answered the health questions. Going through them again keeps your plan right for you.",
+			action: "Go through the questions",
+		},
+		light: {
+			title: "Two weeks in the light plan",
+			body: "If a doctor or health professional has said exercise is okay, update your answers and the full plan opens. Or go through the health questions again.",
+			action: "Update my answers",
+		},
+		pregnancy: {
+			title: "Pregnancy update",
+			body: "Is your pregnancy answer still right? A check every four weeks keeps the plan right for you.",
+			action: "Check my answer",
+		},
+		birth: {
+			title: "Your due date has passed",
+			body: "Your plan has moved to the early weeks after birth. Has the baby arrived? Add the birth date so the weeks count from the right day.",
+			action: "Add the birth date",
+		},
+		dismiss: "Not now",
+	},
 	week: {
 		title: "This week",
 		done: "Done",

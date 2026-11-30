@@ -3,6 +3,7 @@
 import { Link } from "@tanstack/react-router";
 import {
 	AlertTriangle,
+	Bell,
 	CheckCircle2,
 	ChevronRight,
 	Circle,
@@ -16,6 +17,7 @@ import {
 	Trash2,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { toast } from "sonner";
 import type { DailyCheckin, DayOption } from "#/engine/health/checkin.ts";
 import { modeNotes } from "#/engine/health/profile.ts";
 import type { SessionPlan } from "#/engine/health/session.ts";
@@ -113,6 +115,7 @@ export function HealthToday({
 					</Link>
 				</Card>
 			)}
+			<ReminderCards health={h} />
 			{h.flags
 				.filter((f) => f !== "ENERGY_TREND_LOW")
 				.map((f) => (
@@ -236,6 +239,57 @@ export function HealthToday({
 			/>
 		</>
 	);
+}
+
+/**
+ * Re-screen, light-plan and pregnancy reminders (§5.3–5.4). The action opens the matching
+ * onboarding step; "Not now" hides this occurrence until the next one is due.
+ */
+function ReminderCards({ health: h }: { health: HealthDto }) {
+	const t = useT();
+	const [busy, setBusy] = useState<string | null>(null);
+	async function dismiss(kind: string) {
+		setBusy(kind);
+		try {
+			await api(`/api/reminders/${kind}/dismiss`, { body: {} });
+			await refresh();
+		} catch {
+			toast.error(t.common.needsConnection);
+		} finally {
+			setBusy(null);
+		}
+	}
+	// A copy cached by an older build has no reminders.
+	return (h.reminders ?? []).map((r) => {
+		const m = t.health.reminders[r.kind];
+		return (
+			<Card key={r.key} className="border-primary/50" role="note">
+				<h2 className="flex items-center gap-2 font-semibold">
+					<Bell className="size-5 shrink-0 text-primary-ink" aria-hidden />
+					{m.title}
+				</h2>
+				<p className="mt-1 text-sm">{m.body}</p>
+				<div className="mt-3 flex gap-2">
+					<Link
+						to="/onboarding"
+						search={{
+							step: r.kind === "pregnancy" || r.kind === "birth" ? 3 : 2,
+						}}
+						className={buttonClass("primary", "md", "flex-1")}
+					>
+						{m.action}
+					</Link>
+					<Button
+						variant="ghost"
+						disabled={busy === r.kind}
+						onClick={() => void dismiss(r.kind)}
+					>
+						{t.health.reminders.dismiss}
+					</Button>
+				</div>
+			</Card>
+		);
+	});
 }
 
 function useStart(h: HealthDto) {

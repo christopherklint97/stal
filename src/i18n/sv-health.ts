@@ -234,6 +234,29 @@ export const health: Messages["health"] = {
 		onboard: "Skapa din plan för Hälsa & energi",
 		onboardBody: "Svara på några frågor och få din första vecka.",
 	},
+	reminders: {
+		rescreen: {
+			title: "Årlig hälsokoll",
+			body: "Det har gått ett år sedan du svarade på hälsofrågorna. Gå igenom dem igen så att planen fortsätter passa dig.",
+			action: "Gå igenom frågorna",
+		},
+		light: {
+			title: "Två veckor i den lätta planen",
+			body: "Om en läkare eller annan vårdpersonal har sagt att träning är okej: uppdatera dina svar så öppnas hela planen. Eller gå igenom hälsofrågorna igen.",
+			action: "Uppdatera mina svar",
+		},
+		pregnancy: {
+			title: "Graviditetsuppdatering",
+			body: "Stämmer ditt svar om graviditeten fortfarande? En koll var fjärde vecka gör att planen fortsätter passa dig.",
+			action: "Kolla mitt svar",
+		},
+		birth: {
+			title: "Ditt beräknade datum har passerat",
+			body: "Planen har gått över till de första veckorna efter förlossningen. Har bebisen kommit? Lägg in födelsedatumet så räknas veckorna från rätt dag.",
+			action: "Lägg in födelsedatumet",
+		},
+		dismiss: "Inte nu",
+	},
 	week: {
 		title: "Den här veckan",
 		done: "Klart",

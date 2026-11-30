@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, sqlite } from "#/db/index.ts";
 import { painFlags, users } from "#/db/schema/index.ts";
+import { REMINDER_KINDS } from "#/engine/health/reminders.ts";
 import { workoutName } from "#/engine/run/workout.ts";
 import { LOCALES } from "#/i18n/locale.ts";
 import { syncRequest } from "#/lib/sync-ops.ts";
@@ -94,6 +95,7 @@ import {
 	pushToUser,
 	savePushSubscription,
 } from "./push.ts";
+import { dismissReminder } from "./reminders.ts";
 import { cancelTimer, upsertTimer } from "./rest-timers.ts";
 import { archiveRoutine, routineInput, saveRoutine } from "./routines.ts";
 import { encodeWorkout } from "./run/fit.ts";
@@ -500,6 +502,15 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 	["POST", "/api/coach/review", () => createReview({ trigger: "manual" })],
 	// --- goal profile (Health & energy, research 05) ---
 	["GET", "/api/goal", () => goalOf()],
+	[
+		"POST",
+		"/api/reminders/:kind/dismiss",
+		({ params }) => {
+			const kind = REMINDER_KINDS.find((k) => k === params.kind);
+			if (!kind) throw new HttpError(400, "unknown reminder");
+			return dismissReminder(kind);
+		},
+	],
 	[
 		"PUT",
 		"/api/goal",
