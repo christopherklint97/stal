@@ -71,8 +71,8 @@ describe("roundLoad", () => {
 	});
 
 	test("dumbbells, machines and cables use their own steps", () => {
-		expect(roundLoad(23, "dumbbell", S)).toBe(24);
-		expect(roundLoad(1, "dumbbell", S)).toBe(2);
+		expect(roundLoad(23, "dumbbell", S)).toBe(22.5);
+		expect(roundLoad(1, "dumbbell", S)).toBe(2.5);
 		expect(roundLoad(47, "machine", S)).toBe(45);
 		expect(roundLoad(31, "cable", S)).toBe(30);
 		expect(minLoad("machine", S)).toBe(5);

@@ -121,8 +121,8 @@ describe("warmupPlan", () => {
 			S,
 		);
 		expect(plan.sets.every((s) => s.pct !== null)).toBe(true);
-		// 40 % → 85 % in jumps of at most 15 % of W, rounded to 2 kg
-		expect(plan.sets.map((s) => s.weightKg)).toEqual([14, 20, 26, 30]);
+		// 40 % → 85 % in jumps of at most 15 % of W, rounded to 2.5 kg
+		expect(plan.sets.map((s) => s.weightKg)).toEqual([15, 20, 25, 30]);
 	});
 
 	test("no working weight, no ramp", () => {

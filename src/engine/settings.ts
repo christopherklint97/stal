@@ -29,7 +29,7 @@ export type GymSettings = {
 export const DEFAULT_SETTINGS: GymSettings = {
 	barKg: 20,
 	plates: [25, 20, 15, 10, 5, 2.5, 1.25].map((kg) => ({ kg, pairs: 6 })),
-	dumbbellStepKg: 2,
+	dumbbellStepKg: 2.5,
 	machineStepKg: 5,
 	cableStepKg: 2.5,
 	// 02 §1.4: heavy compounds 3–5 min, other compounds 2–3 min, isolation 1–2 min.
