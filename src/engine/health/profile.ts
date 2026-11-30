@@ -56,6 +56,42 @@ export const URGENT_SCREEN: readonly ScreenQuestion[] = [
 	"dizziness",
 ];
 
+export type ScreenAnswers = Record<ScreenQuestion, boolean | null>;
+
+/** Any yes in the screen (an unanswered question is neither). */
+export const screenYes = (
+	a: Partial<ScreenAnswers> | null,
+	qs: readonly ScreenQuestion[] = SCREEN_QUESTIONS,
+) => a != null && qs.some((q) => a[q] === true);
+
+/**
+ * The screen as saved from the form: partial answers are kept (a yes still counts with others
+ * blank); only a screen with nothing answered is stored as skipped. Follow-ups are kept for the
+ * yes they belong to, and joint regions unless she answered no to the joint question.
+ */
+export function packScreen(
+	answers: Partial<ScreenAnswers>,
+	s: Pick<HealthProfile["screen"], "cleared" | "assessed" | "regions">,
+): Pick<
+	HealthProfile["screen"],
+	"answers" | "cleared" | "assessed" | "regions"
+> {
+	const full = Object.fromEntries(
+		SCREEN_QUESTIONS.map((q) => [q, answers[q] ?? null]),
+	) as ScreenAnswers;
+	const any = SCREEN_QUESTIONS.some((q) => full[q] != null);
+	const otherYes = screenYes(
+		full,
+		SCREEN_QUESTIONS.filter((q) => !URGENT_SCREEN.includes(q)),
+	);
+	return {
+		answers: any ? full : null,
+		cleared: otherYes ? s.cleared : null,
+		assessed: screenYes(full, URGENT_SCREEN) ? s.assessed : false,
+		regions: full.joint === false ? [] : s.regions,
+	};
+}
+
 export const JOINT_REGIONS = [
 	"knee",
 	"hip",
@@ -108,8 +144,11 @@ export type HealthProfile = {
 	/** Wants to work toward 5 km with walk–run (§3.3); only offered when allowed. */
 	runPath: boolean;
 	screen: {
-		/** Yes/no per SCREEN_QUESTIONS; null = skipped. */
-		answers: Record<ScreenQuestion, boolean> | null;
+		/**
+		 * Yes/no per SCREEN_QUESTIONS, null where she left one unanswered; null as a whole when
+		 * she skipped the screen. A yes counts whether or not the rest are answered.
+		 */
+		answers: ScreenAnswers | null;
 		/** 3b: a professional said exercise is okay. */
 		cleared: "yes" | "no" | "unsure" | null;
 		/** After an urgent yes: she confirms she has been assessed. */
@@ -207,10 +246,8 @@ export function healthMode(
 	now: number,
 ): HealthMode {
 	const a = p.screen.answers;
-	if (a && URGENT_SCREEN.some((q) => a[q]) && !p.screen.assessed)
-		return "blocked";
-	const anyYes = a ? Object.values(a).some(Boolean) : false;
-	if (anyYes && p.screen.cleared !== "yes") return "light";
+	if (screenYes(a, URGENT_SCREEN) && !p.screen.assessed) return "blocked";
+	if (screenYes(a) && p.screen.cleared !== "yes") return "light";
 	if (p.pregnancy.status === "pregnant") return "pregnancy";
 	if (p.pregnancy.status === "postpartum") {
 		const w = weeksSince(p.pregnancy.since, now);
@@ -223,6 +260,28 @@ export function healthMode(
 export const conservativeMode = (m: HealthMode) =>
 	m === "light" || m === "pregnancy" || m === "postpartum";
 
+export const isPregnant = (p: Pick<HealthProfile, "pregnancy">) =>
+	p.pregnancy.status === "pregnant";
+
+/**
+ * The cautious modes that apply, for notes and reasons. Light mode outranks pregnancy and early
+ * postpartum in `healthMode`, but their protections and notes still apply alongside it.
+ */
+export function modeNotes(
+	p: Pick<HealthProfile, "screen" | "pregnancy">,
+	now: number,
+): ("light" | "pregnancy" | "postpartum")[] {
+	const mode = healthMode(p, now);
+	if (mode === "blocked") return [];
+	const under = healthMode(
+		{ ...p, screen: { ...p.screen, answers: null } },
+		now,
+	);
+	return [...new Set([mode, under])].filter(
+		(m): m is "light" | "pregnancy" | "postpartum" => conservativeMode(m),
+	);
+}
+
 /** The walk-to-run 5K offer (§3.3, §5.2 q10b) is only shown when this holds. */
 export function runPathAllowed(
 	p: Pick<HealthProfile, "prefs" | "screen" | "pregnancy" | "activity">,
@@ -231,7 +290,7 @@ export function runPathAllowed(
 	return (
 		!p.prefs.dislikes.includes("running") &&
 		healthMode(p, now) === "normal" &&
-		!(p.screen.answers && Object.values(p.screen.answers).some(Boolean)) &&
+		!screenYes(p.screen.answers) &&
 		p.activity.walk30 !== "no"
 	);
 }

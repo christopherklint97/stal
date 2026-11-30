@@ -4,6 +4,7 @@
 // Prompt caching: the system prompt is two parts. The first (RULES) is static and identical for
 // every user, and carries the cache breakpoint (client.ts withPromptCache); everything about the
 // user (language, date, programme, pain flags) is in the second part, after the breakpoint.
+import { modeNotes } from "#/engine/health/profile.ts";
 import type { RedFlagResult } from "#/engine/red-flags.ts";
 import type { Locale } from "#/i18n/locale.ts";
 import { currentUser } from "../context.ts";
@@ -109,8 +110,15 @@ export function systemPrompt(
 			`Today: ${h.today}.`,
 			`Goal: Health & energy. Training days: ${h.profile.days.length} a week, about ${h.profile.minutes} minutes each.`,
 		];
-		const mode = MODE_NOTE[h.mode];
-		if (mode) lines.push(mode);
+		// Light mode can stand on top of pregnancy or postpartum; each rule set applies.
+		const modes =
+			h.mode === "blocked"
+				? ["blocked"]
+				: modeNotes(h.profile, Date.parse(`${h.today}T12:00:00Z`));
+		for (const m of modes) {
+			const note = MODE_NOTE[m];
+			if (note) lines.push(note);
+		}
 		if (h.flags.includes("PERSISTENT_LOW_ENERGY"))
 			lines.push(
 				"Flag: low energy most days for two weeks. The app has shown them a note suggesting a doctor or vårdcentral, and the plan is a light week. Be gentle, keep it light, and don't speculate about causes.",

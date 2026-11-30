@@ -31,7 +31,7 @@ export function healthCtx(now = Date.now()): HealthCtx | null {
 	const h = healthToday(now);
 	if (!h) return null;
 	const p = h.profile;
-	const filter = filterOf(p, h.mode === "pregnancy");
+	const filter = filterOf(p);
 	const states = new Map<EquipLevel, ReturnType<typeof patternStates>>();
 	const statesAt = (level: EquipLevel) => {
 		let s = states.get(level);

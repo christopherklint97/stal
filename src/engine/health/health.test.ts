@@ -5,6 +5,7 @@ import {
 	energyPattern,
 	wellness,
 } from "./checkin.ts";
+import { type HealthCtx, validateHealthDraft } from "./drafts.ts";
 import { filterOf, ladderFor } from "./ladders.ts";
 import {
 	defaultHealthProfile,
@@ -12,6 +13,8 @@ import {
 	healthMode,
 	homeLevel,
 	levelForDay,
+	modeNotes,
+	packScreen,
 	runPathAllowed,
 } from "./profile.ts";
 import {
@@ -52,6 +55,11 @@ function secondUser(): HealthProfile {
 	};
 }
 
+const pregnant = (p: HealthProfile): HealthProfile => ({
+	...p,
+	pregnancy: { status: "pregnant", since: null, due: null },
+});
+
 describe("profile", () => {
 	test("screen: chest pain blocks until assessed; another yes is light until cleared", () => {
 		const p = defaultHealthProfile(NOW);
@@ -83,6 +91,52 @@ describe("profile", () => {
 				NOW,
 			),
 		).toBe("normal");
+	});
+
+	test("screen: a partly answered screen keeps its yes, its follow-ups and the regions", () => {
+		const p = defaultHealthProfile(NOW);
+		const follow = {
+			cleared: "yes" as const,
+			assessed: false,
+			regions: ["knee" as const],
+		};
+		// Chest pain yes with the last question left blank: still blocked.
+		const urgent = packScreen({ chest_pain: true, heart: false }, follow);
+		expect(urgent.answers?.chest_pain).toBe(true);
+		expect(urgent.answers?.supervised).toBeNull();
+		expect(healthMode({ ...p, screen: { ...p.screen, ...urgent } }, NOW)).toBe(
+			"blocked",
+		);
+		const joint = packScreen({ joint: true }, { ...follow, cleared: "no" });
+		expect(joint.regions).toEqual(["knee"]);
+		expect(healthMode({ ...p, screen: { ...p.screen, ...joint } }, NOW)).toBe(
+			"light",
+		);
+		// Nothing answered is a skipped screen; a no to the joint question drops the regions.
+		expect(packScreen({}, follow).answers).toBeNull();
+		expect(packScreen({}, follow).regions).toEqual(["knee"]);
+		expect(packScreen({ joint: false }, follow).regions).toEqual([]);
+	});
+
+	test("pregnancy keeps its protections and its note under light mode", () => {
+		const p = pregnant(secondUser());
+		const light: HealthProfile = {
+			...p,
+			prefs: { ...p.prefs, jumpOk: true },
+			screen: {
+				...p.screen,
+				...packScreen(
+					{ joint: true },
+					{ cleared: "unsure", assessed: false, regions: [] },
+				),
+			},
+		};
+		expect(healthMode(light, NOW)).toBe("light");
+		expect(modeNotes(light, NOW)).toEqual(["light", "pregnancy"]);
+		const f = filterOf(light);
+		expect(f.noSupine).toBe(true);
+		expect(f.jumpOk).toBe(false);
+		expect(modeNotes(secondUser(), NOW)).toEqual([]);
 	});
 
 	test("pregnancy and early postpartum are their own modes", () => {
@@ -117,7 +171,7 @@ describe("profile", () => {
 });
 
 describe("ladders", () => {
-	const f = filterOf(secondUser(), false);
+	const f = filterOf(secondUser());
 	test("home levels are cumulative; advanced bodyweight rungs give way", () => {
 		const squat = ladderFor("squat", "db", f).map((r) => r.ex);
 		expect(squat[0]).toBe("stal-sit-to-stand");
@@ -126,11 +180,9 @@ describe("ladders", () => {
 		expect(squat).not.toContain("stal-pistol-to-box");
 		expect(squat).not.toContain("Front_Squats_With_Two_Kettlebells");
 		expect(
-			ladderFor(
-				"squat",
-				"none",
-				filterOf(defaultHealthProfile(NOW), false),
-			).map((r) => r.ex),
+			ladderFor("squat", "none", filterOf(defaultHealthProfile(NOW))).map(
+				(r) => r.ex,
+			),
 		).toContain("stal-pistol-to-box");
 	});
 	test("floor and pregnancy filters; pull without kit falls back safely", () => {
@@ -138,9 +190,9 @@ describe("ladders", () => {
 		expect(ladderFor("core", "none", noFloor).map((r) => r.ex)).toEqual([
 			"stal-single-leg-stand",
 		]);
-		const preg = filterOf(secondUser(), true);
+		const preg = filterOf(pregnant(secondUser()));
 		expect(ladderFor("hinge", "db", preg).some((r) => r.supine)).toBe(false);
-		const bare = filterOf(defaultHealthProfile(NOW), false);
+		const bare = filterOf(defaultHealthProfile(NOW));
 		expect(ladderFor("pull", "none", bare).map((r) => r.ex)).toEqual([
 			"stal-prone-ytw",
 		]);
@@ -152,7 +204,7 @@ describe("ladders", () => {
 });
 
 describe("progression", () => {
-	const f = filterOf(secondUser(), false);
+	const f = filterOf(secondUser());
 	const load = (id: string): LoadKind =>
 		id.includes("band") || id.includes("Band")
 			? { kind: "band" }
@@ -379,6 +431,15 @@ describe("week", () => {
 		);
 		expect(small.targets.aerobicMin).toBe(35);
 		expect(small.reasons).toContain("RIGHT_SIZE");
+		// Thin on the plan but lots of other movement: right-sizing never raises the target.
+		const busy = planWeek(
+			input({
+				last: { targets, movementMin: 400, completion: 0.3 },
+				before: { targets, movementMin: 300, completion: 0.4 },
+			}),
+		);
+		expect(busy.reasons).toContain("RIGHT_SIZE");
+		expect(busy.targets.aerobicMin).toBe(90);
 		const capped = planWeek(
 			input({
 				last: {
@@ -451,7 +512,7 @@ describe("week", () => {
 });
 
 describe("sessions", () => {
-	const f = filterOf(secondUser(), false);
+	const f = filterOf(secondUser());
 	const states = new Map(
 		(["squat", "push", "hinge", "pull", "core", "carry"] as const).map((p) => [
 			p,
@@ -601,5 +662,61 @@ describe("check-ins", () => {
 		expect(p?.afterActive).toBe(4);
 		expect(p?.other).toBe(3);
 		expect(energyPattern(list.slice(0, 19), active)).toBeNull();
+	});
+});
+
+describe("drafts", () => {
+	const ctx = (p: HealthProfile): HealthCtx => ({
+		profile: p,
+		mode: healthMode(p, NOW),
+		weekday: 0,
+		queue: [
+			{
+				id: "W-1",
+				kind: "aerobic",
+				label: null,
+				minutes: 30,
+				modality: "brisk_walk",
+				day: 2,
+				version: "full",
+				status: "planned",
+				done: false,
+			},
+		],
+		ladder: () => [],
+		rank: () => 0,
+		current: () => null,
+		name: (id) => id,
+		runOk: false,
+	});
+	const stairs = {
+		kind: "health_modality" as const,
+		itemId: "W-1",
+		modality: "stairs" as const,
+	};
+
+	test("stairs and other vigorous cardio are blocked in light, pregnancy and postpartum", () => {
+		const light: HealthProfile = {
+			...secondUser(),
+			screen: {
+				...secondUser().screen,
+				...packScreen(
+					{ joint: true },
+					{ cleared: "no", assessed: false, regions: [] },
+				),
+			},
+		};
+		expect(healthMode(light, NOW)).toBe("light");
+		const v = validateHealthDraft(stairs, ctx(light));
+		expect(v.ok).toBe(false);
+		expect(v.violations[0]?.code).toBe("mode_limit");
+		expect(validateHealthDraft(stairs, ctx(pregnant(light))).ok).toBe(false);
+		expect(validateHealthDraft(stairs, ctx(pregnant(secondUser()))).ok).toBe(
+			false,
+		);
+		expect(validateHealthDraft(stairs, ctx(secondUser())).ok).toBe(true);
+		expect(
+			validateHealthDraft({ ...stairs, modality: "cycling" }, ctx(light)).ok,
+		).toBe(true);
 	});
 });

@@ -2,7 +2,12 @@
 // global data, easiest rung first. Ids are free-exercise-db entries or the curated `stal-`
 // seed (src/server/stal-exercises.ts). The plan generator works from these tables and never
 // filters the library by category: the dataset files some strength moves under "stretching".
-import type { EquipLevel, EquipmentItem, HealthProfile } from "./profile.ts";
+import {
+	type EquipLevel,
+	type EquipmentItem,
+	type HealthProfile,
+	isPregnant,
+} from "./profile.ts";
 
 export const PATTERNS = [
 	"squat",
@@ -215,15 +220,19 @@ export type LadderFilter = {
 	noSupine: boolean;
 };
 
+/**
+ * Her equipment and preferences as a ladder filter. Pregnancy decides the supine and jump rules
+ * on its own, whatever the mode: light mode outranks it but must not lift its protections.
+ */
 export function filterOf(
-	p: Pick<HealthProfile, "equipment" | "prefs">,
-	noSupine: boolean,
+	p: Pick<HealthProfile, "equipment" | "prefs" | "pregnancy">,
 ): LadderFilter {
+	const pregnant = isPregnant(p);
 	return {
 		items: p.equipment.items,
 		floorOk: p.prefs.floorOk,
-		jumpOk: p.prefs.jumpOk,
-		noSupine,
+		jumpOk: p.prefs.jumpOk && !pregnant,
+		noSupine: pregnant,
 	};
 }
 

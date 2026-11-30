@@ -55,10 +55,12 @@ import {
 	type HealthMode,
 	type HealthProfile,
 	healthMode,
+	isPregnant,
 	JOINT_REGIONS,
 	levelForDay,
 	MINUTE_BUCKETS,
 	MODALITIES,
+	packScreen,
 	runPathAllowed,
 	SCREEN_QUESTIONS,
 	type Weekday,
@@ -134,11 +136,15 @@ export const healthProfileInput = z.object({
 	}),
 	runPath: z.boolean(),
 	screen: z.object({
+		// Unanswered questions are null (or missing); a yes counts either way.
 		answers: z
 			.object(
 				Object.fromEntries(
-					SCREEN_QUESTIONS.map((q) => [q, z.boolean()]),
-				) as Record<(typeof SCREEN_QUESTIONS)[number], z.ZodBoolean>,
+					SCREEN_QUESTIONS.map((q) => [q, z.boolean().nullish()]),
+				) as Record<
+					(typeof SCREEN_QUESTIONS)[number],
+					z.ZodOptional<z.ZodNullable<z.ZodBoolean>>
+				>,
 			)
 			.nullable(),
 		cleared: z.enum(["yes", "no", "unsure"]).nullable(),
@@ -193,6 +199,7 @@ export function saveGoal(input: z.infer<typeof goalInput>, now = Date.now()) {
 	let health: HealthProfile | null = null;
 	if (input.goal === "health") {
 		const p = input.health;
+		const screen = packScreen(p.screen.answers ?? {}, p.screen);
 		health = {
 			...p,
 			days: [...new Set(p.days)].sort() as Weekday[],
@@ -201,13 +208,15 @@ export function saveGoal(input: z.infer<typeof goalInput>, now = Date.now()) {
 				...p.prefs,
 				dislikes: p.prefs.dislikes,
 				likes: p.prefs.likes.filter((m) => !p.prefs.dislikes.includes(m)),
+				jumpOk: p.prefs.jumpOk && !isPregnant(p),
 			},
 			screen: {
 				...p.screen,
+				...screen,
 				at:
 					before &&
 					JSON.stringify(before.screen.answers) ===
-						JSON.stringify(p.screen.answers)
+						JSON.stringify(screen.answers)
 						? before.screen.at
 						: now,
 			},
@@ -730,7 +739,7 @@ export function patternStates(
 		...flags.filter((f) => f.level === "amber").map((f) => f.region as string),
 		...c.p.screen.regions,
 	]);
-	const filter = filterOf(c.p, c.mode === "pregnancy");
+	const filter = filterOf(c.p);
 	const tier = activityTier(c.p);
 	const easiest = c.mode === "light" || c.mode === "postpartum";
 	const ladders = new Map(
@@ -831,7 +840,7 @@ export function healthToday(now = Date.now()): HealthDto | null {
 		} else if (q.kind === "mobility") {
 			const plan = mobilitySession({
 				n: mobilityN,
-				filter: filterOf(p, mode === "pregnancy"),
+				filter: filterOf(p),
 				balance: balanceTarget(p) > 0,
 			});
 			sessionsOut[q.id] = { full: plan, short: plan };

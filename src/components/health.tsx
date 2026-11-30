@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { DailyCheckin, DayOption } from "#/engine/health/checkin.ts";
+import { modeNotes } from "#/engine/health/profile.ts";
 import type { SessionPlan } from "#/engine/health/session.ts";
 import {
 	ACTIVITY_KINDS,
@@ -68,14 +69,11 @@ export function HealthToday({
 			intensity: easy ? "easy" : DEFAULT_INTENSITY[q.modality ?? "brisk_walk"],
 			planItem: planItemOf(h, q),
 		});
-	const modeNote =
-		h.mode === "light"
-			? t.health.today.lightNote
-			: h.mode === "pregnancy"
-				? t.health.today.pregnancyNote
-				: h.mode === "postpartum"
-					? t.health.today.postpartumNote
-					: null;
+	// Light mode can stand on top of pregnancy or early postpartum: show each note that applies.
+	const modeNotesShown = modeNotes(
+		h.profile,
+		Date.parse(`${h.today}T12:00:00Z`),
+	).map((m) => t.health.today[`${m}Note`]);
 	return (
 		<>
 			{h.mode === "blocked" && (
@@ -110,9 +108,11 @@ export function HealthToday({
 			{h.profile.checkinMode !== "off" && h.mode !== "blocked" && (
 				<CheckinCard health={h} />
 			)}
-			{modeNote && (
-				<p className="rounded-xl bg-muted p-3 text-sm">{modeNote}</p>
-			)}
+			{modeNotesShown.map((note) => (
+				<p key={note} className="rounded-xl bg-muted p-3 text-sm">
+					{note}
+				</p>
+			))}
 			{h.welcomeBack && next && (
 				<p className="rounded-xl bg-primary/10 p-3 font-medium text-sm">
 					{t.health.today.welcomeBack}

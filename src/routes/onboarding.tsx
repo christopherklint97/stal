@@ -17,11 +17,14 @@ import {
 	EQUIPMENT,
 	type Goal,
 	type HealthProfile,
+	isPregnant,
 	JOINT_REGIONS,
 	MINUTE_BUCKETS,
 	MODALITIES,
+	packScreen,
 	runPathAllowed,
 	SCREEN_QUESTIONS,
+	type ScreenAnswers,
 	type ScreenQuestion,
 	URGENT_SCREEN,
 	WEEKDAYS,
@@ -54,7 +57,7 @@ const STEPS = [
 
 const PRESET_BANDS = ["light", "medium", "heavy", "xheavy"] as const;
 
-type Answers = Partial<Record<ScreenQuestion, boolean>>;
+type Answers = Partial<ScreenAnswers>;
 
 const toggle = <T,>(xs: readonly T[], x: T): T[] =>
 	xs.includes(x) ? xs.filter((y) => y !== x) : [...xs, x];
@@ -112,6 +115,7 @@ function OnboardingForm() {
 	const otherYes = SCREEN_QUESTIONS.some(
 		(q) => yes(q) && !URGENT_SCREEN.includes(q),
 	);
+	const screenNow = packScreen(answers, p.screen);
 
 	type ProfileInput = Omit<HealthProfile, "onboardedAt" | "screen"> & {
 		screen: Omit<HealthProfile["screen"], "at">;
@@ -135,13 +139,11 @@ function OnboardingForm() {
 					? []
 					: p.gymDays.filter((d) => p.days.includes(d)),
 			runPath: p.runPath && runPathAllowed(p, now),
-			screen: {
-				...screen,
-				answers: answered ? (answers as Record<ScreenQuestion, boolean>) : null,
-				cleared: answered && otherYes ? screen.cleared : null,
-				assessed: answered && urgent ? screen.assessed : false,
-				regions: answered && yes("joint") ? screen.regions : [],
+			prefs: {
+				...p.prefs,
+				jumpOk: p.prefs.jumpOk && !isPregnant(p),
 			},
+			screen: { ...screen, ...screenNow },
 			cues: p.cues.filter((c) => c.day != null || c.place || c.time),
 			tz: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
 		};
@@ -634,13 +636,16 @@ function OnboardingForm() {
 							onChange={(floorOk) => patch({ prefs: { ...p.prefs, floorOk } })}
 						/>
 					</Question>
-					<Question label={o.prefs.jumpQ}>
-						<YesNo
-							label={o.prefs.jumpQ}
-							value={p.prefs.jumpOk}
-							onChange={(jumpOk) => patch({ prefs: { ...p.prefs, jumpOk } })}
-						/>
-					</Question>
+					{/* No jumping in pregnancy, whatever she prefers. */}
+					{!isPregnant(p) && (
+						<Question label={o.prefs.jumpQ}>
+							<YesNo
+								label={o.prefs.jumpQ}
+								value={p.prefs.jumpOk}
+								onChange={(jumpOk) => patch({ prefs: { ...p.prefs, jumpOk } })}
+							/>
+						</Question>
+					)}
 					<Question label={o.prefs.outdoorQ}>
 						<Segmented
 							label={o.prefs.outdoorQ}
@@ -653,15 +658,7 @@ function OnboardingForm() {
 						/>
 					</Question>
 					{runPathAllowed(
-						{
-							...p,
-							screen: {
-								...p.screen,
-								answers: answered
-									? (answers as Record<ScreenQuestion, boolean>)
-									: null,
-							},
-						},
+						{ ...p, screen: { ...p.screen, ...screenNow } },
 						now,
 					) && (
 						<Question label={o.prefs.runPathQ} hint={o.prefs.runPathNote}>

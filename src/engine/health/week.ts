@@ -9,6 +9,7 @@ import {
 	type HealthMode,
 	type HealthProfile,
 	type Modality,
+	modeNotes,
 	type Weekday,
 } from "./profile.ts";
 
@@ -148,7 +149,12 @@ function aerobicBase(i: PlanInput, reasons: string[]): number {
 	}
 	if (last.completion < 0.5 && before && before.completion < 0.5) {
 		reasons.push("RIGHT_SIZE");
-		return Math.max(round5(last.movementMin * 1.1), 30);
+		// Sized to what she managed, never above last week's target or the guideline.
+		return Math.min(
+			Math.max(round5(last.movementMin * 1.1), 30),
+			prev,
+			HEALTH.aerobicTarget,
+		);
 	}
 	reasons.push(i.energyLow ? "HOLD_ENERGY" : "HOLD");
 	return prev;
@@ -270,7 +276,8 @@ export function planWeek(i: PlanInput): WeekPlan {
 		reasons.push("AEROBIC_VIA_EVERYDAY");
 
 	if (placed < mobilityN) reasons.push("MOBILITY_IN_COOLDOWN");
-	if (mode !== "normal") reasons.push(`MODE_${mode.toUpperCase()}`);
+	for (const m of modeNotes(p, Date.parse(`${i.weekStart}T12:00:00Z`)))
+		reasons.push(`MODE_${m.toUpperCase()}`);
 	if (p.runPath) reasons.push("RUN_PATH_AFTER_WALKING");
 
 	return {

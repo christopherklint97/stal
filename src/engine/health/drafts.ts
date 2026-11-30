@@ -9,15 +9,22 @@ import { tr } from "../text.ts";
 import type { Rung } from "./ladders.ts";
 import { PATTERNS } from "./ladders.ts";
 import {
+	conservativeMode,
 	EQUIPMENT,
 	type EquipmentItem,
 	type HealthMode,
 	type HealthProfile,
+	isPregnant,
 	MINUTE_BUCKETS,
 	type MinuteBucket,
 	type Modality,
 } from "./profile.ts";
-import { ACTIVITY_KINDS, type ActivityKind, type QueueItem } from "./week.ts";
+import {
+	ACTIVITY_KINDS,
+	type ActivityKind,
+	DEFAULT_INTENSITY,
+	type QueueItem,
+} from "./week.ts";
 
 export type HealthDraftPayload =
 	| { kind: "health_swap"; slot: string; toExerciseId: string }
@@ -383,12 +390,16 @@ export function validateHealthDraft(
 			});
 			return done();
 		}
-		if (payload.modality === "stairs" && ctx.mode === "pregnancy") {
+		// Light, pregnancy and early postpartum keep cardio at a talking pace: nothing vigorous.
+		if (
+			DEFAULT_INTENSITY[payload.modality] === "vigorous" &&
+			(conservativeMode(ctx.mode) || isPregnant(ctx.profile))
+		) {
 			violations.push({
 				code: "mode_limit",
 				message: tr({
-					en: "During pregnancy the plan keeps cardio at a talking pace; stair sessions aren't planned.",
-					sv: "Under graviditeten håller planen konditionen i pratfart; trappass planeras inte.",
+					en: "For now the plan keeps cardio at a talking pace, so stair and other hard sessions aren't planned.",
+					sv: "Just nu håller planen konditionen i pratfart, så trappass och andra tunga pass planeras inte.",
 				}),
 			});
 			return done();

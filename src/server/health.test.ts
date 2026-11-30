@@ -332,6 +332,36 @@ describe("the week", () => {
 		expect(h?.nextUp).toBeNull();
 	});
 
+	test("a partly answered screen: an urgent yes still pauses the plan, and the regions stay", async () => {
+		const u = createTestUser();
+		const res = await call(u, "PUT", "/api/goal", {
+			goal: "health",
+			health: answers({
+				screen: {
+					answers: {
+						heart: false,
+						chest_pain: true,
+						dizziness: false,
+						chronic: false,
+						medication: false,
+						joint: true,
+						supervised: null,
+					},
+					cleared: null,
+					assessed: false,
+					regions: ["knee"],
+					at: 0,
+				},
+			}),
+		});
+		expect(res.status).toBe(200);
+		const p = asUser(u, () => goalOf().health);
+		expect(p?.screen.answers?.chest_pain).toBe(true);
+		expect(p?.screen.answers?.supervised).toBeNull();
+		expect(p?.screen.regions).toEqual(["knee"]);
+		expect(asUser(u, () => healthToday(MON))?.mode).toBe("blocked");
+	});
+
 	test("a low check-in offers the short, easy version first; ill means rest", () => {
 		const u = createTestUser();
 		asUser(u, () => saveGoal({ goal: "health", health: answers() }, MON));
