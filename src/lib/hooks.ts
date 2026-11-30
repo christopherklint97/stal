@@ -1,10 +1,12 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
+import { asReadiness, type DailyCheckin } from "#/engine/health/checkin.ts";
+import type { SessionPlan } from "#/engine/health/session.ts";
 import type { Checkin } from "#/engine/readiness.ts";
 import { api } from "./api.ts";
 import type { ExerciseSummary, RoutineDto } from "./api-types.ts";
 import { commit, flush, getState, useApp, workoutCtx } from "./app-store.ts";
-import { readinessOf, startSession } from "./workout.ts";
+import { readinessOf, startPlanned, startSession } from "./workout.ts";
 
 export function useExerciseMap(): Map<string, ExerciseSummary> {
 	const list = useApp((s) => s.boot?.exercises);
@@ -38,6 +40,34 @@ export function useStartWorkout() {
 				checkin,
 			}),
 		);
+		await navigate({ to: "/workout" });
+	};
+}
+
+/** Start a Health & energy session from the week queue and open the logger. Works offline. */
+export function useStartPlanned() {
+	const navigate = useNavigate();
+	return async (from: {
+		plan: SessionPlan;
+		title: string;
+		planItem: string;
+		checkin: DailyCheckin | null;
+	}) => {
+		if (!getState().active) {
+			const step = startPlanned(
+				{
+					now: Date.now(),
+					tz: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+				},
+				{
+					plan: from.plan,
+					title: from.title,
+					planItem: from.planItem,
+					checkin: from.checkin ? asReadiness(from.checkin) : null,
+				},
+			);
+			await commit(step);
+		}
 		await navigate({ to: "/workout" });
 	};
 }
