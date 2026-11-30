@@ -15,6 +15,7 @@
 //
 // The gate never diagnoses. Its texts describe the pattern and the action (02 §7.3).
 import type { Region } from "../red-flags.ts";
+import { tr } from "../text.ts";
 
 export type Gate = "green" | "amber" | "red";
 
@@ -169,3 +170,10 @@ export function regionOfArea(area: PainArea | null): Region | null {
  */
 export const PHYSIO_MESSAGE =
 	"Two runs in four weeks ended in pain that stopped the plan. That pattern is worth having a physiotherapist look at; it can have many causes and I can't assess it. Until then the plan keeps runs short and easy, and won't add volume.";
+
+/** PHYSIO_MESSAGE in the current language. */
+export const physioMessage = () =>
+	tr({
+		en: PHYSIO_MESSAGE,
+		sv: "Två löppass på fyra veckor slutade med smärta som stoppade planen. Det mönstret är värt att låta en fysioterapeut titta på; det kan ha många orsaker och jag kan inte bedöma det. Till dess håller planen löppassen korta och lugna och ökar inte volymen.",
+	});

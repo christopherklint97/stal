@@ -26,6 +26,7 @@ import {
 } from "./readiness.ts";
 import type { GymSettings, LoadType } from "./settings.ts";
 import { DEFAULT_RIR, MAX_JUMP, suggestLoad } from "./suggest.ts";
+import { num, tr } from "./text.ts";
 import type { Point } from "./trend.ts";
 
 export type Progression =
@@ -188,42 +189,84 @@ export type PrescribeInput = {
 	settings: GymSettings;
 };
 
-const kgText = (n: number) => `${Number(n.toFixed(2))}`;
-const rirText = (r: number | null) => (r == null ? "" : ` at RIR ${r}`);
+const kgText = (n: number) => num(Number(n.toFixed(2)));
+const rirText = (r: number | null) =>
+	r == null ? "" : tr({ en: ` at RIR ${r}`, sv: ` på RIR ${num(r)}` });
 
-/** The reason as the short English line the logger and the coach show. */
+/** The reason as the short line the logger and the coach show. */
 export function reasonText(r: Reason): string {
 	switch (r.code) {
 		case "planned_load":
-			return "Load fixed in the routine";
+			return tr({
+				en: "Load fixed in the routine",
+				sv: "Vikten är låst i rutinen",
+			});
 		case "ramp":
 			return r.e1rm != null
-				? `Ramp-in: ${r.reps} reps at RIR ${r.rir} from e1RM ${kgText(r.e1rm)} kg`
-				: `Ramp-in: pick a weight for ${r.reps} reps at RIR ${r.rir}`;
+				? tr({
+						en: `Ramp-in: ${r.reps} reps at RIR ${r.rir} from e1RM ${kgText(r.e1rm)} kg`,
+						sv: `Upptrappning: ${r.reps} reps på RIR ${num(r.rir)} utifrån e1RM ${kgText(r.e1rm)} kg`,
+					})
+				: tr({
+						en: `Ramp-in: pick a weight for ${r.reps} reps at RIR ${r.rir}`,
+						sv: `Upptrappning: välj en vikt för ${r.reps} reps på RIR ${num(r.rir)}`,
+					});
 		case "calibrate":
-			return `First time: pick a weight for ${r.reps} reps at RIR ${r.rir}`;
+			return tr({
+				en: `First time: pick a weight for ${r.reps} reps at RIR ${r.rir}`,
+				sv: `Första gången: välj en vikt för ${r.reps} reps på RIR ${num(r.rir)}`,
+			});
 		case "from_e1rm":
-			return `${r.reps} reps at RIR ${r.rir} from e1RM ${kgText(r.e1rm)} kg`;
+			return tr({
+				en: `${r.reps} reps at RIR ${r.rir} from e1RM ${kgText(r.e1rm)} kg`,
+				sv: `${r.reps} reps på RIR ${num(r.rir)} utifrån e1RM ${kgText(r.e1rm)} kg`,
+			});
 		case "lp_add":
-			return `+${kgText(r.addKg)} kg: hit ${r.sets}×${r.reps}${rirText(r.rir)}`;
-		case "lp_repeat":
-			return `Same weight: ${r.short} ${r.short === 1 ? "rep" : "reps"} short last time (stall ${r.stalls} of ${LP_MAX_STALLS})`;
-		case "lp_to_rpe":
-			return `${r.stalls} stalls: now a top set of ${r.reps} at RIR ${r.rir}, then back-offs −10 %`;
-		case "rpe_top":
-			return `Top set ${r.reps} at RIR ${r.rir} from e1RM ${kgText(r.e1rm)} kg; back-offs −10 %`;
 		case "dp_add_load":
-			return `+${kgText(r.addKg)} kg: hit ${r.sets}×${r.reps}${rirText(r.rir)}`;
+			return tr({
+				en: `+${kgText(r.addKg)} kg: hit ${r.sets}×${r.reps}${rirText(r.rir)}`,
+				sv: `+${kgText(r.addKg)} kg: klarade ${r.sets}×${r.reps}${rirText(r.rir)}`,
+			});
+		case "lp_repeat":
+			return tr({
+				en: `Same weight: ${r.short} ${r.short === 1 ? "rep" : "reps"} short last time (stall ${r.stalls} of ${LP_MAX_STALLS})`,
+				sv: `Samma vikt: ${r.short} ${r.short === 1 ? "rep" : "reps"} kvar till målet förra gången (stopp ${r.stalls} av ${LP_MAX_STALLS})`,
+			});
+		case "lp_to_rpe":
+			return tr({
+				en: `${r.stalls} stalls: now a top set of ${r.reps} at RIR ${r.rir}, then back-offs −10 %`,
+				sv: `${r.stalls} stopp: nu ett toppset på ${r.reps} på RIR ${num(r.rir)}, sedan back-off-set −10 %`,
+			});
+		case "rpe_top":
+			return tr({
+				en: `Top set ${r.reps} at RIR ${r.rir} from e1RM ${kgText(r.e1rm)} kg; back-offs −10 %`,
+				sv: `Toppset ${r.reps} på RIR ${num(r.rir)} utifrån e1RM ${kgText(r.e1rm)} kg; back-off-set −10 %`,
+			});
 		case "dp_add_reps":
-			return `Same weight, one more rep: aim for ${r.reps.join(", ")}`;
+			return tr({
+				en: `Same weight, one more rep: aim for ${r.reps.join(", ")}`,
+				sv: `Samma vikt, en rep till: sikta på ${r.reps.join(", ")}`,
+			});
 		case "dp_hold":
-			return `Same weight: ${r.dropped} fewer reps than the time before`;
+			return tr({
+				en: `Same weight: ${r.dropped} fewer reps than the time before`,
+				sv: `Samma vikt: ${r.dropped} färre reps än gången innan`,
+			});
 		case "deload":
 			return r.kind === "reactive"
-				? "Deload (signals agreed): half the sets, 95 % load, RIR 3+"
-				: "Planned deload: half the sets, 95 % load, RIR 3+";
+				? tr({
+						en: "Deload (signals agreed): half the sets, 95 % load, RIR 3+",
+						sv: "Deload (signalerna är överens): halva seten, 95 % vikt, RIR 3+",
+					})
+				: tr({
+						en: "Planned deload: half the sets, 95 % load, RIR 3+",
+						sv: "Planerad deload: halva seten, 95 % vikt, RIR 3+",
+					});
 		case "bodyweight":
-			return `Bodyweight: aim for ${r.reps.join(", ")}`;
+			return tr({
+				en: `Bodyweight: aim for ${r.reps.join(", ")}`,
+				sv: `Kroppsvikt: sikta på ${r.reps.join(", ")}`,
+			});
 	}
 }
 
@@ -258,8 +301,11 @@ function finish(
 	let text = reasonText(reason);
 	if (readiness)
 		text += readiness.setsCut
-			? " · low readiness: −1 set, −5 %"
-			: " · low readiness: −5 %";
+			? tr({
+					en: " · low readiness: −1 set, −5 %",
+					sv: " · låg dagsform: −1 set, −5 %",
+				})
+			: tr({ en: " · low readiness: −5 %", sv: " · låg dagsform: −5 %" });
 	return { mode, sets: out, reason, readiness, text };
 }
 

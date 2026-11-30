@@ -11,6 +11,7 @@
 // - One run per day at most; a run that doesn't fit the rest of the week is dropped, never
 //   doubled up (completion-based, like the lifting plan).
 // Soft (warn only): a heavy leg day within 48 h after a long run; a long run on a lifting day.
+import { tr } from "../text.ts";
 import { weekday } from "./days.ts";
 import type { RunType } from "./plan.ts";
 
@@ -87,7 +88,17 @@ const NAMES = [
 	"Saturday",
 	"Sunday",
 ];
-const dayName = (d: number) => NAMES[weekday(d)];
+const NAMES_SV = [
+	"måndag",
+	"tisdag",
+	"onsdag",
+	"torsdag",
+	"fredag",
+	"lördag",
+	"söndag",
+];
+const dayName = (d: number) =>
+	tr({ en: NAMES[weekday(d)], sv: NAMES_SV[weekday(d)] });
 
 /** Every rule broken by a placement (runs with a day only). */
 export function collisions(input: {
@@ -106,14 +117,19 @@ export function collisions(input: {
 	const runsOn = (d: number) => placed.filter((r) => r.day === d);
 	for (const r of placed) {
 		const hard = isHardRun(r.type);
-		const label = r.type === "long" ? "Long run" : "Hard run";
+		const long = r.type === "long";
+		const label = long ? "Long run" : "Hard run";
+		const labelSv = long ? "Långpass" : "Hårt pass";
 		if (hard && heavyOn(r.day + 1))
 			out.push({
 				code: "hard_before_heavy",
 				severity: "hard",
 				day: r.day,
 				runKey: r.key,
-				text: `${label} on ${dayName(r.day)} is the day before a heavy leg session. Keep the 24 h before squats or deadlifts free of long or hard runs.`,
+				text: tr({
+					en: `${label} on ${dayName(r.day)} is the day before a heavy leg session. Keep the 24 h before squats or deadlifts free of long or hard runs.`,
+					sv: `${labelSv} på ${dayName(r.day)} ligger dagen före ett tungt benpass. Håll dygnet före knäböj eller marklyft fritt från långa eller hårda löppass.`,
+				}),
 			});
 		if (hard && heavyOn(r.day))
 			out.push({
@@ -121,7 +137,10 @@ export function collisions(input: {
 				severity: "hard",
 				day: r.day,
 				runKey: r.key,
-				text: `${label} on the same day as a heavy leg session (${dayName(r.day)}). Move one of them.`,
+				text: tr({
+					en: `${label} on the same day as a heavy leg session (${dayName(r.day)}). Move one of them.`,
+					sv: `${labelSv} samma dag som ett tungt benpass (${dayName(r.day)}). Flytta ett av dem.`,
+				}),
 			});
 		if (r.type === "long" && !heavyOn(r.day + 1) && heavyOn(r.day + 2))
 			out.push({
@@ -129,7 +148,10 @@ export function collisions(input: {
 				severity: "soft",
 				day: r.day,
 				runKey: r.key,
-				text: `Heavy leg session within 48 h after the long run. Legs may feel flat on ${dayName(r.day + 2)}.`,
+				text: tr({
+					en: `Heavy leg session within 48 h after the long run. Legs may feel flat on ${dayName(r.day + 2)}.`,
+					sv: `Tungt benpass inom 48 h efter långpasset. Benen kan kännas tunga på ${dayName(r.day + 2)}.`,
+				}),
 			});
 		if (r.type === "long" && liftsOn(r.day).length && !heavyOn(r.day))
 			out.push({
@@ -137,7 +159,10 @@ export function collisions(input: {
 				severity: "soft",
 				day: r.day,
 				runKey: r.key,
-				text: `Long run on a lifting day (${dayName(r.day)}): lift first and keep the session short.`,
+				text: tr({
+					en: `Long run on a lifting day (${dayName(r.day)}): lift first and keep the session short.`,
+					sv: `Långpass på en styrkedag (${dayName(r.day)}): lyft först och håll styrkepasset kort.`,
+				}),
 			});
 		const next = runsOn(r.day + 1);
 		for (const n of next) {
@@ -147,7 +172,10 @@ export function collisions(input: {
 					severity: "hard",
 					day: n.day,
 					runKey: n.key,
-					text: `Two hard runs on back-to-back days (${dayName(r.day)} and ${dayName(n.day)}).`,
+					text: tr({
+						en: `Two hard runs on back-to-back days (${dayName(r.day)} and ${dayName(n.day)}).`,
+						sv: `Två hårda löppass två dagar i rad (${dayName(r.day)} och ${dayName(n.day)}).`,
+					}),
 				});
 			else if (!input.consecutiveOk && !(r.done && n.done))
 				out.push({
@@ -155,7 +183,10 @@ export function collisions(input: {
 					severity: "hard",
 					day: n.day,
 					runKey: n.key,
-					text: `Runs on back-to-back days (${dayName(r.day)} and ${dayName(n.day)}). For now, leave a day between runs.`,
+					text: tr({
+						en: `Runs on back-to-back days (${dayName(r.day)} and ${dayName(n.day)}). For now, leave a day between runs.`,
+						sv: `Löpning två dagar i rad (${dayName(r.day)} och ${dayName(n.day)}). Ha en dag mellan löppassen tills vidare.`,
+					}),
 				});
 		}
 	}
@@ -167,7 +198,10 @@ export function collisions(input: {
 				severity: "hard",
 				day: d,
 				runKey: rs.find((r) => !r.done)?.key ?? null,
-				text: `Two runs on ${dayName(d)}. A missed run is skipped, never doubled up.`,
+				text: tr({
+					en: `Two runs on ${dayName(d)}. A missed run is skipped, never doubled up.`,
+					sv: `Två löppass på ${dayName(d)}. Ett missat pass hoppas över, det dubblas aldrig.`,
+				}),
 			});
 	}
 	let rest = false;
@@ -179,7 +213,10 @@ export function collisions(input: {
 			severity: "hard",
 			day: input.week + 6,
 			runKey: null,
-			text: "No day off this week. Keep at least one day without lifting or running.",
+			text: tr({
+				en: "No day off this week. Keep at least one day without lifting or running.",
+				sv: "Ingen vilodag den här veckan. Ha minst en dag utan både styrka och löpning.",
+			}),
 		});
 	return out;
 }
