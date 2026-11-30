@@ -339,7 +339,7 @@ describe("library, routines, programme, settings, export", () => {
 			barKg: 15,
 			plates: [{ kg: 20, pairs: 4 }],
 			warmups: false,
-			dumbbellStepKg: 2,
+			dumbbellStepKg: 2.5,
 		});
 		await call("PUT", "/api/settings", {});
 	});
