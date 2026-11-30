@@ -1,0 +1,558 @@
+// Next-session prescriptions from logged performance (02 §1.1, engine spec §8.2). Runs on the
+// phone at session start (offline) and on the server (bootstrap, coach tools), from the same
+// code so both agree. Every prescription carries a short reason the logger shows next to the
+// ghost values, e.g. "+2.5 kg: hit 3×8 at RIR 2".
+//
+// Modes:
+// - ramp:      comeback ramp-in weeks; e1RM-based loads at RPE 6–7 (src/engine/comeback.ts).
+// - lp:        linear progression on main lifts after the ramp. Add load each exposure while
+//              every set hits its reps and the top set is ≤ RPE 8.5; after 2 stalls switch to
+//              rpe (02 §1.1 recommended defaults; ACSM 2009 / NSCA [W]).
+// - rpe:       a top set at target reps @ RIR from the smoothed e1RM, then back-off sets at −10 %
+//              (Helms et al. 2018 pattern [M]; back-off % is a coaching model [W]; §8.2).
+// - double:    hypertrophy and accessories: raise reps to the top of the range, then add load and
+//              drop to the bottom (Plotkin et al. 2022 [M]; the rule itself is a coaching model
+//              [W]; §8.2 DOUBLE).
+// - deload:    half the sets, ~95 % load, RIR ≥ 3 (02 §2.4 volume deload, §8.4 DELOAD_FORMATS).
+// - calibrate: no history and no baseline: find a weight at the target effort.
+
+import type { Role } from "./comeback.ts";
+import { e1rmOfSet, rirOf, round1, smoothedE1rm } from "./e1rm.ts";
+import { loadStep, roundLoad } from "./plates.ts";
+import {
+	READINESS_LOAD_FACTOR,
+	READINESS_MAX_SET_CUT,
+	type ReadinessLevel,
+} from "./readiness.ts";
+import type { GymSettings, LoadType } from "./settings.ts";
+import { DEFAULT_RIR, MAX_JUMP, suggestLoad } from "./suggest.ts";
+import type { Point } from "./trend.ts";
+
+export type Progression =
+	| "ramp"
+	| "lp"
+	| "rpe"
+	| "double"
+	| "deload"
+	| "calibrate";
+
+export type ExposureSet = {
+	setType: string;
+	kg: number | null;
+	reps: number | null;
+	rir: number | null;
+	targetReps: number | null;
+	targetKg: number | null;
+};
+
+/** One session's work on one exercise (completed sets only), with what was planned. */
+export type Exposure = {
+	sessionId: string;
+	at: number;
+	mode: Progression | null;
+	targetSets: number | null;
+	repMin: number | null;
+	repMax: number | null;
+	targetRir: number | null;
+	sets: ExposureSet[];
+};
+
+/** Per exercise: LP stalls so far and the recent exposures (oldest first). */
+export type LiftState = { stalls: number; exposures: Exposure[] };
+
+/** Exposures kept per exercise: 6 weeks at 2–3×/week covers the plateau window. */
+export const KEEP_EXPOSURES = 16;
+/** 02 §1.1: after 2 stalls on a lift, switch it to RPE/e1RM mode. */
+export const LP_MAX_STALLS = 2;
+/** 02 §1.1: add load while the top set is ≤ RPE 8.5, i.e. ≥ 1.5 reps in reserve. */
+export const LP_MIN_TOP_RIR = 1.5;
+/** 02 §1.1: e.g. +2.5 kg upper, +5 kg lower per exposure. */
+export const LP_INCREMENT = { upper: 2.5, lower: 5 } as const;
+/** 02 §1.1: back-off sets at −8 to −12 % of the top set; −10 % as in §8.2. */
+export const BACKOFF_FACTOR = 0.9;
+/** §8.2 DOUBLE: load step is the larger of the equipment step and 2.5 % of the load. */
+export const DP_MIN_PCT = 0.025;
+/** 02 §2.4 volume deload. */
+export const DELOAD_SETS = 0.5;
+export const DELOAD_LOAD = 0.95;
+export const DELOAD_MIN_RIR = 3;
+
+export const emptyLiftState = (): LiftState => ({ stalls: 0, exposures: [] });
+
+export const working = (e: Exposure) =>
+	e.sets.filter((s) => s.setType !== "warmup" && s.reps != null);
+
+/** Lowest logged reps in reserve among the working sets (the hardest set), if any. */
+export function hardestRir(sets: readonly ExposureSet[]): number | null {
+	const rirs = sets.map((s) => s.rir).filter((r): r is number => r != null);
+	return rirs.length ? Math.min(...rirs) : null;
+}
+
+/** LP target met: every planned set done at its reps, top set not harder than RPE 8.5. */
+export function lpMet(e: Exposure): boolean {
+	const work = working(e);
+	if (work.length === 0 || work.length < (e.targetSets ?? 1)) return false;
+	const repsOk = work.every(
+		(s) => (s.reps ?? 0) >= (s.targetReps ?? e.repMax ?? 0),
+	);
+	const rir = hardestRir(work);
+	return repsOk && (rir == null || rir >= LP_MIN_TOP_RIR);
+}
+
+/** Fold one more exposure into the state (server replays all; the phone adds one on finish). */
+export function advanceLiftState(state: LiftState, e: Exposure): LiftState {
+	if (working(e).length === 0) return state;
+	const stalls = e.mode === "lp" && !lpMet(e) ? state.stalls + 1 : state.stalls;
+	return {
+		stalls,
+		exposures: [...state.exposures, e]
+			.sort((a, b) => a.at - b.at)
+			.slice(-KEEP_EXPOSURES),
+	};
+}
+
+/** Session-best e1RM per exposure (warm-ups never count). */
+export function e1rmPoints(state: LiftState | undefined): Point[] {
+	return (state?.exposures ?? []).flatMap((e) => {
+		const best = working(e).reduce<number | null>((m, s) => {
+			const v = e1rmOfSet({ weightKg: s.kg, reps: s.reps, rir: s.rir });
+			return v == null ? m : Math.max(m ?? 0, v);
+		}, null);
+		return best == null ? [] : [{ at: e.at, e1rm: round1(best) }];
+	});
+}
+
+export type Reason =
+	| { code: "planned_load" }
+	| { code: "ramp"; e1rm: number | null; reps: number; rir: number }
+	| { code: "calibrate"; reps: number; rir: number }
+	| { code: "from_e1rm"; e1rm: number; reps: number; rir: number }
+	| {
+			code: "lp_add";
+			addKg: number;
+			sets: number;
+			reps: number;
+			rir: number | null;
+	  }
+	| { code: "lp_repeat"; short: number; stalls: number }
+	| {
+			code: "lp_to_rpe";
+			stalls: number;
+			e1rm: number;
+			reps: number;
+			rir: number;
+	  }
+	| { code: "rpe_top"; e1rm: number; reps: number; rir: number }
+	| {
+			code: "dp_add_load";
+			addKg: number;
+			sets: number;
+			reps: number;
+			rir: number | null;
+	  }
+	| { code: "dp_add_reps"; reps: number[] }
+	| { code: "dp_hold"; dropped: number }
+	| { code: "deload"; kind: "planned" | "reactive" }
+	| { code: "bodyweight"; reps: number[] };
+
+export type Prescription = {
+	mode: Progression;
+	/** Ghost values per working set, in order. */
+	sets: { kg: number | null; reps: number }[];
+	reason: Reason;
+	/** Readiness trimmed this prescription (−1 set and/or −5 % load). */
+	readiness: { setsCut: number; loadFactor: number } | null;
+	text: string;
+};
+
+export type PrescribeInput = {
+	plan: {
+		sets: number;
+		repMin: number;
+		repMax: number;
+		targetRir: number | null;
+		targetLoadKg: number | null;
+		role: Role;
+	};
+	loadType: LoadType;
+	/** Lower-body lift: bigger LP steps (02 §1.1). */
+	lowerBody: boolean;
+	/** Programme phase of the week; null for a plain routine (treated like a build week). */
+	phase: "ramp_in" | "build" | "deload" | null;
+	/** A reactive deload this week: the plan's sets are not halved yet. */
+	reactiveDeload?: boolean;
+	loadMultiplier?: number;
+	state: LiftState | undefined;
+	baselineE1rm: number | null;
+	readiness?: ReadinessLevel | null;
+	settings: GymSettings;
+};
+
+const kgText = (n: number) => `${Number(n.toFixed(2))}`;
+const rirText = (r: number | null) => (r == null ? "" : ` at RIR ${r}`);
+
+/** The reason as the short English line the logger and the coach show. */
+export function reasonText(r: Reason): string {
+	switch (r.code) {
+		case "planned_load":
+			return "Load fixed in the routine";
+		case "ramp":
+			return r.e1rm != null
+				? `Ramp-in: ${r.reps} reps at RIR ${r.rir} from e1RM ${kgText(r.e1rm)} kg`
+				: `Ramp-in: pick a weight for ${r.reps} reps at RIR ${r.rir}`;
+		case "calibrate":
+			return `First time: pick a weight for ${r.reps} reps at RIR ${r.rir}`;
+		case "from_e1rm":
+			return `${r.reps} reps at RIR ${r.rir} from e1RM ${kgText(r.e1rm)} kg`;
+		case "lp_add":
+			return `+${kgText(r.addKg)} kg: hit ${r.sets}×${r.reps}${rirText(r.rir)}`;
+		case "lp_repeat":
+			return `Same weight: ${r.short} ${r.short === 1 ? "rep" : "reps"} short last time (stall ${r.stalls} of ${LP_MAX_STALLS})`;
+		case "lp_to_rpe":
+			return `${r.stalls} stalls: now a top set of ${r.reps} at RIR ${r.rir}, then back-offs −10 %`;
+		case "rpe_top":
+			return `Top set ${r.reps} at RIR ${r.rir} from e1RM ${kgText(r.e1rm)} kg; back-offs −10 %`;
+		case "dp_add_load":
+			return `+${kgText(r.addKg)} kg: hit ${r.sets}×${r.reps}${rirText(r.rir)}`;
+		case "dp_add_reps":
+			return `Same weight, one more rep: aim for ${r.reps.join(", ")}`;
+		case "dp_hold":
+			return `Same weight: ${r.dropped} fewer reps than the time before`;
+		case "deload":
+			return r.kind === "reactive"
+				? "Deload (signals agreed): half the sets, 95 % load, RIR 3+"
+				: "Planned deload: half the sets, 95 % load, RIR 3+";
+		case "bodyweight":
+			return `Bodyweight: aim for ${r.reps.join(", ")}`;
+	}
+}
+
+function finish(
+	input: PrescribeInput,
+	mode: Progression,
+	sets: { kg: number | null; reps: number }[],
+	reason: Reason,
+): Prescription {
+	let out = sets;
+	let readiness: Prescription["readiness"] = null;
+	// Readiness may only take away: at most one set and 5 % load, rounded down (§8.2).
+	if (input.readiness === "low" && mode !== "deload") {
+		const setsCut = out.length > 1 ? READINESS_MAX_SET_CUT : 0;
+		out = out.slice(0, out.length - setsCut).map((s) => ({
+			...s,
+			kg:
+				s.kg == null
+					? null
+					: Math.min(
+							s.kg,
+							roundLoad(
+								s.kg * READINESS_LOAD_FACTOR,
+								input.loadType,
+								input.settings,
+								"down",
+							),
+						),
+		}));
+		readiness = { setsCut, loadFactor: READINESS_LOAD_FACTOR };
+	}
+	let text = reasonText(reason);
+	if (readiness)
+		text += readiness.setsCut
+			? " · low readiness: −1 set, −5 %"
+			: " · low readiness: −5 %";
+	return { mode, sets: out, reason, readiness, text };
+}
+
+const repeat = (n: number, kg: number | null, reps: number) =>
+	Array.from({ length: Math.max(1, n) }, () => ({ kg, reps }));
+
+/** Last exposure that wasn't a deload, preferably with the same rep range. */
+function lastComparable(
+	state: LiftState | undefined,
+	repMin: number,
+	repMax: number,
+): Exposure | null {
+	const xs = (state?.exposures ?? []).filter(
+		(e) => e.mode !== "deload" && working(e).length > 0,
+	);
+	const same = xs.filter((e) => e.repMin === repMin && e.repMax === repMax);
+	return same.at(-1) ?? xs.at(-1) ?? null;
+}
+
+const topKg = (e: Exposure) =>
+	working(e).reduce<number | null>(
+		(m, s) => (s.kg == null ? m : Math.max(m ?? 0, s.kg)),
+		null,
+	);
+
+/** Round up to the next load the equipment can make, strictly above `from`. */
+function stepUp(
+	from: number,
+	add: number,
+	type: LoadType,
+	settings: GymSettings,
+): number {
+	const target = roundLoad(from + add, type, settings, "nearest");
+	return target > from + 1e-9
+		? target
+		: roundLoad(from + loadStep(type, settings), type, settings, "nearest");
+}
+
+function e1rmBased(
+	input: PrescribeInput,
+	reps: number,
+	rir: number,
+	multiplier = 1,
+): { kg: number | null; e1rm: number | null } {
+	const history = e1rmPoints(input.state).map((p) => p.e1rm);
+	const last = lastComparable(
+		input.state,
+		input.plan.repMin,
+		input.plan.repMax,
+	);
+	const s = suggestLoad(
+		{
+			repMax: reps,
+			targetRir: rir,
+			loadType: input.loadType,
+			historyE1rms: history,
+			lastTopKg: last ? topKg(last) : null,
+			baselineE1rm: input.baselineE1rm,
+			loadMultiplier: multiplier,
+		},
+		input.settings,
+	);
+	return {
+		kg: s.weightKg,
+		e1rm: smoothedE1rm(history) ?? input.baselineE1rm,
+	};
+}
+
+export function prescribe(input: PrescribeInput): Prescription {
+	const { plan, settings, loadType } = input;
+	const rir = plan.targetRir ?? DEFAULT_RIR;
+	const deload =
+		input.phase === "deload"
+			? "planned"
+			: input.reactiveDeload
+				? "reactive"
+				: null;
+
+	if (plan.targetLoadKg != null)
+		return finish(
+			input,
+			"lp",
+			repeat(plan.sets, plan.targetLoadKg, plan.repMax),
+			{
+				code: "planned_load",
+			},
+		);
+
+	if (deload) {
+		// Planned deload weeks are already halved in the plan; a reactive one halves here.
+		const sets =
+			deload === "reactive"
+				? Math.max(1, Math.round(plan.sets * DELOAD_SETS))
+				: plan.sets;
+		const last = lastComparable(input.state, plan.repMin, plan.repMax);
+		const lastTop = last ? topKg(last) : null;
+		const kg =
+			loadType === "bodyweight"
+				? null
+				: lastTop != null
+					? roundLoad(lastTop * DELOAD_LOAD, loadType, settings, "down")
+					: e1rmBased(
+							input,
+							plan.repMax,
+							Math.max(rir, DELOAD_MIN_RIR),
+							DELOAD_LOAD,
+						).kg;
+		return finish(input, "deload", repeat(sets, kg, plan.repMax), {
+			code: "deload",
+			kind: deload,
+		});
+	}
+
+	if (input.phase === "ramp_in") {
+		const { kg, e1rm } = e1rmBased(
+			input,
+			plan.repMax,
+			rir,
+			input.loadMultiplier ?? 1,
+		);
+		return finish(input, "ramp", repeat(plan.sets, kg, plan.repMax), {
+			code: "ramp",
+			e1rm: kg == null ? null : e1rm,
+			reps: plan.repMax,
+			rir,
+		});
+	}
+
+	if (loadType === "bodyweight") return bodyweight(input);
+	if (plan.role === "main") return mainLift(input, rir);
+	return doubleProgression(input, rir);
+}
+
+function bodyweight(input: PrescribeInput): Prescription {
+	const { plan } = input;
+	const last = lastComparable(input.state, plan.repMin, plan.repMax);
+	const prev = last ? working(last) : [];
+	const reps = Array.from({ length: plan.sets }, (_, i) => {
+		const r = prev[Math.min(i, prev.length - 1)]?.reps;
+		return r == null ? plan.repMax : Math.min(plan.repMax, r + 1);
+	});
+	return finish(
+		input,
+		"double",
+		reps.map((r) => ({ kg: null, reps: r })),
+		{ code: "bodyweight", reps },
+	);
+}
+
+function mainLift(input: PrescribeInput, rir: number): Prescription {
+	const { plan, settings, loadType } = input;
+	const state = input.state ?? emptyLiftState();
+	const last = lastComparable(state, plan.repMin, plan.repMax);
+
+	if (state.stalls >= LP_MAX_STALLS) {
+		// RPE mode: top set at the bottom of the range, back-offs −10 % (§8.2 "RPE").
+		const top = e1rmBased(input, plan.repMin, rir);
+		if (top.kg == null || top.e1rm == null) return calibrate(input, rir);
+		const back = roundLoad(top.kg * BACKOFF_FACTOR, loadType, settings, "down");
+		const switching = last?.mode === "lp";
+		return finish(
+			input,
+			"rpe",
+			[
+				{ kg: top.kg, reps: plan.repMin },
+				...Array.from({ length: Math.max(0, plan.sets - 1) }, () => ({
+					kg: back,
+					reps: plan.repMin,
+				})),
+			],
+			switching
+				? {
+						code: "lp_to_rpe",
+						stalls: state.stalls,
+						e1rm: round1(top.e1rm),
+						reps: plan.repMin,
+						rir,
+					}
+				: { code: "rpe_top", e1rm: round1(top.e1rm), reps: plan.repMin, rir },
+		);
+	}
+
+	// Linear progression. The first exposure after the ramp (or after a role change) starts
+	// from the e1RM; later ones add a fixed step when the last one met its target.
+	if (last?.mode !== "lp") {
+		const { kg, e1rm } = e1rmBased(input, plan.repMax, rir);
+		if (kg == null || e1rm == null) return calibrate(input, rir);
+		return finish(input, "lp", repeat(plan.sets, kg, plan.repMax), {
+			code: "from_e1rm",
+			e1rm: round1(e1rm),
+			reps: plan.repMax,
+			rir,
+		});
+	}
+	const lastTop = topKg(last) ?? 0;
+	const work = working(last);
+	if (lpMet(last)) {
+		const step = input.lowerBody ? LP_INCREMENT.lower : LP_INCREMENT.upper;
+		const capped = Math.min(step, lastTop * MAX_JUMP);
+		const kg = stepUp(lastTop, Math.max(capped, 0), loadType, settings);
+		const reps = Math.min(...work.map((s) => s.reps ?? 0));
+		return finish(input, "lp", repeat(plan.sets, kg, plan.repMax), {
+			code: "lp_add",
+			addKg: round1(kg - lastTop),
+			sets: work.length,
+			reps,
+			rir: hardestRir(work),
+		});
+	}
+	const short = work.reduce(
+		(n, s) =>
+			n + Math.max(0, (s.targetReps ?? last.repMax ?? 0) - (s.reps ?? 0)),
+		0,
+	);
+	return finish(input, "lp", repeat(plan.sets, lastTop, plan.repMax), {
+		code: "lp_repeat",
+		short: Math.max(short, 0),
+		stalls: state.stalls,
+	});
+}
+
+function calibrate(input: PrescribeInput, rir: number): Prescription {
+	return finish(
+		input,
+		"calibrate",
+		repeat(input.plan.sets, null, input.plan.repMax),
+		{ code: "calibrate", reps: input.plan.repMax, rir },
+	);
+}
+
+function doubleProgression(input: PrescribeInput, rir: number): Prescription {
+	const { plan, settings, loadType } = input;
+	const lo = plan.repMin;
+	const hi = plan.repMax;
+	const exposures = (input.state?.exposures ?? []).filter(
+		(e) => e.mode !== "deload" && working(e).length > 0,
+	);
+	const last = lastComparable(input.state, lo, hi);
+	if (!last) {
+		const { kg, e1rm } = e1rmBased(input, hi, rir);
+		if (kg == null || e1rm == null) return calibrate(input, rir);
+		return finish(input, "double", repeat(plan.sets, kg, hi), {
+			code: "from_e1rm",
+			e1rm: round1(e1rm),
+			reps: hi,
+			rir,
+		});
+	}
+	const work = working(last);
+	const load = work[0]?.kg ?? topKg(last);
+	if (load == null) return calibrate(input, rir);
+	const hardest = hardestRir(work);
+	// §8.2: every set at the top of the range, effort no harder than one rep past the target.
+	if (
+		work.length >= Math.min(plan.sets, last.targetSets ?? plan.sets) &&
+		work.every((s) => (s.reps ?? 0) >= hi) &&
+		(hardest == null || hardest >= rir - 1)
+	) {
+		const add = Math.max(loadStep(loadType, settings), DP_MIN_PCT * load);
+		const kg = stepUp(load, add, loadType, settings);
+		return finish(input, "double", repeat(plan.sets, kg, lo), {
+			code: "dp_add_load",
+			addKg: round1(kg - load),
+			sets: work.length,
+			reps: hi,
+			rir: hardest,
+		});
+	}
+	// §8.2 DP_REGRESSION_FLAG: total reps fell by more than one per set → hold at the bottom.
+	const prev = exposures.filter((e) => e !== last).at(-1);
+	if (prev) {
+		const total = (e: Exposure) =>
+			working(e).reduce((n, s) => n + (s.reps ?? 0), 0);
+		const sameLoad = (working(prev)[0]?.kg ?? null) === load;
+		const dropped = total(prev) - total(last);
+		if (sameLoad && dropped > work.length)
+			return finish(input, "double", repeat(plan.sets, load, lo), {
+				code: "dp_hold",
+				dropped,
+			});
+	}
+	const reps = Array.from({ length: plan.sets }, (_, i) => {
+		const r = work[Math.min(i, work.length - 1)]?.reps ?? lo;
+		return Math.max(lo, Math.min(hi, r + 1));
+	});
+	return finish(
+		input,
+		"double",
+		reps.map((r) => ({ kg: load, reps: r })),
+		{ code: "dp_add_reps", reps },
+	);
+}
+
+/** Effort of a logged set as RIR (from RIR or RPE). */
+export const setRir = (s: { rir?: number | null; rpe?: number | null }) =>
+	rirOf(s);

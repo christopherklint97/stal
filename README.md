@@ -16,6 +16,17 @@ from a small home server (a Raspberry Pi 5 is plenty) and is reachable only over
 - **Comeback programme:** a deterministic generator for 3–6 days a week with a 2–3 week ramp-in
   at about half volume, conservative loads from recent lifts (or a calibration session), then
   volume rising towards 10–12 sets per muscle per week.
+- **Adaptive engine (deterministic):** double progression for accessories; linear progression
+  for the main lifts until two stalls, then an RPE top set with back-off sets. Each prescription
+  comes with a short reason ("+2.5 kg: hit 3×8 at RIR 2"). Weekly hard sets per muscle start at
+  10–12 and move by up to 2 a block within 8–20; blocks run 4–6 weeks and end in a deload. A
+  reactive deload is suggested only when at least two signals agree (flat e1RM, rep drop-off,
+  missed reps, low readiness). Plateaus come with fixes you review as drafts. A pre-workout
+  check-in (sleep, soreness, stress) can trim at most one set or 5 % load and never adds.
+- **AI coach (optional, OpenRouter):** chat about your own data through read tools that return
+  summaries; any plan change is a draft the engine validates against hard limits and you apply
+  or reject. Pain and warning signs are caught by a fixed check before any model call. Weekly
+  review on demand or on Sunday evenings, with a monthly spend cap.
 - **Your data:** JSON and CSV export, nightly SQLite backups.
 
 ## Stack
@@ -41,6 +52,19 @@ bun run test
 ```
 
 The exercise library is seeded from `vendor/free-exercise-db` on first start.
+
+The coach is off without `OPENROUTER_API_KEY`. For local work on the coach screens,
+`COACH_FIXTURES=1` swaps the model for scripted replies (ignored in production). Tests never
+call the network: the coach takes an injected transport, and `src/server/coach/eval.test.ts`
+runs the evaluation scenarios (plateau, overreaching, knee pain, a running day, a question about
+your own data) against scripted model turns.
+
+Screenshots at iPhone size, light and dark:
+
+```sh
+./scripts/shots.sh <out-dir>                                              # logging screens
+SHOTS_SCRIPT=scripts/shots-engine.ts COACH_FIXTURES=1 ./scripts/shots.sh <out-dir>  # engine and coach
+```
 
 ## Security
 

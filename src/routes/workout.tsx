@@ -8,6 +8,7 @@ import {
 	EmptyState,
 	Field,
 	inputClass,
+	Segmented,
 	Sheet,
 } from "#/components/ui.tsx";
 import { EntryCard } from "#/components/workout/entry-card.tsx";
@@ -15,6 +16,8 @@ import { EntryMenu } from "#/components/workout/entry-menu.tsx";
 import { ExercisePicker } from "#/components/workout/exercise-picker.tsx";
 import { SetMenu } from "#/components/workout/set-menu.tsx";
 import { WarmupSheet } from "#/components/workout/warmup-sheet.tsx";
+import type { Group } from "#/engine/comeback.ts";
+import { groupOf } from "#/engine/groups.ts";
 import { headline } from "#/engine/records.ts";
 import { useNow } from "#/hooks/use-now.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
@@ -75,6 +78,7 @@ function WorkoutPage() {
 		{ mode: "add" } | { mode: "swap"; entryId: string } | null
 	>(null);
 	const [finishing, setFinishing] = useState(false);
+	const [feedback, setFeedback] = useState<Feedback>({});
 
 	const entries = useMemo(
 		() => [...(active?.entries ?? [])].sort((a, b) => a.position - b.position),
@@ -101,6 +105,13 @@ function WorkoutPage() {
 		(s) => s.completedAt != null && s.setType !== "warmup",
 	);
 	const openSets = active.sets.filter((s) => s.completedAt == null).length;
+	const trainedGroups = [
+		...new Set(
+			doneSets
+				.map((x) => groupOf(exercises.get(x.exerciseId)?.primary ?? []))
+				.filter((g): g is Group => g != null),
+		),
+	];
 	const selectedSet = active.sets.find((s) => s.id === setMenu) ?? null;
 	const selectedEntry = active.entries.find((e) => e.id === entryMenu) ?? null;
 	const warmupEntry = active.entries.find((e) => e.id === warmupFor) ?? null;
@@ -280,6 +291,11 @@ function WorkoutPage() {
 				title={t.workout.finishTitle}
 			>
 				<div className="space-y-3">
+					<MuscleCheck
+						groups={trainedGroups}
+						value={feedback}
+						onChange={setFeedback}
+					/>
 					<p className="text-sm">
 						{format(t.workout.finishSummary, { n: doneSets.length })}
 						{openSets > 0 &&
@@ -294,9 +310,18 @@ function WorkoutPage() {
 							if (!s) return;
 							setFinishing(false);
 							void stopTimer({ cancelPush: true });
-							void commit(finishSession(s, Date.now())).then(() =>
-								navigate({ to: "/history/$id", params: { id: s.session.id } }),
-							);
+							const now = Date.now();
+							const fb = Object.keys(feedback).length
+								? updateSession(s, { muscleFeedback: feedback }, now)
+								: null;
+							void (fb ? commit(fb) : Promise.resolve())
+								.then(() => commit(finishSession(fb?.state ?? s, now)))
+								.then(() =>
+									navigate({
+										to: "/history/$id",
+										params: { id: s.session.id },
+									}),
+								);
 						}}
 					>
 						{t.workout.finishConfirm}
@@ -320,5 +345,58 @@ function WorkoutPage() {
 				</div>
 			</Sheet>
 		</>
+	);
+}
+
+type Feedback = Record<string, { soreness?: number; pump?: number }>;
+
+/** End-of-session soreness/pump check-in per trained group (0–3, optional). */
+function MuscleCheck({
+	groups,
+	value,
+	onChange,
+}: {
+	groups: Group[];
+	value: Feedback;
+	onChange: (v: Feedback) => void;
+}) {
+	const t = useT();
+	if (groups.length === 0) return null;
+	const scale = t.workout.scale.map((label, i) => ({ value: i, label }));
+	const pick = (g: Group, key: "soreness" | "pump", label: string) => (
+		<div className="flex items-center gap-2">
+			<span className="w-10 shrink-0 text-muted-foreground text-xs">
+				{label}
+			</span>
+			<div className="flex-1">
+				<Segmented
+					label={`${t.group[g]}: ${label}`}
+					value={value[g]?.[key] ?? -1}
+					options={scale}
+					onChange={(v) =>
+						onChange({ ...value, [g]: { ...value[g], [key]: v } })
+					}
+				/>
+			</div>
+		</div>
+	);
+	return (
+		<details className="rounded-xl border px-3 py-2">
+			<summary className="min-h-10 cursor-pointer py-2 font-semibold text-sm">
+				{t.workout.muscleCheck}
+			</summary>
+			<p className="mb-2 text-muted-foreground text-xs">
+				{t.workout.muscleCheckHelp}
+			</p>
+			<ul className="space-y-3 pb-1">
+				{groups.map((g) => (
+					<li key={g} className="space-y-1">
+						<p className="font-semibold text-sm">{t.group[g]}</p>
+						{pick(g, "soreness", t.workout.soreness)}
+						{pick(g, "pump", t.workout.pump)}
+					</li>
+				))}
+			</ul>
+		</details>
 	);
 }

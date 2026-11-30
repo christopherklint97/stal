@@ -1,5 +1,20 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { CheckCircle2, Circle, Dumbbell, Play, Sparkles } from "lucide-react";
+import {
+	BarChart3,
+	CheckCircle2,
+	ChevronRight,
+	Circle,
+	ClipboardCheck,
+	Dumbbell,
+	Play,
+	Sparkles,
+} from "lucide-react";
+import { useState } from "react";
+import {
+	DeloadBanner,
+	PlateauCard,
+	ReadinessSheet,
+} from "#/components/engine.tsx";
 import { PrescriptionText } from "#/components/exercise-line.tsx";
 import { SyncStatus } from "#/components/sync-status.tsx";
 import {
@@ -9,11 +24,13 @@ import {
 	EmptyState,
 	PageHeader,
 } from "#/components/ui.tsx";
+import type { Prescription } from "#/engine/progression.ts";
 import { useNow } from "#/hooks/use-now.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
-import type { ProgrammeDto } from "#/lib/api-types.ts";
+import type { Bootstrap, ProgrammeDto, RoutineDto } from "#/lib/api-types.ts";
 import { useApp } from "#/lib/app-store.ts";
 import { useExerciseMap, useStartWorkout } from "#/lib/hooks.ts";
+import { ctxFor, prescriptionFor } from "#/lib/workout.ts";
 
 export const Route = createFileRoute("/")({ component: Today });
 
@@ -24,6 +41,13 @@ function Today() {
 	const active = useApp((s) => s.active);
 	const start = useStartWorkout();
 	const now = useNow(30_000);
+	// Routine starts go through the readiness check-in first.
+	const [checkFor, setCheckFor] = useState<{
+		routine: RoutineDto;
+		title: string;
+	} | null>(null);
+	const begin = (routine: RoutineDto, title: string) =>
+		setCheckFor({ routine, title });
 
 	if (!ready) return null;
 	if (!boot)
@@ -67,11 +91,14 @@ function Today() {
 						</Link>
 					</Card>
 				)}
+				{boot.programme && <DeloadBanner deload={boot.engine.deload} />}
 				{boot.programme ? (
 					<ProgrammeToday
+						boot={boot}
 						programme={boot.programme}
+						now={now}
 						canStart={!active}
-						onStart={(r) => start(r, r.name)}
+						onStart={(r) => begin(r, r.name)}
 					/>
 				) : (
 					<Card className="p-0">
@@ -101,7 +128,7 @@ function Today() {
 							<Button
 								key={r.id}
 								className="w-full justify-between"
-								onClick={() => start(r, r.name)}
+								onClick={() => begin(r, r.name)}
 							>
 								<span className="truncate">{r.name}</span>
 								<span className="text-muted-foreground text-sm">
@@ -118,9 +145,60 @@ function Today() {
 						</Button>
 					</section>
 				)}
+				{boot.engine.plateaus.slice(0, 2).map((p) => (
+					<PlateauCard key={p.exerciseId} plateau={p} />
+				))}
+				<nav className="grid gap-2 pb-4">
+					{boot.engine.coach.pendingDrafts > 0 && (
+						<Link to="/coach" className={rowLink}>
+							<ClipboardCheck className="size-5 text-primary-ink" aria-hidden />
+							<span className="flex-1">
+								{format(t.today.pendingDrafts, {
+									n: boot.engine.coach.pendingDrafts,
+								})}
+							</span>
+							<ChevronRight className="size-4" aria-hidden />
+						</Link>
+					)}
+					{boot.programme && (
+						<Link to="/programme" hash="volume" className={rowLink}>
+							<BarChart3 className="size-5 text-primary-ink" aria-hidden />
+							<span className="flex-1">{t.today.weekVolume}</span>
+							<ChevronRight className="size-4" aria-hidden />
+						</Link>
+					)}
+					<Link to="/coach/review" className={rowLink}>
+						<Sparkles className="size-5 text-primary-ink" aria-hidden />
+						<span className="flex-1">{t.today.weeklyReview}</span>
+						<ChevronRight className="size-4" aria-hidden />
+					</Link>
+				</nav>
 			</div>
+			<ReadinessSheet
+				open={checkFor != null}
+				onOpenChange={(o) => !o && setCheckFor(null)}
+				onStart={(checkin) => {
+					const c = checkFor;
+					setCheckFor(null);
+					if (c) void start(c.routine, c.title, checkin);
+				}}
+			/>
 		</>
 	);
+}
+
+const rowLink =
+	"flex min-h-12 items-center gap-3 rounded-2xl border bg-card px-4 font-medium";
+
+/** "82.5 kg × 8" for the first working set, or just the reps without a load. */
+function ghostText(p: Prescription): string | null {
+	const first = p.sets[0];
+	if (!first) return null;
+	const top = p.sets.reduce<number | null>(
+		(m, s) => (s.kg == null ? m : Math.max(m ?? 0, s.kg)),
+		null,
+	);
+	return top == null ? null : `${fmt.kg(top)} kg × ${first.reps}`;
 }
 
 const phaseKey = {
@@ -130,11 +208,15 @@ const phaseKey = {
 } as const;
 
 function ProgrammeToday({
+	boot,
 	programme,
+	now,
 	canStart,
 	onStart,
 }: {
+	boot: Bootstrap;
 	programme: ProgrammeDto;
+	now: number;
 	canStart: boolean;
 	onStart: (r: ProgrammeDto["sessions"][number]) => void;
 }) {
@@ -159,13 +241,19 @@ function ProgrammeToday({
 		);
 	const week = programme.weeks.find((w) => w.week === next.week);
 	const thisWeek = programme.sessions.filter((s) => s.week === next.week);
+	// What the logger will prefill, computed the same way (readiness may trim it at start).
+	const ctx = ctxFor(boot, next.id, now);
 	return (
 		<>
 			<Card>
 				<div className="flex items-center justify-between gap-2 text-sm">
 					<Link to="/programme" className="font-semibold text-primary-ink">
 						{format(t.today.weekOf, { week: next.week, weeks: lastWeek })} ·{" "}
-						{week ? t.phase[phaseKey[week.phase]] : ""}
+						{week?.reactiveDeload
+							? t.today.reactiveDeload
+							: week
+								? t.phase[phaseKey[week.phase]]
+								: ""}
 					</Link>
 					<span className="text-muted-foreground">
 						{format(t.today.dayOf, {
@@ -175,22 +263,37 @@ function ProgrammeToday({
 					</span>
 				</div>
 				<h2 className="mt-2 font-bold text-2xl">{next.name}</h2>
-				<ul className="mt-3 space-y-2">
-					{next.exercises.map((e) => (
-						<li key={e.id} className="min-w-0">
-							<span className="block truncate font-medium">
-								{e.supersetGroup && (
-									<span className="mr-1.5 rounded bg-muted px-1.5 text-xs">
-										{e.supersetGroup}
-									</span>
-								)}
-								{exercises.get(e.exerciseId)?.name ?? e.exerciseId}
-							</span>
-							<span className="block text-muted-foreground text-sm">
-								<PrescriptionText e={e} />
-							</span>
-						</li>
-					))}
+				{programme.shiftDays > 0 && (
+					<p className="mt-1 text-muted-foreground text-sm">
+						{format(t.today.behind, { n: programme.shiftDays })}
+					</p>
+				)}
+				<ul className="mt-3 space-y-3">
+					{next.exercises.map((e) => {
+						const p = prescriptionFor(ctx, e.exerciseId, e);
+						const ghost = ghostText(p);
+						return (
+							<li key={e.id} className="min-w-0">
+								<span className="block truncate font-medium">
+									{e.supersetGroup && (
+										<span className="mr-1.5 rounded bg-muted px-1.5 text-xs">
+											{e.supersetGroup}
+										</span>
+									)}
+									{exercises.get(e.exerciseId)?.name ?? e.exerciseId}
+								</span>
+								<span className="block text-muted-foreground text-sm">
+									<PrescriptionText e={e} />
+								</span>
+								<span className="mt-0.5 block text-sm">
+									{ghost && (
+										<span className="font-semibold tabular">{ghost} · </span>
+									)}
+									<span className="text-muted-foreground">{p.text}</span>
+								</span>
+							</li>
+						);
+					})}
 				</ul>
 				{canStart && (
 					<Button

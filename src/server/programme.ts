@@ -1,7 +1,9 @@
-// Persists a generated comeback programme: one routine per planned session (week × day), so
+// Persists a generated programme: one routine per planned session (week × day), so
 // planned-vs-actual is a join from session.routine_id. Loads are not stored: they are
-// suggested at session start from logged history, falling back to the setup baselines.
-import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+// prescribed at session start from logged history (src/engine/progression.ts), falling back to
+// the setup baselines. The plan is completion-based: the next session is the first one not done,
+// so a missed day shifts the plan instead of skipping work.
+import { and, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db/index.ts";
 import {
@@ -10,16 +12,38 @@ import {
 	routineExercises,
 	routines,
 	sessions,
+	setLogs,
 } from "#/db/schema/index.ts";
 import {
+	comebackEndTargets,
+	DEFAULT_BLOCK_WEEKS,
+	generateBlock,
+	nextTargets,
+	type Targets,
+} from "#/engine/block.ts";
+import {
+	buildWeek,
+	clampDays,
+	comebackSpecs,
+	type Group,
 	generateComeback,
 	MAIN_LIFT_EXERCISE,
 	MAIN_LIFTS,
+	type PlannedWeek,
+	type WeekSpec,
 } from "#/engine/comeback.ts";
-import type { ProgrammeDto, ProgrammeWeekMeta } from "#/lib/api-types.ts";
+import type { SignalCode } from "#/engine/fatigue.ts";
+import type { GroupSignals, VolumeChange } from "#/engine/volume.ts";
+import type {
+	ProgrammeDto,
+	ProgrammeWeekMeta,
+	WeekProgress,
+} from "#/lib/api-types.ts";
 import { HttpError } from "./http.ts";
 import { loadRoutines } from "./routines.ts";
 import { getSettings } from "./settings.ts";
+
+const DAY = 86_400_000;
 
 const baseline = z.object({
 	weightKg: z.number().positive().max(500),
@@ -37,11 +61,78 @@ export const comebackInput = z.object({
 	),
 });
 
-type Config = {
+export type Config = {
 	input: z.infer<typeof comebackInput>;
 	weeks: ProgrammeWeekMeta[];
 	baselineE1rm: Record<string, number>;
+	/** Week specs once the programme has grown past the comeback (blocks, day changes). */
+	specs?: WeekSpec[];
+	/** The latest block's weekly direct-set targets. */
+	targets?: Targets;
+	blocks?: { mesocycle: number; firstWeek: number; changes: VolumeChange[] }[];
+	reactiveDeloads?: { week: number; at: number; signals: SignalCode[] }[];
+	deloadDismissedAt?: number;
 };
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** All week specs of a programme (the comeback's are derived from its input). */
+export function programmeSpecs(config: Config): WeekSpec[] {
+	return config.specs ?? comebackSpecs(config.input.rampWeeks);
+}
+
+const metaOf = (w: {
+	week: number;
+	phase: ProgrammeWeekMeta["phase"];
+	loadMultiplier: number;
+}): ProgrammeWeekMeta => ({
+	week: w.week,
+	phase: w.phase,
+	loadMultiplier: w.loadMultiplier,
+});
+
+/** Insert the routines of planned weeks. */
+function insertWeeks(
+	tx: Tx,
+	programmeId: string,
+	weeks: readonly PlannedWeek[],
+	mesoId: (idx: number) => string,
+): void {
+	for (const w of weeks)
+		for (const s of w.sessions) {
+			const rid = crypto.randomUUID();
+			tx.insert(routines)
+				.values({
+					id: rid,
+					name: s.title,
+					programmeId,
+					mesocycleId: mesoId(w.mesocycle),
+					week: w.week,
+					day: s.day,
+					position: s.day,
+				})
+				.run();
+			s.exercises.forEach((e, position) => {
+				tx.insert(routineExercises)
+					.values({
+						id: crypto.randomUUID(),
+						routineId: rid,
+						exerciseId: e.exerciseId,
+						position,
+						supersetGroup: e.supersetGroup,
+						sets: e.sets,
+						repMin: e.repMin,
+						repMax: e.repMax,
+						targetRir: e.targetRir,
+						targetLoadKg: null,
+						restSeconds: e.restSeconds,
+						warmup: e.warmup,
+						role: e.role,
+					})
+					.run();
+			});
+		}
+}
 
 export function createProgramme(input: z.infer<typeof comebackInput>): string {
 	const plan = generateComeback(input, getSettings());
@@ -53,11 +144,7 @@ export function createProgramme(input: z.infer<typeof comebackInput>): string {
 	}
 	const config: Config = {
 		input,
-		weeks: plan.weeks.map((w) => ({
-			week: w.week,
-			phase: w.phase,
-			loadMultiplier: w.loadMultiplier,
-		})),
+		weeks: plan.weeks.map(metaOf),
 		baselineE1rm,
 	};
 	db.transaction((tx) => {
@@ -91,40 +178,7 @@ export function createProgramme(input: z.infer<typeof comebackInput>): string {
 				.run();
 			return mid;
 		});
-		for (const w of plan.weeks)
-			for (const s of w.sessions) {
-				const rid = crypto.randomUUID();
-				tx.insert(routines)
-					.values({
-						id: rid,
-						name: s.title,
-						programmeId: id,
-						mesocycleId: mesoIds[w.mesocycle],
-						week: w.week,
-						day: s.day,
-						position: s.day,
-					})
-					.run();
-				s.exercises.forEach((e, position) => {
-					tx.insert(routineExercises)
-						.values({
-							id: crypto.randomUUID(),
-							routineId: rid,
-							exerciseId: e.exerciseId,
-							position,
-							supersetGroup: e.supersetGroup,
-							sets: e.sets,
-							repMin: e.repMin,
-							repMax: e.repMax,
-							targetRir: e.targetRir,
-							targetLoadKg: null,
-							restSeconds: e.restSeconds,
-							warmup: e.warmup,
-							role: e.role,
-						})
-						.run();
-				});
-			}
+		insertWeeks(tx, id, plan.weeks, (i) => mesoIds[i]);
 	});
 	return id;
 }
@@ -139,19 +193,48 @@ export function archiveProgramme(id: string): void {
 	if (res.length === 0) throw new HttpError(404, "not found");
 }
 
-export function activeProgramme(): ProgrammeDto | null {
-	const p = db
+function activeRow() {
+	return db
 		.select()
 		.from(programmes)
 		.where(eq(programmes.status, "active"))
 		.get();
+}
+
+export function activeConfig(): Config | null {
+	return (activeRow()?.config as Config | undefined) ?? null;
+}
+
+function saveConfig(
+	tx: Tx | typeof db,
+	id: string,
+	config: Config,
+	extra: { daysPerWeek?: number } = {},
+) {
+	tx.update(programmes)
+		.set({ config, updatedAt: Date.now(), ...extra })
+		.where(eq(programmes.id, id))
+		.run();
+}
+
+/** Monday-based nominal date offset of a planned session, in days from the start. */
+function nominalDay(week: number, day: number, days: number): number {
+	return (week - 1) * 7 + Math.floor(((day - 1) * 7) / days);
+}
+
+export function activeProgramme(now = Date.now()): ProgrammeDto | null {
+	const p = activeRow();
 	if (!p) return null;
 	const config = p.config as Config;
 	const planned = loadRoutines({ programmeId: p.id });
-	const done = new Map<string, string>();
+	const done = new Map<string, { id: string; startedAt: number }>();
 	if (planned.length > 0)
 		for (const s of db
-			.select({ id: sessions.id, routineId: sessions.routineId })
+			.select({
+				id: sessions.id,
+				routineId: sessions.routineId,
+				startedAt: sessions.startedAt,
+			})
 			.from(sessions)
 			.where(
 				and(
@@ -164,20 +247,211 @@ export function activeProgramme(): ProgrammeDto | null {
 				),
 			)
 			.all())
-			if (s.routineId) done.set(s.routineId, s.id);
+			if (s.routineId) done.set(s.routineId, s);
+
+	// Planned vs actual: sessions and working sets per week.
+	const doneIds = [...done.values()].map((d) => d.id);
+	const setsBySession = new Map<string, number>();
+	if (doneIds.length > 0)
+		for (const r of db
+			.select({ sessionId: setLogs.sessionId })
+			.from(setLogs)
+			.where(
+				and(
+					inArray(setLogs.sessionId, doneIds),
+					isNotNull(setLogs.completedAt),
+					isNull(setLogs.deletedAt),
+					ne(setLogs.setType, "warmup"),
+				),
+			)
+			.all())
+			setsBySession.set(r.sessionId, (setsBySession.get(r.sessionId) ?? 0) + 1);
+	const progress: WeekProgress[] = config.weeks.map((w) => {
+		const rs = planned.filter((r) => r.week === w.week);
+		return {
+			week: w.week,
+			plannedSessions: rs.length,
+			doneSessions: rs.filter((r) => done.has(r.id)).length,
+			plannedSets: rs.reduce(
+				(n, r) => n + r.exercises.reduce((m, e) => m + e.sets, 0),
+				0,
+			),
+			doneSets: rs.reduce((n, r) => {
+				const d = done.get(r.id);
+				return n + (d ? (setsBySession.get(d.id) ?? 0) : 0);
+			}, 0),
+		};
+	});
+
+	const next = planned
+		.filter((r) => !done.has(r.id))
+		.sort(
+			(a, b) => (a.week ?? 0) - (b.week ?? 0) || (a.day ?? 0) - (b.day ?? 0),
+		)[0];
+	const currentWeek = next?.week ?? null;
+	const start = Date.parse(`${p.startDate}T00:00:00Z`);
+	const shiftDays =
+		next && Number.isFinite(start)
+			? Math.max(
+					0,
+					Math.floor((now - start) / DAY) -
+						nominalDay(next.week ?? 1, next.day ?? 1, p.daysPerWeek),
+				)
+			: 0;
+	const spec = programmeSpecs(config).find((s) => s.week === currentWeek);
+	const lastWeek = config.weeks.at(-1)?.week ?? 0;
 	return {
 		id: p.id,
 		name: p.name,
 		daysPerWeek: p.daysPerWeek,
 		startDate: p.startDate,
-		weeks: config.weeks,
+		weeks: config.weeks.map((w) => ({
+			...w,
+			reactiveDeload:
+				config.reactiveDeloads?.some((d) => d.week === w.week) || undefined,
+		})),
 		baselineE1rm: config.baselineE1rm,
 		rationale: p.rationale,
+		currentWeek,
+		shiftDays,
+		targets: spec ? (spec.targets as Record<string, number>) : null,
+		progress,
+		// The next block can be generated once the last week (the deload) is under way.
+		blockAvailable: currentWeek == null || currentWeek >= lastWeek,
 		sessions: planned.map((r) => ({
 			...r,
 			week: r.week as number,
 			day: r.day as number,
-			doneSessionId: done.get(r.id) ?? null,
+			doneSessionId: done.get(r.id)?.id ?? null,
 		})),
 	};
+}
+
+/** Turn the current week into a reactive deload (prescriptions halve the sets). */
+export function applyReactiveDeload(
+	signals: SignalCode[],
+	now = Date.now(),
+): void {
+	const p = activeRow();
+	const dto = activeProgramme(now);
+	if (!p || !dto || dto.currentWeek == null)
+		throw new HttpError(409, "no current week");
+	const config = p.config as Config;
+	const meta = config.weeks.find((w) => w.week === dto.currentWeek);
+	if (
+		meta?.phase === "deload" ||
+		config.reactiveDeloads?.some((d) => d.week === dto.currentWeek)
+	)
+		throw new HttpError(409, "already a deload week");
+	saveConfig(db, p.id, {
+		...config,
+		reactiveDeloads: [
+			...(config.reactiveDeloads ?? []),
+			{ week: dto.currentWeek, at: now, signals },
+		],
+	});
+}
+
+/** Hide the deload recommendation for a week. */
+export function dismissDeload(now = Date.now()): void {
+	const p = activeRow();
+	if (!p) throw new HttpError(404, "no programme");
+	saveConfig(db, p.id, { ...(p.config as Config), deloadDismissedAt: now });
+}
+
+/** Append the next 4–6 week block, its targets moved by last block's signals. */
+export function startNextBlock(
+	weeks: number,
+	signals: Partial<Record<Group, GroupSignals>>,
+): { firstWeek: number; changes: VolumeChange[] } {
+	const p = activeRow();
+	const dto = activeProgramme();
+	if (!p || !dto) throw new HttpError(404, "no programme");
+	if (!dto.blockAvailable)
+		throw new HttpError(409, "finish the current block first");
+	const config = p.config as Config;
+	const specs = programmeSpecs(config);
+	const lastWeek = config.weeks.at(-1)?.week ?? 0;
+	const mesocycle = Math.max(...specs.map((s) => s.mesocycle)) + 1;
+	const { targets, changes } = nextTargets(
+		config.targets ?? comebackEndTargets(),
+		signals,
+	);
+	const days = clampDays(p.daysPerWeek);
+	const block = generateBlock({
+		days,
+		firstWeek: lastWeek + 1,
+		mesocycle,
+		weeks: weeks || DEFAULT_BLOCK_WEEKS,
+		targets,
+		settings: getSettings(),
+	});
+	db.transaction((tx) => {
+		const mid = crypto.randomUUID();
+		tx.insert(mesocycles)
+			.values({
+				id: mid,
+				programmeId: p.id,
+				idx: mesocycle,
+				phase: "build",
+				startWeek: lastWeek + 1,
+				weeks: block.specs.length,
+				rules: { targets, changes },
+			})
+			.run();
+		insertWeeks(tx, p.id, block.weeks, () => mid);
+		saveConfig(tx, p.id, {
+			...config,
+			specs: [...specs, ...block.specs],
+			weeks: [...config.weeks, ...block.weeks.map(metaOf)],
+			targets,
+			blocks: [
+				...(config.blocks ?? []),
+				{ mesocycle, firstWeek: lastWeek + 1, changes },
+			],
+		});
+	});
+	return { firstWeek: lastWeek + 1, changes };
+}
+
+/**
+ * Change days per week from next week on: the remaining weeks are rebuilt from their specs with
+ * the new template, so deloads stay where they were. This week stays as planned.
+ */
+export function changeDaysPerWeek(days: number): void {
+	const p = activeRow();
+	const dto = activeProgramme();
+	if (!p || !dto || dto.currentWeek == null)
+		throw new HttpError(409, "no current week");
+	const config = p.config as Config;
+	const specs = programmeSpecs(config);
+	const from = dto.currentWeek + 1;
+	const d = clampDays(days);
+	const rebuilt = specs
+		.filter((s) => s.week >= from)
+		.map((s) => buildWeek(d, s, {}, getSettings()));
+	const metas = db
+		.select({ id: mesocycles.id, idx: mesocycles.idx })
+		.from(mesocycles)
+		.where(eq(mesocycles.programmeId, p.id))
+		.all();
+	const mesoId = (idx: number) =>
+		metas.find((m) => m.idx === idx)?.id ?? metas[0].id;
+	const stale = dto.sessions
+		.filter((s) => s.week >= from && !s.doneSessionId)
+		.map((s) => s.id);
+	db.transaction((tx) => {
+		if (stale.length)
+			tx.update(routines)
+				.set({ archivedAt: Date.now() })
+				.where(inArray(routines.id, stale))
+				.run();
+		insertWeeks(tx, p.id, rebuilt, mesoId);
+		saveConfig(
+			tx,
+			p.id,
+			{ ...config, specs, input: { ...config.input, daysPerWeek: d } },
+			{ daysPerWeek: d },
+		);
+	});
 }

@@ -17,6 +17,8 @@ const id = z.string().min(1).max(64);
 const ms = z.number().int().min(0).max(8_640_000_000_000);
 const kg = z.number().min(0).max(1000);
 const text = (max: number) => z.string().max(max);
+const score15 = z.number().int().min(1).max(5);
+const score03 = z.number().int().min(0).max(3);
 
 export const sessionRow = z.object({
 	id,
@@ -28,6 +30,18 @@ export const sessionRow = z.object({
 	tz: text(64),
 	notes: text(4000),
 	sessionRpe: z.number().min(0).max(10).nullable(),
+	// Phase 2. Optional so an older cached app version can still sync; a missing field
+	// leaves the stored value alone.
+	readinessSleep: score15.nullable().optional(),
+	readinessSoreness: score15.nullable().optional(),
+	readinessStress: score15.nullable().optional(),
+	muscleFeedback: z
+		.record(
+			z.string().max(20),
+			z.object({ soreness: score03.optional(), pump: score03.optional() }),
+		)
+		.nullable()
+		.optional(),
 	updatedAt: ms,
 	deletedAt: ms.nullable(),
 });
@@ -46,6 +60,8 @@ export const entryRow = z.object({
 	targetRepMax: z.number().int().min(0).max(1000).nullable(),
 	targetRir: z.number().min(0).max(10).nullable(),
 	targetLoadKg: kg.nullable(),
+	progression: text(16).nullable().optional(),
+	targetReason: text(200).nullable().optional(),
 	updatedAt: ms,
 	deletedAt: ms.nullable(),
 });

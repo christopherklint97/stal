@@ -1,11 +1,11 @@
 // Screenshots of the main screens at iPhone size, for design review. Run via scripts/shots.sh,
 // which starts a dev server on a fresh database for each theme.
-//   BASE=http://127.0.0.1:3290 THEME=dark OUT=<dir> bun scripts/shots.ts
+//   BASE=http://127.0.0.1:3297 THEME=dark OUT=<dir> bun scripts/shots.ts
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Page } from "@playwright/test";
 
-const BASE = process.env.BASE ?? "http://127.0.0.1:3290";
+const BASE = process.env.BASE ?? "http://127.0.0.1:3297";
 const THEME = process.env.THEME === "light" ? "light" : "dark";
 const OUT = process.env.OUT ?? "shots";
 mkdirSync(OUT, { recursive: true });

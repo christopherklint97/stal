@@ -3,6 +3,7 @@ import { CheckCircle2, Circle, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { BarChart } from "#/components/charts.tsx";
+import { VolumeHeatmap } from "#/components/engine.tsx";
 import { PrescriptionText } from "#/components/exercise-line.tsx";
 import {
 	Button,
@@ -10,13 +11,14 @@ import {
 	Card,
 	EmptyState,
 	PageHeader,
+	Segmented,
 } from "#/components/ui.tsx";
+import { groupOf } from "#/engine/groups.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import { api } from "#/lib/api.ts";
 import type { ProgrammeDto } from "#/lib/api-types.ts";
 import { refresh, useApp } from "#/lib/app-store.ts";
 import { useExerciseMap } from "#/lib/hooks.ts";
-import { groupOf } from "#/lib/muscle-groups.ts";
 
 export const Route = createFileRoute("/programme/")({
 	component: ProgrammePage,
@@ -116,10 +118,16 @@ function ProgrammeView({ programme }: { programme: ProgrammeDto }) {
 						{t.programme.legendNote}
 					</p>
 				</Card>
+				<div id="volume" className="scroll-mt-4">
+					<VolumeHeatmap />
+				</div>
+				<PlannedVsActual programme={programme} />
+				{programme.blockAvailable && <NextBlock />}
 				<section aria-labelledby="week-h" className="space-y-3">
 					<h2 id="week-h" className="font-bold text-lg">
 						{format(t.programme.weekTitle, { week })} ·{" "}
 						{meta ? t.phase[phaseKey[meta.phase]] : ""}
+						{meta?.reactiveDeload ? ` (${t.programme.reactive})` : ""}
 						{meta && meta.loadMultiplier !== 1 && (
 							<span className="ml-2 font-normal text-muted-foreground text-sm">
 								{format(t.programme.loadPct, {
@@ -192,5 +200,117 @@ function ProgrammeView({ programme }: { programme: ProgrammeDto }) {
 				</div>
 			</div>
 		</>
+	);
+}
+
+function PlannedVsActual({ programme }: { programme: ProgrammeDto }) {
+	const t = useT();
+	const current = programme.currentWeek ?? programme.weeks.at(-1)?.week ?? 1;
+	const rows = programme.progress.filter((p) => p.week <= current);
+	return (
+		<Card>
+			<h2 className="font-semibold">{t.programme.plannedVsActual}</h2>
+			<p className="mt-0.5 text-muted-foreground text-xs">
+				{t.programme.plannedVsActualHelp}
+			</p>
+			<table className="mt-3 w-full text-sm">
+				<thead className="sr-only">
+					<tr>
+						<th>{t.programme.week}</th>
+						<th>{t.programme.sets}</th>
+					</tr>
+				</thead>
+				<tbody className="divide-y">
+					{rows.map((p) => {
+						const pct = p.plannedSets
+							? Math.min(1, p.doneSets / p.plannedSets)
+							: 0;
+						return (
+							<tr key={p.week}>
+								<th
+									scope="row"
+									className="w-12 py-2 text-left font-semibold tabular"
+								>
+									{t.programme.weekShort}
+									{p.week}
+								</th>
+								<td className="py-2">
+									<div
+										className="h-2 overflow-hidden rounded-full bg-muted"
+										aria-hidden
+									>
+										<div
+											className="h-full rounded-full bg-primary"
+											style={{ width: `${pct * 100}%` }}
+										/>
+									</div>
+								</td>
+								<td className="w-28 py-2 pl-3 text-right text-muted-foreground text-xs tabular">
+									{format(t.programme.sessionsOf, {
+										done: p.doneSessions,
+										planned: p.plannedSessions,
+									})}
+									<br />
+									{format(t.programme.setsOf, {
+										done: p.doneSets,
+										planned: p.plannedSets,
+									})}
+								</td>
+							</tr>
+						);
+					})}
+				</tbody>
+			</table>
+			{programme.shiftDays > 0 && (
+				<p className="mt-2 text-muted-foreground text-xs">
+					{format(t.programme.shifted, { n: programme.shiftDays })}
+				</p>
+			)}
+		</Card>
+	);
+}
+
+function NextBlock() {
+	const t = useT();
+	const [weeks, setWeeks] = useState(5);
+	const [busy, setBusy] = useState(false);
+	async function go() {
+		setBusy(true);
+		try {
+			await api("/api/programme/next-block", { body: { weeks } });
+			await refresh();
+			toast.success(t.programme.nextBlockDone);
+		} catch {
+			toast.error(t.common.needsConnection);
+		} finally {
+			setBusy(false);
+		}
+	}
+	return (
+		<Card className="space-y-3">
+			<div>
+				<h2 className="font-semibold">{t.programme.nextBlock}</h2>
+				<p className="mt-0.5 text-muted-foreground text-xs">
+					{t.programme.nextBlockHelp}
+				</p>
+			</div>
+			<Segmented
+				label={t.programme.nextBlockWeeks}
+				value={weeks}
+				options={[4, 5, 6].map((n) => ({
+					value: n,
+					label: format(t.programmeNew.weeks, { n }),
+				}))}
+				onChange={setWeeks}
+			/>
+			<Button
+				variant="primary"
+				className="w-full"
+				disabled={busy}
+				onClick={() => void go()}
+			>
+				{t.programme.nextBlock}
+			</Button>
+		</Card>
 	);
 }

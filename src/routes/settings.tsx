@@ -15,7 +15,15 @@ import type { GymSettings } from "#/engine/settings.ts";
 import { type ThemePref, useTheme } from "#/hooks/use-theme.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import { api } from "#/lib/api.ts";
-import { flush, retryDead, updateBoot, useApp } from "#/lib/app-store.ts";
+import type { CoachStatus } from "#/lib/api-types.ts";
+import {
+	flush,
+	refresh,
+	retryDead,
+	updateBoot,
+	useApp,
+} from "#/lib/app-store.ts";
+import { useFetch } from "#/lib/hooks.ts";
 
 export const Route = createFileRoute("/settings")({ component: SettingsPage });
 
@@ -273,6 +281,8 @@ function SettingsPage() {
 					</Button>
 				</Section>
 
+				<CoachSettings />
+
 				<Section title={t.settings.data}>
 					<p className="text-sm">{t.settings.exportExplain}</p>
 					<div className="flex gap-2">
@@ -318,5 +328,136 @@ function Labeled({
 			<p className="mb-1.5 font-medium text-sm">{label}</p>
 			{children}
 		</div>
+	);
+}
+
+function CoachSettings() {
+	const t = useT();
+	const { data, reload } = useFetch<CoachStatus>("/api/coach");
+	const flags = useApp((s) => s.boot?.engine.painFlags ?? []);
+	const [cap, setCap] = useState<number | null>(null);
+	useEffect(() => {
+		if (data) setCap(data.settings.monthlyCapUsd);
+	}, [data]);
+
+	async function save(patch: Partial<CoachStatus["settings"]>) {
+		try {
+			await api("/api/coach/settings", { method: "PUT", body: patch });
+			reload();
+			toast.success(t.settings.saved);
+		} catch {
+			toast.error(t.common.needsConnection);
+		}
+	}
+	async function clearFlag(id: string) {
+		try {
+			await api(`/api/pain-flags/${id}/clear`, { body: {} });
+			await refresh();
+		} catch {
+			toast.error(t.common.needsConnection);
+		}
+	}
+	const usd = (n: number) => `$${n.toFixed(2)}`;
+	return (
+		<Section title={t.settings.coach}>
+			{data?.keyMissing && !data.fixtures && (
+				<p className="text-muted-foreground text-sm">
+					{t.settings.coachKeyMissing}
+				</p>
+			)}
+			{data && cap != null && (
+				<>
+					<Labeled label={t.settings.coachCap}>
+						<Stepper
+							label={t.settings.coachCap}
+							value={cap}
+							step={1}
+							min={0}
+							max={100}
+							suffix="$"
+							decimals={0}
+							onChange={setCap}
+						/>
+						<p className="mt-1 text-muted-foreground text-xs">
+							{t.settings.coachCapHelp}
+						</p>
+					</Labeled>
+					{cap !== data.settings.monthlyCapUsd && (
+						<Button
+							variant="primary"
+							className="w-full"
+							onClick={() => void save({ monthlyCapUsd: cap })}
+						>
+							{t.common.save}
+						</Button>
+					)}
+					<p className="text-sm tabular">
+						{format(t.settings.coachSpend, {
+							cost: usd(data.spend.costUsd),
+							cap: usd(data.spend.capUsd),
+							calls: data.spend.calls,
+							tokens: fmt.int(
+								data.spend.promptTokens + data.spend.completionTokens,
+							),
+						})}
+					</p>
+					<label className="flex min-h-12 items-center gap-3">
+						<input
+							type="checkbox"
+							className="size-5 accent-[var(--primary)]"
+							checked={data.settings.weeklyReviewAuto}
+							onChange={(e) =>
+								void save({ weeklyReviewAuto: e.target.checked })
+							}
+						/>
+						<span>
+							<span className="block font-medium text-sm">
+								{t.settings.coachWeekly}
+							</span>
+							<span className="block text-muted-foreground text-xs">
+								{t.settings.coachWeeklyHelp}
+							</span>
+						</span>
+					</label>
+				</>
+			)}
+			<div>
+				<p className="font-medium text-sm">{t.settings.painFlags}</p>
+				<p className="mb-2 text-muted-foreground text-xs">
+					{t.settings.painFlagsHelp}
+				</p>
+				{flags.length === 0 ? (
+					<p className="text-muted-foreground text-sm">
+						{t.settings.painFlagsNone}
+					</p>
+				) : (
+					<ul className="divide-y">
+						{flags.map((f) => (
+							<li key={f.id} className="flex min-h-12 items-center gap-2">
+								<span
+									className={
+										f.level === "red"
+											? "size-2.5 rounded-full bg-destructive"
+											: "size-2.5 rounded-full bg-primary"
+									}
+									aria-hidden
+								/>
+								<span className="flex-1 text-sm capitalize">
+									{f.region.replace("_", " ")}{" "}
+									<span className="text-muted-foreground text-xs normal-case">
+										{format(t.settings.painFlagUntil, {
+											date: fmt.date(f.expiresAt),
+										})}
+									</span>
+								</span>
+								<Button size="sm" onClick={() => void clearFlag(f.id)}>
+									{t.settings.clear}
+								</Button>
+							</li>
+						))}
+					</ul>
+				)}
+			</div>
+		</Section>
 	);
 }

@@ -13,6 +13,8 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as WorkoutRouteImport } from './routes/workout'
 import { Route as ApiSplatRouteImport } from './routes/api/$'
+import { Route as CoachIndexRouteImport } from './routes/coach.index'
+import { Route as CoachReviewRouteImport } from './routes/coach.review'
 import { Route as ExercisesIndexRouteImport } from './routes/exercises.index'
 import { Route as ExercisesIdRouteImport } from './routes/exercises.$id'
 import { Route as HistoryIndexRouteImport } from './routes/history.index'
@@ -21,6 +23,7 @@ import { Route as ProgrammeIndexRouteImport } from './routes/programme.index'
 import { Route as ProgrammeNewRouteImport } from './routes/programme.new'
 import { Route as RoutinesIndexRouteImport } from './routes/routines.index'
 import { Route as RoutinesIdRouteImport } from './routes/routines.$id'
+import { Route as CoachDraftsIdRouteImport } from './routes/coach.drafts.$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -40,6 +43,16 @@ const WorkoutRoute = WorkoutRouteImport.update({
 const ApiSplatRoute = ApiSplatRouteImport.update({
   id: '/api/$',
   path: '/api/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CoachIndexRoute = CoachIndexRouteImport.update({
+  id: '/coach/',
+  path: '/coach/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CoachReviewRoute = CoachReviewRouteImport.update({
+  id: '/coach/review',
+  path: '/coach/review',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ExercisesIndexRoute = ExercisesIndexRouteImport.update({
@@ -82,34 +95,45 @@ const RoutinesIdRoute = RoutinesIdRouteImport.update({
   path: '/routines/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CoachDraftsIdRoute = CoachDraftsIdRouteImport.update({
+  id: '/coach/drafts/$id',
+  path: '/coach/drafts/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/settings': typeof SettingsRoute
   '/workout': typeof WorkoutRoute
   '/api/$': typeof ApiSplatRoute
+  '/coach/review': typeof CoachReviewRoute
   '/exercises/$id': typeof ExercisesIdRoute
   '/history/$id': typeof HistoryIdRoute
   '/programme/new': typeof ProgrammeNewRoute
   '/routines/$id': typeof RoutinesIdRoute
+  '/coach/': typeof CoachIndexRoute
   '/exercises/': typeof ExercisesIndexRoute
   '/history/': typeof HistoryIndexRoute
   '/programme/': typeof ProgrammeIndexRoute
   '/routines/': typeof RoutinesIndexRoute
+  '/coach/drafts/$id': typeof CoachDraftsIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/settings': typeof SettingsRoute
   '/workout': typeof WorkoutRoute
   '/api/$': typeof ApiSplatRoute
+  '/coach/review': typeof CoachReviewRoute
   '/exercises/$id': typeof ExercisesIdRoute
   '/history/$id': typeof HistoryIdRoute
   '/programme/new': typeof ProgrammeNewRoute
   '/routines/$id': typeof RoutinesIdRoute
+  '/coach': typeof CoachIndexRoute
   '/exercises': typeof ExercisesIndexRoute
   '/history': typeof HistoryIndexRoute
   '/programme': typeof ProgrammeIndexRoute
   '/routines': typeof RoutinesIndexRoute
+  '/coach/drafts/$id': typeof CoachDraftsIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -117,14 +141,17 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRoute
   '/workout': typeof WorkoutRoute
   '/api/$': typeof ApiSplatRoute
+  '/coach/review': typeof CoachReviewRoute
   '/exercises/$id': typeof ExercisesIdRoute
   '/history/$id': typeof HistoryIdRoute
   '/programme/new': typeof ProgrammeNewRoute
   '/routines/$id': typeof RoutinesIdRoute
+  '/coach/': typeof CoachIndexRoute
   '/exercises/': typeof ExercisesIndexRoute
   '/history/': typeof HistoryIndexRoute
   '/programme/': typeof ProgrammeIndexRoute
   '/routines/': typeof RoutinesIndexRoute
+  '/coach/drafts/$id': typeof CoachDraftsIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -133,42 +160,51 @@ export interface FileRouteTypes {
     | '/settings'
     | '/workout'
     | '/api/$'
+    | '/coach/review'
     | '/exercises/$id'
     | '/history/$id'
     | '/programme/new'
     | '/routines/$id'
+    | '/coach/'
     | '/exercises/'
     | '/history/'
     | '/programme/'
     | '/routines/'
+    | '/coach/drafts/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/settings'
     | '/workout'
     | '/api/$'
+    | '/coach/review'
     | '/exercises/$id'
     | '/history/$id'
     | '/programme/new'
     | '/routines/$id'
+    | '/coach'
     | '/exercises'
     | '/history'
     | '/programme'
     | '/routines'
+    | '/coach/drafts/$id'
   id:
     | '__root__'
     | '/'
     | '/settings'
     | '/workout'
     | '/api/$'
+    | '/coach/review'
     | '/exercises/$id'
     | '/history/$id'
     | '/programme/new'
     | '/routines/$id'
+    | '/coach/'
     | '/exercises/'
     | '/history/'
     | '/programme/'
     | '/routines/'
+    | '/coach/drafts/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -176,14 +212,17 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRoute
   WorkoutRoute: typeof WorkoutRoute
   ApiSplatRoute: typeof ApiSplatRoute
+  CoachReviewRoute: typeof CoachReviewRoute
   ExercisesIdRoute: typeof ExercisesIdRoute
   HistoryIdRoute: typeof HistoryIdRoute
   ProgrammeNewRoute: typeof ProgrammeNewRoute
   RoutinesIdRoute: typeof RoutinesIdRoute
+  CoachIndexRoute: typeof CoachIndexRoute
   ExercisesIndexRoute: typeof ExercisesIndexRoute
   HistoryIndexRoute: typeof HistoryIndexRoute
   ProgrammeIndexRoute: typeof ProgrammeIndexRoute
   RoutinesIndexRoute: typeof RoutinesIndexRoute
+  CoachDraftsIdRoute: typeof CoachDraftsIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -214,6 +253,20 @@ declare module '@tanstack/react-router' {
       path: '/api/$'
       fullPath: '/api/$'
       preLoaderRoute: typeof ApiSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/coach/': {
+      id: '/coach/'
+      path: '/coach'
+      fullPath: '/coach/'
+      preLoaderRoute: typeof CoachIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/coach/review': {
+      id: '/coach/review'
+      path: '/coach/review'
+      fullPath: '/coach/review'
+      preLoaderRoute: typeof CoachReviewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/exercises/': {
@@ -272,6 +325,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RoutinesIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/coach/drafts/$id': {
+      id: '/coach/drafts/$id'
+      path: '/coach/drafts/$id'
+      fullPath: '/coach/drafts/$id'
+      preLoaderRoute: typeof CoachDraftsIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -280,14 +340,17 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRoute,
   WorkoutRoute: WorkoutRoute,
   ApiSplatRoute: ApiSplatRoute,
+  CoachReviewRoute: CoachReviewRoute,
   ExercisesIdRoute: ExercisesIdRoute,
   HistoryIdRoute: HistoryIdRoute,
   ProgrammeNewRoute: ProgrammeNewRoute,
   RoutinesIdRoute: RoutinesIdRoute,
+  CoachIndexRoute: CoachIndexRoute,
   ExercisesIndexRoute: ExercisesIndexRoute,
   HistoryIndexRoute: HistoryIndexRoute,
   ProgrammeIndexRoute: ProgrammeIndexRoute,
   RoutinesIndexRoute: RoutinesIndexRoute,
+  CoachDraftsIdRoute: CoachDraftsIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

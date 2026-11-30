@@ -40,6 +40,10 @@ const tick = () => {
 	return now;
 };
 const ctx = (over: Partial<Ctx> = {}): Ctx => ({
+	liftStates: {},
+	phase: null,
+	reactiveDeload: false,
+	readiness: null,
 	now: tick(),
 	tz: "UTC",
 	settings: DEFAULT_SETTINGS,

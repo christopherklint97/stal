@@ -1,6 +1,19 @@
 // The workout being logged, as pure state transitions. Each returns the new state and the rows
 // that changed; the caller writes those to the outbox first (src/lib/app-store.ts).
+
+import type { Phase } from "#/engine/comeback.ts";
 import { e1rmOfSet, round1 } from "#/engine/e1rm.ts";
+import { LOWER_BODY } from "#/engine/muscles.ts";
+import {
+	type LiftState,
+	type Prescription,
+	prescribe,
+} from "#/engine/progression.ts";
+import {
+	type Checkin,
+	type ReadinessLevel,
+	readinessLevel,
+} from "#/engine/readiness.ts";
 import {
 	applySet,
 	type Bests,
@@ -10,7 +23,6 @@ import {
 	prsForSet,
 } from "#/engine/records.ts";
 import type { GymSettings, LoadType } from "#/engine/settings.ts";
-import { suggestLoad } from "#/engine/suggest.ts";
 import type {
 	ActiveSession,
 	Bootstrap,
@@ -19,6 +31,7 @@ import type {
 	RoutineExerciseDto,
 } from "./api-types.ts";
 import { uuidv7 } from "./ids.ts";
+import { exposureOf, foldExposure } from "./lift-state.ts";
 import type { EntryRow, SessionRow, SetRow, SetType } from "./sync-ops.ts";
 
 export type Change =
@@ -38,7 +51,53 @@ export type Ctx = {
 	baselineE1rm: Record<string, number>;
 	/** Programme week load factor (deload 0.95). */
 	loadMultiplier: number;
+	/** Per exercise LP stalls and recent exposures (src/engine/progression.ts). */
+	liftStates: Record<string, LiftState>;
+	/** Phase of the programme week the session belongs to; null outside a programme. */
+	phase: Phase | null;
+	/** The week was turned into a reactive deload. */
+	reactiveDeload: boolean;
+	/** Today's readiness check-in level, if one was given. */
+	readiness: ReadinessLevel | null;
 };
+
+type CtxSource = Pick<
+	Bootstrap,
+	"settings" | "exercises" | "lastPerformance" | "recentE1rms" | "programme"
+> & { liftStates?: Bootstrap["liftStates"] };
+
+/** Workout context for a routine (its programme week decides phase and load factor). */
+export function ctxFor(
+	boot: CtxSource,
+	routineId: string | null,
+	now: number,
+	opts: { tz?: string; readiness?: ReadinessLevel | null } = {},
+): Ctx {
+	const planned = boot.programme?.sessions.find((p) => p.id === routineId);
+	const week = boot.programme?.weeks.find((w) => w.week === planned?.week);
+	return {
+		now,
+		tz: opts.tz ?? "UTC",
+		settings: boot.settings,
+		exercises: new Map(boot.exercises.map((e) => [e.id, e])),
+		lastPerformance: boot.lastPerformance,
+		recentE1rms: boot.recentE1rms,
+		baselineE1rm: boot.programme?.baselineE1rm ?? {},
+		loadMultiplier: week?.loadMultiplier ?? 1,
+		liftStates: boot.liftStates ?? {},
+		phase: week?.phase ?? null,
+		reactiveDeload: Boolean(week?.reactiveDeload),
+		readiness: opts.readiness ?? null,
+	};
+}
+
+/** Level of a check-in against the earlier ones (personal baseline). */
+export function readinessOf(
+	c: Checkin,
+	earlier: readonly Checkin[],
+): ReadinessLevel {
+	return readinessLevel(c, earlier).level;
+}
 
 const loadTypeIn = (ctx: Ctx, exerciseId: string): LoadType =>
 	ctx.exercises.get(exerciseId)?.loadType ?? "other";
@@ -56,39 +115,57 @@ export function lastWorking(
 type Plan = Pick<
 	RoutineExerciseDto,
 	"sets" | "repMin" | "repMax" | "targetRir" | "targetLoadKg"
->;
+> & { role?: RoutineExerciseDto["role"] };
 
-/** Ghost values for the working sets of a planned exercise. */
+/** The engine's prescription for a planned exercise in this context. */
+export function prescriptionFor(
+	ctx: Ctx,
+	exerciseId: string,
+	plan: Plan,
+): Prescription {
+	const ex = ctx.exercises.get(exerciseId);
+	return prescribe({
+		plan: {
+			sets: plan.sets,
+			repMin: plan.repMin,
+			repMax: plan.repMax,
+			targetRir: plan.targetRir,
+			targetLoadKg: plan.targetLoadKg,
+			role: plan.role ?? "accessory",
+		},
+		loadType: loadTypeIn(ctx, exerciseId),
+		lowerBody: (ex?.primary ?? []).some((m) => LOWER_BODY.has(m)),
+		phase: ctx.phase,
+		reactiveDeload: ctx.reactiveDeload,
+		loadMultiplier: ctx.loadMultiplier,
+		state: ctx.liftStates[exerciseId],
+		baselineE1rm: ctx.baselineE1rm[exerciseId] ?? null,
+		readiness: ctx.readiness,
+		settings: ctx.settings,
+	});
+}
+
+/** Ghost values for the working sets of a planned exercise, with the reason. */
 export function plannedSets(
 	ctx: Ctx,
 	exerciseId: string,
 	plan: Plan,
-): { weightKg: number | null; reps: number | null }[] {
+): {
+	sets: { weightKg: number | null; reps: number | null }[];
+	prescription: Prescription;
+} {
+	const p = prescriptionFor(ctx, exerciseId, plan);
 	const last = lastWorking(ctx, exerciseId);
-	const suggested =
-		plan.targetLoadKg ??
-		suggestLoad(
-			{
-				repMax: plan.repMax,
-				targetRir: plan.targetRir,
-				loadType: loadTypeIn(ctx, exerciseId),
-				historyE1rms: ctx.recentE1rms[exerciseId] ?? [],
-				lastTopKg: last.reduce<number | null>(
-					(m, s) => (s.weightKg == null ? m : Math.max(m ?? 0, s.weightKg)),
-					null,
-				),
-				baselineE1rm: ctx.baselineE1rm[exerciseId] ?? null,
-				loadMultiplier: ctx.loadMultiplier,
-			},
-			ctx.settings,
-		).weightKg;
-	return Array.from({ length: plan.sets }, (_, i) => {
-		const prev = last[Math.min(i, last.length - 1)];
-		return {
-			weightKg: suggested ?? prev?.weightKg ?? null,
-			reps: suggested != null ? plan.repMax : (prev?.reps ?? plan.repMax),
-		};
-	});
+	return {
+		prescription: p,
+		sets: p.sets.map((s, i) => {
+			const prev = last[Math.min(i, last.length - 1)];
+			// No computable load (calibration): last time's weight is the best hint.
+			if (s.kg == null && prev?.weightKg != null)
+				return { weightKg: prev.weightKg, reps: prev.reps ?? s.reps };
+			return { weightKg: s.kg, reps: s.reps };
+		}),
+	};
 }
 
 function newEntry(
@@ -97,6 +174,7 @@ function newEntry(
 	position: number,
 	plan: Partial<RoutineExerciseDto>,
 	now: number,
+	prescription?: Prescription,
 ): EntryRow {
 	return {
 		id: uuidv7(now),
@@ -112,6 +190,8 @@ function newEntry(
 		targetRepMax: plan.repMax ?? null,
 		targetRir: plan.targetRir ?? null,
 		targetLoadKg: plan.targetLoadKg ?? null,
+		progression: prescription?.mode ?? null,
+		targetReason: prescription?.text.slice(0, 200) ?? null,
 		updatedAt: now,
 		deletedAt: null,
 	};
@@ -159,6 +239,8 @@ export function startSession(
 		routine: RoutineDto | null;
 		title: string;
 		programmeId: string | null;
+		/** Pre-workout check-in (also already applied to `ctx.readiness`). */
+		checkin?: Checkin | null;
 	},
 ): Step {
 	const session: SessionRow = {
@@ -171,15 +253,27 @@ export function startSession(
 		tz: ctx.tz,
 		notes: "",
 		sessionRpe: null,
+		readinessSleep: from.checkin?.sleep ?? null,
+		readinessSoreness: from.checkin?.soreness ?? null,
+		readinessStress: from.checkin?.stress ?? null,
+		muscleFeedback: null,
 		updatedAt: ctx.now,
 		deletedAt: null,
 	};
 	const entries: EntryRow[] = [];
 	const sets: SetRow[] = [];
 	for (const [i, re] of (from.routine?.exercises ?? []).entries()) {
-		const entry = newEntry(session.id, re.exerciseId, i, re, ctx.now);
+		const planned = plannedSets(ctx, re.exerciseId, re);
+		const entry = newEntry(
+			session.id,
+			re.exerciseId,
+			i,
+			re,
+			ctx.now,
+			planned.prescription,
+		);
 		entries.push(entry);
-		for (const [j, g] of plannedSets(ctx, re.exerciseId, re).entries())
+		for (const [j, g] of planned.sets.entries())
 			sets.push(newSet(entry, j, g, ctx.now));
 	}
 	return {
@@ -387,12 +481,6 @@ export function swapExercise(
 	const todo = oldSets.filter(
 		(x) => x.completedAt == null && x.setType !== "warmup",
 	);
-	const entry: EntryRow = {
-		...newEntry(s.session.id, exerciseId, old.position + 1, old, now),
-		supersetGroup: old.supersetGroup,
-		replacedExerciseId: old.exerciseId,
-		targetLoadKg: null,
-	};
 	const plan = {
 		sets: Math.max(1, todo.length),
 		repMin: old.targetRepMin ?? 8,
@@ -400,8 +488,21 @@ export function swapExercise(
 		targetRir: old.targetRir,
 		targetLoadKg: null,
 	};
-	const ghosts = plannedSets(ctx, exerciseId, plan);
-	const created = ghosts.map((g, i) => newSet(entry, i, g, now));
+	const planned = plannedSets(ctx, exerciseId, plan);
+	const entry: EntryRow = {
+		...newEntry(
+			s.session.id,
+			exerciseId,
+			old.position + 1,
+			old,
+			now,
+			planned.prescription,
+		),
+		supersetGroup: old.supersetGroup,
+		replacedExerciseId: old.exerciseId,
+		targetLoadKg: null,
+	};
+	const created = planned.sets.map((g, i) => newSet(entry, i, g, now));
 	const removedSets = oldSets
 		.filter((x) => x.completedAt == null)
 		.map((x) => ({ ...x, deletedAt: now, updatedAt: now }));
@@ -453,7 +554,9 @@ export function updateEntry(
 
 export function updateSession(
 	s: ActiveSession,
-	patch: Partial<Pick<SessionRow, "notes" | "title" | "sessionRpe">>,
+	patch: Partial<
+		Pick<SessionRow, "notes" | "title" | "sessionRpe" | "muscleFeedback">
+	>,
 	now: number,
 ): Step {
 	const row = { ...touchSession(s, now), ...patch };
@@ -580,6 +683,34 @@ export function foldSession(boot: Bootstrap, s: ActiveSession): Bootstrap {
 			b = applySet(b, x as PrSet);
 		bests[exerciseId] = b;
 	}
+	let liftStates = boot.liftStates ?? {};
+	for (const e of s.entries) {
+		if (e.deletedAt != null) continue;
+		liftStates = foldExposure(
+			liftStates,
+			e.exerciseId,
+			exposureOf(
+				e,
+				s.session.startedAt,
+				done.filter((x) => x.sessionExerciseId === e.id),
+			),
+		);
+	}
+	const {
+		readinessSleep: sleep,
+		readinessSoreness: soreness,
+		readinessStress: stress,
+	} = s.session;
+	const engine =
+		boot.engine && sleep != null && soreness != null && stress != null
+			? {
+					...boot.engine,
+					checkins: [
+						...boot.engine.checkins,
+						{ at: s.session.startedAt, sleep, soreness, stress },
+					],
+				}
+			: boot.engine;
 	const programme = boot.programme && {
 		...boot.programme,
 		sessions: boot.programme.sessions.map((p) =>
@@ -591,6 +722,8 @@ export function foldSession(boot: Bootstrap, s: ActiveSession): Bootstrap {
 		lastPerformance,
 		recentE1rms,
 		bests,
+		liftStates,
+		engine,
 		programme,
 		activeSession: null,
 	};
