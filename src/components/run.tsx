@@ -311,7 +311,11 @@ export function PlannedRunCard({
 			)}
 			{run.status === "planned" && (
 				<div className="mt-4 grid grid-cols-2 gap-2">
-					<Button variant="primary" onClick={() => setWatch(true)}>
+					<Button
+						variant="primary"
+						className="col-span-2"
+						onClick={() => setWatch(true)}
+					>
 						<Watch className="size-5" aria-hidden />
 						{t.run.download}
 					</Button>
@@ -319,15 +323,9 @@ export function PlannedRunCard({
 						<PenLine className="size-5" aria-hidden />
 						{t.run.logIt}
 					</Button>
-					<Button
-						variant="ghost"
-						className="col-span-2"
-						onClick={() => setMove(true)}
-					>
+					<Button onClick={() => setMove(true)}>
 						<ArrowRightLeft className="size-5" aria-hidden />
-						{format(t.run.move.title, {
-							type: t.run.type[run.type].toLowerCase(),
-						})}
+						{t.run.moveShort}
 					</Button>
 				</div>
 			)}
@@ -556,24 +554,19 @@ export function MoveSheet({
 					))}
 				</ul>
 			)}
-			<div className="mt-4 flex gap-2">
-				<Button
-					variant="ghost"
-					className="flex-1"
-					disabled={busy}
-					onClick={() => save(null)}
-				>
-					{t.run.move.reset}
-				</Button>
+			<div className="mt-4 grid gap-2">
 				<Button
 					variant={
 						clashes.some((c) => c.severity === "hard") ? "danger" : "primary"
 					}
-					className="flex-1"
+					size="lg"
 					disabled={busy || pick == null || pick === run.day}
 					onClick={() => pick != null && save(pick)}
 				>
 					{t.run.move.save}
+				</Button>
+				<Button variant="ghost" disabled={busy} onClick={() => save(null)}>
+					{t.run.move.reset}
 				</Button>
 			</div>
 		</Sheet>
@@ -1035,7 +1028,7 @@ export function RunRow({ run }: { run: RunDto }) {
 			<GateDot gate={run.gate?.gate} />
 			<span className="min-w-0 flex-1">
 				<span className="block truncate font-medium">
-					{run.title || t.run.type.easy}
+					{run.title || t.run.detail.title}
 				</span>
 				<span className="block text-muted-foreground text-xs">
 					{dayLabel(run.day)} · {t.run.source[run.source]}

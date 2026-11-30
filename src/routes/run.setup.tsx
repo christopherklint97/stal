@@ -258,10 +258,11 @@ function SetupPage() {
 					<legend className="mb-2 font-medium text-sm">
 						{t.run.setup.liftDays}
 					</legend>
-					<div className="flex flex-wrap gap-1.5">
+					<div className="grid grid-cols-7 gap-1">
 						{t.run.weekday.map((w, d) => (
 							<Chip
 								key={w}
+								className="px-0"
 								active={lift.includes(d)}
 								onClick={() => setLiftDays(toggle(lift, d))}
 							>
@@ -274,10 +275,11 @@ function SetupPage() {
 					<legend className="mb-2 font-medium text-sm">
 						{t.run.setup.runDays}
 					</legend>
-					<div className="flex flex-wrap gap-1.5">
+					<div className="grid grid-cols-7 gap-1">
 						{t.run.weekday.map((w, d) => (
 							<Chip
 								key={w}
+								className="px-0"
 								active={runDays.includes(d)}
 								onClick={() => setRunDays(toggle(runDays, d))}
 							>

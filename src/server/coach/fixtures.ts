@@ -75,17 +75,39 @@ const RUN_LABEL: Record<string, string> = {
 	long: "long run",
 };
 
+const GOAL_LABEL: Record<string, string> = {
+	run30: "30-minute run",
+	"5k": "5K",
+	"10k": "10K",
+	half: "half marathon",
+	marathon: "marathon",
+};
+
+/** "2026-11-30" → "Mon 30 Nov" (with the year when it isn't this year). */
+function niceDate(iso: string): string {
+	const d = new Date(`${iso}T00:00:00Z`);
+	if (Number.isNaN(d.getTime())) return iso;
+	const thisYear = d.getUTCFullYear() === new Date().getUTCFullYear();
+	return d.toLocaleDateString("en-GB", {
+		timeZone: "UTC",
+		weekday: "short",
+		day: "numeric",
+		month: "short",
+		...(thisYear ? {} : { year: "numeric" }),
+	});
+}
+
 function runAnswer(p: RunPlan): string {
 	if (!p.goal)
 		return "You haven't set a running goal yet. Pick one on the Run tab and I'll talk you through the plan.";
 	const lines: string[] = [];
 	if (p.painGate?.state === "red")
 		lines.push(
-			`Running is paused until ${p.painGate.restUntil ?? "the pain settles"} after a red pain check. That's the plan working, not a setback.`,
+			`Running is paused until ${p.painGate.restUntil ? niceDate(p.painGate.restUntil) : "the pain settles"} after a red pain check. That's the plan working, not a setback.`,
 		);
 	else if (p.painGate?.state === "amber")
 		lines.push(
-			"Your last check was amber, so the plan holds and the next run is 30 % shorter, easy and flat.",
+			"Your last check was amber, so the plan holds and the next run is at least 30 % shorter, easy and flat.",
 		);
 	if (p.walkRunStep)
 		lines.push(
@@ -98,11 +120,11 @@ function runAnswer(p: RunPlan): string {
 	const next = p.thisWeek?.find((r) => r.status === "planned");
 	if (next)
 		lines.push(
-			`Next: ${RUN_LABEL[next.type] ?? next.type}, ${next.minutes} min${next.date ? ` on ${next.date}` : ""}${next.why.length ? ` (${next.why.join(" ").toLowerCase()})` : ""}.`,
+			`Next: ${RUN_LABEL[next.type] ?? next.type}, ${next.minutes} min${next.date ? ` on ${niceDate(next.date)}` : ""}${next.why.length ? ` (${next.why.join(" ").toLowerCase()})` : ""}.`,
 		);
 	if (p.timeline)
 		lines.push(
-			`If checks stay green, the ${p.goal} goal is realistic from about ${p.timeline.earliestGoalDate}.`,
+			`If checks stay green, the ${GOAL_LABEL[p.goal] ?? p.goal} goal is realistic from about ${niceDate(p.timeline.earliestGoalDate)}.`,
 		);
 	if (p.painGate?.seePhysio)
 		lines.push(

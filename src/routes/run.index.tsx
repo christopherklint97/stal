@@ -373,9 +373,9 @@ function LoadTable({ s }: { s: RunningDto }) {
 								<div className="flex items-center gap-2">
 									<span
 										className="h-2.5 rounded-full bg-primary"
-										style={{ width: `${(w.runMinutes / max) * 60}%` }}
+										style={{ width: `${(w.runMinutes / max) * 40}%` }}
 									/>
-									<span className="tabular text-xs">
+									<span className="tabular whitespace-nowrap text-xs">
 										{w.runMinutes}′{w.runKm > 0 ? ` · ${w.runKm} km` : ""}
 									</span>
 								</div>

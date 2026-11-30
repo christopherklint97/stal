@@ -69,7 +69,8 @@ export const run = {
 	easyHrNone: "Easy: you can talk in full sentences",
 	whyLabel: "Why this run",
 	download: "Download for watch",
-	logIt: "Log this run",
+	logIt: "Log it",
+	moveShort: "Move",
 	done: "Done",
 	blocked: "Paused",
 	weekTitle: "This week",
@@ -119,7 +120,7 @@ export const run = {
 		redUntil: "No running until {date}.",
 		amberTitle: "Amber: hold",
 		amberBody:
-			"The plan holds this week and the next run is 30 % shorter, easy and on flat ground.",
+			"The plan holds this week and the next run is at least 30 % shorter, easy and on flat ground.",
 		provisional: "Waiting for the next-morning check to confirm.",
 		physioTitle: "See a physiotherapist",
 		cadence:
@@ -275,8 +276,8 @@ export const run = {
 		lastSync: "Last sync {when}",
 		never: "Not synced yet",
 		lastError: "Last error: {error}",
-		counts: "{a} activities and {m} health values so far",
-		sync: "Sync now",
+		counts: "{a|1 activity|# activities} and {m|1 health value|# health values} so far",
+		sync: "Sync Garmin now",
 		synced: "Synced",
 		health: "Health (last 14 days)",
 		kind: {
