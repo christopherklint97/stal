@@ -50,6 +50,7 @@ import {
 	type RunDraftPayload,
 	validateRunDraft,
 } from "#/engine/run/validate-run.ts";
+import { tr } from "#/i18n/locale.ts";
 import type {
 	CheckinDue,
 	ProgrammeDto,
@@ -601,7 +602,7 @@ export const easyHrOf = (hrMax: number | null): [number, number] | null =>
 function checkinsDue(c: Computed): CheckinDue[] {
 	const out: CheckinDue[] = [];
 	for (const r of c.runs.slice(-5)) {
-		const title = r.title || "Run";
+		const title = r.title || tr({ en: "the run", sv: "löpturen" });
 		const has = (k: string) => r.checkins.some((x) => x.kind === k);
 		if (!has("after_run") && c.today - r.day <= 2)
 			out.push({ runId: r.id, kind: "after_run", day: r.day, title });
