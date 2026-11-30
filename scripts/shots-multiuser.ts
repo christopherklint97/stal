@@ -39,15 +39,6 @@ await context.addInitScript(
 );
 const page = await context.newPage();
 page.on("dialog", (d) => void d.accept());
-if (process.env.SHOTS_DEBUG) {
-	page.on("console", (m) => console.log("console:", m.type(), m.text()));
-	page.on("pageerror", (e) => console.log("pageerror:", e));
-	process.on("uncaughtException", async (e) => {
-		await page.screenshot({ path: join(OUT, `zz-error-${THEME}.png`) });
-		console.log("url:", page.url(), (await page.locator("body").innerText()).slice(0, 400));
-		throw e;
-	});
-}
 const write = { headers: { origin: new URL(BASE).origin } };
 const post = async (url: string, data: unknown) => {
 	const r = await page.request.post(url, { ...write, data });
