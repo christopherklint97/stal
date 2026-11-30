@@ -3,7 +3,7 @@
 // prescribed at session start from logged history (src/engine/progression.ts), falling back to
 // the setup baselines. The plan is completion-based: the next session is the first one not done,
 // so a missed day shifts the plan instead of skipping work.
-import { and, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
+import { eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db/index.ts";
 import {
@@ -39,6 +39,7 @@ import type {
 	ProgrammeWeekMeta,
 	WeekProgress,
 } from "#/lib/api-types.ts";
+import { mineAnd, owned, uid } from "./context.ts";
 import { HttpError } from "./http.ts";
 import { loadRoutines } from "./routines.ts";
 import { getSettings } from "./settings.ts";
@@ -98,11 +99,13 @@ function insertWeeks(
 	weeks: readonly PlannedWeek[],
 	mesoId: (idx: number) => string,
 ): void {
+	const userId = uid();
 	for (const w of weeks)
 		for (const s of w.sessions) {
 			const rid = crypto.randomUUID();
 			tx.insert(routines)
 				.values({
+					userId,
 					id: rid,
 					name: s.title,
 					programmeId,
@@ -115,6 +118,7 @@ function insertWeeks(
 			s.exercises.forEach((e, position) => {
 				tx.insert(routineExercises)
 					.values({
+						userId,
 						id: crypto.randomUUID(),
 						routineId: rid,
 						exerciseId: e.exerciseId,
@@ -147,13 +151,15 @@ export function createProgramme(input: z.infer<typeof comebackInput>): string {
 		weeks: plan.weeks.map(metaOf),
 		baselineE1rm,
 	};
+	const userId = uid();
 	db.transaction((tx) => {
 		tx.update(programmes)
 			.set({ status: "archived", updatedAt: Date.now() })
-			.where(eq(programmes.status, "active"))
+			.where(mineAnd(programmes, eq(programmes.status, "active")))
 			.run();
 		tx.insert(programmes)
 			.values({
+				userId,
 				id,
 				name: plan.name,
 				kind: "comeback",
@@ -167,6 +173,7 @@ export function createProgramme(input: z.infer<typeof comebackInput>): string {
 			const mid = crypto.randomUUID();
 			tx.insert(mesocycles)
 				.values({
+					userId,
 					id: mid,
 					programmeId: id,
 					idx: m.idx,
@@ -187,7 +194,7 @@ export function archiveProgramme(id: string): void {
 	const res = db
 		.update(programmes)
 		.set({ status: "archived", updatedAt: Date.now() })
-		.where(eq(programmes.id, id))
+		.where(owned(programmes, id))
 		.returning({ id: programmes.id })
 		.all();
 	if (res.length === 0) throw new HttpError(404, "not found");
@@ -197,7 +204,7 @@ function activeRow() {
 	return db
 		.select()
 		.from(programmes)
-		.where(eq(programmes.status, "active"))
+		.where(mineAnd(programmes, eq(programmes.status, "active")))
 		.get();
 }
 
@@ -213,7 +220,7 @@ function saveConfig(
 ) {
 	tx.update(programmes)
 		.set({ config, updatedAt: Date.now(), ...extra })
-		.where(eq(programmes.id, id))
+		.where(owned(programmes, id))
 		.run();
 }
 
@@ -237,7 +244,8 @@ export function activeProgramme(now = Date.now()): ProgrammeDto | null {
 			})
 			.from(sessions)
 			.where(
-				and(
+				mineAnd(
+					sessions,
 					inArray(
 						sessions.routineId,
 						planned.map((r) => r.id),
@@ -257,7 +265,8 @@ export function activeProgramme(now = Date.now()): ProgrammeDto | null {
 			.select({ sessionId: setLogs.sessionId })
 			.from(setLogs)
 			.where(
-				and(
+				mineAnd(
+					setLogs,
 					inArray(setLogs.sessionId, doneIds),
 					isNotNull(setLogs.completedAt),
 					isNull(setLogs.deletedAt),
@@ -390,6 +399,7 @@ export function startNextBlock(
 		const mid = crypto.randomUUID();
 		tx.insert(mesocycles)
 			.values({
+				userId: uid(),
 				id: mid,
 				programmeId: p.id,
 				idx: mesocycle,
@@ -433,7 +443,7 @@ export function changeDaysPerWeek(days: number): void {
 	const metas = db
 		.select({ id: mesocycles.id, idx: mesocycles.idx })
 		.from(mesocycles)
-		.where(eq(mesocycles.programmeId, p.id))
+		.where(mineAnd(mesocycles, eq(mesocycles.programmeId, p.id)))
 		.all();
 	const mesoId = (idx: number) =>
 		metas.find((m) => m.idx === idx)?.id ?? metas[0].id;
@@ -444,7 +454,7 @@ export function changeDaysPerWeek(days: number): void {
 		if (stale.length)
 			tx.update(routines)
 				.set({ archivedAt: Date.now() })
-				.where(inArray(routines.id, stale))
+				.where(mineAnd(routines, inArray(routines.id, stale)))
 				.run();
 		insertWeeks(tx, p.id, rebuilt, mesoId);
 		saveConfig(

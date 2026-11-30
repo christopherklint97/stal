@@ -19,6 +19,7 @@ import type {
 import type { CalendarItem, Collision } from "#/engine/run/schedule.ts";
 import type { Exposure } from "#/engine/run/strength.ts";
 import type { GymSettings, LoadType } from "#/engine/settings.ts";
+import type { Locale } from "#/i18n/locale.ts";
 import type { EntryRow, SessionRow, SetRow, SetType } from "./sync-ops.ts";
 
 export type ExerciseSummary = {
@@ -119,8 +120,18 @@ export type ActiveSession = {
 	sets: SetRow[];
 };
 
+/** The signed-in account. `locale` is the stored choice; null = follow the browser. */
+export type MeDto = {
+	id: string;
+	username: string;
+	displayName: string;
+	role: "owner" | "member";
+	locale: Locale | null;
+};
+
 export type Bootstrap = {
 	serverTime: number;
+	user: MeDto;
 	push: { publicKey: string | null };
 	settings: GymSettings;
 	exercises: ExerciseSummary[];

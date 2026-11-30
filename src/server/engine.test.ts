@@ -4,9 +4,12 @@ import { eq } from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import { exercises, routineExercises } from "#/db/schema/index.ts";
 import type { Bootstrap, ProgrammeDto } from "#/lib/api-types.ts";
+import { createTestUser, headersFor } from "#/test/users.ts";
 import { handleApi } from "./api.ts";
 import type { DraftDto } from "./drafts.ts";
 import { ensureExercises } from "./exercise-seed.ts";
+
+const user = createTestUser();
 
 const call = async <T = unknown>(
 	method: string,
@@ -16,6 +19,7 @@ const call = async <T = unknown>(
 	const res = await handleApi(
 		new Request(`http://127.0.0.1:3290${path}`, {
 			method,
+			headers: headersFor(user),
 			body: data === undefined ? undefined : JSON.stringify(data),
 		}),
 	);
@@ -173,5 +177,38 @@ describe("engine endpoints", () => {
 			`/api/volume?from=${now - 86_400_000}&to=${now}`,
 		);
 		expect(v.data.groups.map((g) => g.group)).toContain("chest");
+	});
+});
+
+describe("per-user engine inputs", () => {
+	test("an exercise one user hid is archived for their drafts only", async () => {
+		const other = createTestUser();
+		const CURL = "Dumbbell_Bicep_Curl";
+		const draft = (as: typeof user) =>
+			handleApi(
+				new Request("http://127.0.0.1:3290/api/drafts", {
+					method: "POST",
+					headers: headersFor(as),
+					body: JSON.stringify({
+						payload: {
+							kind: "new_routine",
+							name: "Arms",
+							exercises: [{ exerciseId: CURL, sets: 3, repMin: 8, repMax: 12 }],
+						},
+					}),
+				}),
+			).then((r) => r.json() as Promise<DraftDto>);
+		const hidden = await handleApi(
+			new Request(`http://127.0.0.1:3290/api/exercises/${CURL}/archive`, {
+				method: "POST",
+				headers: headersFor(other),
+				body: JSON.stringify({ archived: true }),
+			}),
+		);
+		expect(hidden.status).toBe(200);
+		const codes = async (as: typeof user) =>
+			(await draft(as)).validation.violations.map((v) => v.code);
+		expect(await codes(other)).toContain("archived_exercise");
+		expect(await codes(user)).not.toContain("archived_exercise");
 	});
 });

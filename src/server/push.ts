@@ -1,8 +1,10 @@
-// Web push to the owner's devices. Single user: every stored subscription is the owner's.
+// Web push to a user's devices. A subscription (one browser on one device) belongs to the user
+// who last subscribed with it, so a shared phone only gets the signed-in account's pushes.
 import { eq } from "drizzle-orm";
 import webpush from "web-push";
 import { db } from "#/db/index.ts";
 import { pushSubscriptions } from "#/db/schema/index.ts";
+import { mine, mineAnd, owned, uid } from "./context.ts";
 import { env } from "./env.ts";
 import { HttpError } from "./http.ts";
 
@@ -38,13 +40,20 @@ export function pushPayload(msg: PushMessage) {
 	};
 }
 
-/** Send to every subscribed device; gone subscriptions are pruned. Returns how many took it. */
-export async function pushToOwner(
+/**
+ * Send to the current user's subscribed devices; gone subscriptions are pruned. Returns how
+ * many took it.
+ */
+export async function pushToUser(
 	msg: PushMessage,
 	ttlSeconds = 300,
 ): Promise<number> {
 	if (!pushEnabled) return 0;
-	const subs = db.select().from(pushSubscriptions).all();
+	const subs = db
+		.select()
+		.from(pushSubscriptions)
+		.where(mine(pushSubscriptions))
+		.all();
 	const body = JSON.stringify(pushPayload(msg));
 	let sent = 0;
 	await Promise.all(
@@ -65,13 +74,13 @@ export async function pushToOwner(
 				sent++;
 				db.update(pushSubscriptions)
 					.set({ lastOkAt: Date.now() })
-					.where(eq(pushSubscriptions.id, sub.id))
+					.where(owned(pushSubscriptions, sub.id))
 					.run();
 			} catch (err) {
 				const status = (err as { statusCode?: number }).statusCode;
 				if (status === 404 || status === 410)
 					db.delete(pushSubscriptions)
-						.where(eq(pushSubscriptions.id, sub.id))
+						.where(owned(pushSubscriptions, sub.id))
 						.run();
 				else
 					console.error("[push] send failed", status, (err as Error).message);
@@ -111,10 +120,13 @@ export function savePushSubscription(
 ): void {
 	if (!isAllowedPushEndpoint(input.endpoint))
 		throw new HttpError(400, "push endpoint not allowed");
+	// The same endpoint under another account moves to this one (same phone, new sign-in).
 	const row = {
+		userId: uid(),
 		p256dh: input.keys.p256dh,
 		auth: input.keys.auth,
 		userAgent: userAgent?.slice(0, 300) ?? null,
+		lastOkAt: null,
 	};
 	db.insert(pushSubscriptions)
 		.values({ endpoint: input.endpoint, ...row })
@@ -122,8 +134,9 @@ export function savePushSubscription(
 		.run();
 }
 
+/** Unsubscribe one of the current user's devices; other users' endpoints are left alone. */
 export function deletePushSubscription(endpoint: string): void {
 	db.delete(pushSubscriptions)
-		.where(eq(pushSubscriptions.endpoint, endpoint))
+		.where(mineAnd(pushSubscriptions, eq(pushSubscriptions.endpoint, endpoint)))
 		.run();
 }

@@ -1,6 +1,6 @@
 // Applies the phone's queued writes (src/lib/sync-ops.ts). Each op is validated and applied on
 // its own, so one bad op can't block the rest of the queue; the phone keeps rejected ones.
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, or } from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import {
 	exercises,
@@ -15,6 +15,7 @@ import {
 	type SyncOp,
 	syncOp,
 } from "#/lib/sync-ops.ts";
+import { mine, mineAnd, owned, uid } from "./context.ts";
 import { rebuildRecords } from "./records.ts";
 
 /** Parents first: a set may arrive in the same batch as its session and entry. */
@@ -26,24 +27,56 @@ function isNewer(incoming: number, stored: number | undefined) {
 	return stored === undefined || incoming >= stored;
 }
 
+/** The id exists, but under another user: refuse without saying so. */
+function takenByOther(
+	table: typeof sessions | typeof sessionExercises | typeof setLogs,
+	id: string,
+): boolean {
+	return Boolean(
+		db.select({ id: table.id }).from(table).where(eq(table.id, id)).get(),
+	);
+}
+
+/** Shared library or the user's own custom exercise. */
+function exerciseVisible(id: string): boolean {
+	return Boolean(
+		db
+			.select({ id: exercises.id })
+			.from(exercises)
+			.where(
+				and(
+					eq(exercises.id, id),
+					or(isNull(exercises.ownerUserId), eq(exercises.ownerUserId, uid())),
+				),
+			)
+			.get(),
+	);
+}
+
 function applyOp(op: SyncOp, touched: Set<string>): void {
+	const userId = uid();
 	if (op.kind === "session") {
 		const r = op.row;
 		const cur = db
 			.select({ u: sessions.updatedAt })
 			.from(sessions)
-			.where(eq(sessions.id, r.id))
+			.where(owned(sessions, r.id))
 			.get();
+		if (!cur && takenByOther(sessions, r.id)) throw new Rejected("not found");
 		if (!isNewer(r.updatedAt, cur?.u)) return;
 		db.insert(sessions)
-			.values(r)
-			.onConflictDoUpdate({ target: sessions.id, set: r })
+			.values({ ...r, userId })
+			.onConflictDoUpdate({
+				target: sessions.id,
+				set: r,
+				setWhere: mine(sessions),
+			})
 			.run();
 		// Deleting or restoring a session changes which sets count.
 		for (const s of db
 			.selectDistinct({ exerciseId: setLogs.exerciseId })
 			.from(setLogs)
-			.where(eq(setLogs.sessionId, r.id))
+			.where(mineAnd(setLogs, eq(setLogs.sessionId, r.id)))
 			.all())
 			touched.add(s.exerciseId);
 		return;
@@ -53,31 +86,30 @@ function applyOp(op: SyncOp, touched: Set<string>): void {
 		const session = db
 			.select({ id: sessions.id })
 			.from(sessions)
-			.where(eq(sessions.id, r.sessionId))
+			.where(owned(sessions, r.sessionId))
 			.get();
 		if (!session) throw new Rejected("unknown session");
-		if (
-			!db
-				.select({ id: exercises.id })
-				.from(exercises)
-				.where(eq(exercises.id, r.exerciseId))
-				.get()
-		)
-			throw new Rejected("unknown exercise");
+		if (!exerciseVisible(r.exerciseId)) throw new Rejected("unknown exercise");
 		const cur = db
 			.select({
 				u: sessionExercises.updatedAt,
 				sessionId: sessionExercises.sessionId,
 			})
 			.from(sessionExercises)
-			.where(eq(sessionExercises.id, r.id))
+			.where(owned(sessionExercises, r.id))
 			.get();
+		if (!cur && takenByOther(sessionExercises, r.id))
+			throw new Rejected("not found");
 		if (cur && cur.sessionId !== r.sessionId)
 			throw new Rejected("entry moved session");
 		if (!isNewer(r.updatedAt, cur?.u)) return;
 		db.insert(sessionExercises)
-			.values(r)
-			.onConflictDoUpdate({ target: sessionExercises.id, set: r })
+			.values({ ...r, userId })
+			.onConflictDoUpdate({
+				target: sessionExercises.id,
+				set: r,
+				setWhere: mine(sessionExercises),
+			})
 			.run();
 		touched.add(r.exerciseId);
 		return;
@@ -89,7 +121,7 @@ function applyOp(op: SyncOp, touched: Set<string>): void {
 			exerciseId: sessionExercises.exerciseId,
 		})
 		.from(sessionExercises)
-		.where(eq(sessionExercises.id, r.sessionExerciseId))
+		.where(owned(sessionExercises, r.sessionExerciseId))
 		.get();
 	if (!entry) throw new Rejected("unknown entry");
 	if (entry.sessionId !== r.sessionId || entry.exerciseId !== r.exerciseId)
@@ -97,15 +129,20 @@ function applyOp(op: SyncOp, touched: Set<string>): void {
 	const cur = db
 		.select({ u: setLogs.updatedAt, exerciseId: setLogs.exerciseId })
 		.from(setLogs)
-		.where(eq(setLogs.id, r.id))
+		.where(owned(setLogs, r.id))
 		.get();
+	if (!cur && takenByOther(setLogs, r.id)) throw new Rejected("not found");
 	if (!isNewer(r.updatedAt, cur?.u)) return;
 	const est =
 		r.completedAt != null && r.setType !== "warmup" ? e1rmOfSet(r) : null;
 	const row = { ...r, e1rmKg: est == null ? null : round1(est) };
 	db.insert(setLogs)
-		.values(row)
-		.onConflictDoUpdate({ target: setLogs.id, set: row })
+		.values({ ...row, userId })
+		.onConflictDoUpdate({
+			target: setLogs.id,
+			set: row,
+			setWhere: mine(setLogs),
+		})
 		.run();
 	touched.add(r.exerciseId);
 	if (cur) touched.add(cur.exerciseId);

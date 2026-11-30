@@ -1,6 +1,6 @@
-// Stored PR history, rebuilt per exercise from its sets whenever they change. Same replay as
+// Stored PR history, rebuilt per (user, exercise) from its sets whenever they change. Same replay as
 // the phone's in-session alerts (src/engine/records.ts), so both agree.
-import { and, eq, isNotNull, isNull } from "drizzle-orm";
+import { eq, isNotNull, isNull } from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import {
 	personalRecords,
@@ -9,8 +9,9 @@ import {
 	setLogs,
 } from "#/db/schema/index.ts";
 import { type PrSet, replay } from "#/engine/records.ts";
+import { mine, mineAnd, uid } from "./context.ts";
 
-/** Completed sets that count: their entry and session aren't deleted. */
+/** The current user's completed sets that count: their entry and session aren't deleted. */
 export function countedSets(exerciseId?: string) {
 	return db
 		.select({
@@ -35,7 +36,9 @@ export function countedSets(exerciseId?: string) {
 		)
 		.innerJoin(sessions, eq(sessions.id, setLogs.sessionId))
 		.where(
-			and(
+			mineAnd(
+				setLogs,
+				mine(sessions),
 				exerciseId ? eq(setLogs.exerciseId, exerciseId) : undefined,
 				isNotNull(setLogs.completedAt),
 				isNull(setLogs.deletedAt),
@@ -46,15 +49,20 @@ export function countedSets(exerciseId?: string) {
 		.all();
 }
 
+/** Rebuild the current user's PRs for one exercise. */
 export function rebuildRecords(exerciseId: string): void {
+	const userId = uid();
 	const { events } = replay(countedSets(exerciseId) as PrSet[]);
 	db.transaction((tx) => {
 		tx.delete(personalRecords)
-			.where(eq(personalRecords.exerciseId, exerciseId))
+			.where(
+				mineAnd(personalRecords, eq(personalRecords.exerciseId, exerciseId)),
+			)
 			.run();
 		for (const e of events)
 			tx.insert(personalRecords)
 				.values({
+					userId,
 					id: crypto.randomUUID(),
 					exerciseId,
 					kind: e.kind,

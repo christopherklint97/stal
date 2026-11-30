@@ -3,6 +3,8 @@ import { z } from "zod";
 import { db } from "#/db/index.ts";
 import { exercises, routineExercises, routines } from "#/db/schema/index.ts";
 import type { RoutineDto, RoutineExerciseDto } from "#/lib/api-types.ts";
+import { mineAnd, owned, uid } from "./context.ts";
+import { visibleExercise } from "./exercises.ts";
 import { HttpError } from "./http.ts";
 
 export const routineInput = z.object({
@@ -35,24 +37,38 @@ export function saveRoutine(input: z.infer<typeof routineInput>): string {
 		const found = db
 			.select({ id: exercises.id })
 			.from(exercises)
-			.where(inArray(exercises.id, ids))
+			.where(and(inArray(exercises.id, ids), visibleExercise()))
 			.all();
 		if (found.length !== ids.length)
 			throw new HttpError(400, "unknown exercise");
 	}
 	const id = input.id ?? crypto.randomUUID();
-	const existing = db.select().from(routines).where(eq(routines.id, id)).get();
+	const userId = uid();
+	const existing = db.select().from(routines).where(owned(routines, id)).get();
+	// Another user's routine id behaves like an unknown one.
+	if (
+		!existing &&
+		db
+			.select({ id: routines.id })
+			.from(routines)
+			.where(eq(routines.id, id))
+			.get()
+	)
+		throw new HttpError(404, "not found");
 	db.transaction((tx) => {
 		const row = { name: input.name, notes: input.notes, updatedAt: Date.now() };
-		if (existing) tx.update(routines).set(row).where(eq(routines.id, id)).run();
+		if (existing) tx.update(routines).set(row).where(owned(routines, id)).run();
 		else
 			tx.insert(routines)
-				.values({ id, ...row })
+				.values({ id, userId, ...row })
 				.run();
-		tx.delete(routineExercises).where(eq(routineExercises.routineId, id)).run();
+		tx.delete(routineExercises)
+			.where(mineAnd(routineExercises, eq(routineExercises.routineId, id)))
+			.run();
 		input.exercises.forEach((e, position) => {
 			tx.insert(routineExercises)
 				.values({
+					userId,
 					id: crypto.randomUUID(),
 					routineId: id,
 					position,
@@ -69,13 +85,13 @@ export function archiveRoutine(id: string): void {
 	const res = db
 		.update(routines)
 		.set({ archivedAt: Date.now() })
-		.where(eq(routines.id, id))
+		.where(owned(routines, id))
 		.returning({ id: routines.id })
 		.all();
 	if (res.length === 0) throw new HttpError(404, "not found");
 }
 
-/** Routines with their exercises. `programmeId` null = the owner's own templates. */
+/** The current user's routines with their exercises. `programmeId` null = their own templates. */
 export function loadRoutines(where: {
 	programmeId: string | null;
 }): RoutineDto[] {
@@ -83,7 +99,8 @@ export function loadRoutines(where: {
 		.select()
 		.from(routines)
 		.where(
-			and(
+			mineAnd(
+				routines,
 				where.programmeId
 					? eq(routines.programmeId, where.programmeId)
 					: isNull(routines.programmeId),
@@ -102,9 +119,12 @@ export function loadRoutines(where: {
 		.select()
 		.from(routineExercises)
 		.where(
-			inArray(
-				routineExercises.routineId,
-				rows.map((r) => r.id),
+			mineAnd(
+				routineExercises,
+				inArray(
+					routineExercises.routineId,
+					rows.map((r) => r.id),
+				),
 			),
 		)
 		.orderBy(asc(routineExercises.position))

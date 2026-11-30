@@ -15,7 +15,12 @@ import {
 } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db/index.ts";
-import { coachDrafts, routineExercises, setLogs } from "#/db/schema/index.ts";
+import {
+	coachDrafts,
+	routineExercises,
+	routines,
+	setLogs,
+} from "#/db/schema/index.ts";
 import { working } from "#/engine/progression.ts";
 import { GOAL_ORDER, type Goal } from "#/engine/run/plan.ts";
 import { runnerAdditions } from "#/engine/run/strength.ts";
@@ -29,6 +34,7 @@ import {
 	validateDraft,
 } from "#/engine/validate.ts";
 import type { ProgrammeDto } from "#/lib/api-types.ts";
+import { mineAnd, owned, uid } from "./context.ts";
 import {
 	activePainFlags,
 	engineState,
@@ -136,7 +142,8 @@ function loggedSets(sessionIds: string[]): DoneSets[] {
 		.select({ exerciseId: setLogs.exerciseId, sets: sql<number>`count(*)` })
 		.from(setLogs)
 		.where(
-			and(
+			mineAnd(
+				setLogs,
 				inArray(setLogs.sessionId, sessionIds),
 				isNotNull(setLogs.completedAt),
 				isNull(setLogs.deletedAt),
@@ -253,6 +260,7 @@ export function createDraft(input: {
 	const row = db
 		.insert(coachDrafts)
 		.values({
+			userId: uid(),
 			id: crypto.randomUUID(),
 			conversationId: input.conversationId ?? null,
 			source: input.source,
@@ -271,7 +279,8 @@ function expireOld(now = Date.now()) {
 	db.update(coachDrafts)
 		.set({ status: "expired", decidedAt: now })
 		.where(
-			and(
+			mineAnd(
+				coachDrafts,
 				eq(coachDrafts.status, "pending"),
 				lt(coachDrafts.createdAt, now - DRAFT_TTL_DAYS * DAY),
 			),
@@ -284,7 +293,12 @@ export function listDrafts(status?: string[]): DraftDto[] {
 	return db
 		.select()
 		.from(coachDrafts)
-		.where(status ? inArray(coachDrafts.status, status) : undefined)
+		.where(
+			mineAnd(
+				coachDrafts,
+				status ? inArray(coachDrafts.status, status) : undefined,
+			),
+		)
 		.orderBy(desc(coachDrafts.createdAt))
 		.limit(50)
 		.all()
@@ -296,7 +310,7 @@ export function getDraft(
 	id: string,
 ): DraftDto & { names: Record<string, string> } {
 	expireOld();
-	const r = db.select().from(coachDrafts).where(eq(coachDrafts.id, id)).get();
+	const r = db.select().from(coachDrafts).where(owned(coachDrafts, id)).get();
 	if (!r) throw new HttpError(404, "not found");
 	const dto = toDto(r);
 	const ctx = validateCtx();
@@ -324,7 +338,7 @@ export function rejectDraft(id: string): DraftDto {
 		.set({ status: "rejected", decidedAt: Date.now() })
 		.where(
 			and(
-				eq(coachDrafts.id, id),
+				owned(coachDrafts, id),
 				inArray(coachDrafts.status, ["pending", "blocked"]),
 			),
 		)
@@ -336,7 +350,7 @@ export function rejectDraft(id: string): DraftDto {
 
 export function applyDraft(id: string): DraftDto & { routineId?: string } {
 	expireOld();
-	const r = db.select().from(coachDrafts).where(eq(coachDrafts.id, id)).get();
+	const r = db.select().from(coachDrafts).where(owned(coachDrafts, id)).get();
 	if (!r) throw new HttpError(404, "not found");
 	if (r.status !== "pending") throw new HttpError(409, `draft is ${r.status}`);
 	const payload = r.payload as DraftPayload;
@@ -345,7 +359,7 @@ export function applyDraft(id: string): DraftDto & { routineId?: string } {
 	if (!validation.ok) {
 		db.update(coachDrafts)
 			.set({ validation })
-			.where(eq(coachDrafts.id, id))
+			.where(owned(coachDrafts, id))
 			.run();
 		throw new HttpError(
 			409,
@@ -359,7 +373,7 @@ export function applyDraft(id: string): DraftDto & { routineId?: string } {
 		const claimed = tx
 			.update(coachDrafts)
 			.set({ status: "applied", decidedAt: Date.now(), validation })
-			.where(and(eq(coachDrafts.id, id), eq(coachDrafts.status, "pending")))
+			.where(and(owned(coachDrafts, id), eq(coachDrafts.status, "pending")))
 			.returning()
 			.get();
 		if (!claimed) throw new HttpError(409, "draft is no longer pending");
@@ -376,22 +390,36 @@ export function applyDraft(id: string): DraftDto & { routineId?: string } {
 						targetRir: e.after.targetRir,
 						targetLoadKg: e.after.targetLoadKg,
 					})
-					.where(eq(routineExercises.id, e.before.id))
+					.where(owned(routineExercises, e.before.id))
 					.run();
 			}
 		} else if (payload.kind === "days_per_week") {
 			changeDaysPerWeek(payload.days);
 		} else if (payload.kind === "runner_strength") {
 			for (const a of payload.adds) {
+				if (
+					!tx
+						.select({ id: routines.id })
+						.from(routines)
+						.where(owned(routines, a.routineId))
+						.get()
+				)
+					throw new HttpError(409, "unknown routine");
 				const info = ctx.exercise(a.exerciseId);
 				const position =
 					(tx
 						.select({ n: sql<number>`max(${routineExercises.position})` })
 						.from(routineExercises)
-						.where(eq(routineExercises.routineId, a.routineId))
+						.where(
+							mineAnd(
+								routineExercises,
+								eq(routineExercises.routineId, a.routineId),
+							),
+						)
 						.get()?.n ?? -1) + 1;
 				tx.insert(routineExercises)
 					.values({
+						userId: uid(),
 						id: crypto.randomUUID(),
 						routineId: a.routineId,
 						exerciseId: a.exerciseId,
