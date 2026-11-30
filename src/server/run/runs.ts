@@ -375,6 +375,7 @@ export function ingestFit(
 	tz: string,
 	source: "fit" | "garmin_api" = "fit",
 	externalId: string | null = null,
+	title = "",
 ): IngestResult {
 	const sha256 = createHash("sha256").update(bytes).digest("hex");
 	const seen = db
@@ -416,6 +417,7 @@ export function ingestFit(
 			tz,
 			fitFileId: fileId,
 			externalId,
+			title,
 		});
 		tx.update(fitFiles)
 			.set({ runId: res.runId })

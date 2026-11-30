@@ -13,7 +13,7 @@
 // The API key comes from the environment only and is never logged, stored or sent anywhere
 // except the token endpoint. Rate limits aren't published: syncs run at most hourly (nightly
 // by default) and stop on HTTP 429.
-import { eq, isNotNull } from "drizzle-orm";
+import { and, count, eq, isNotNull, isNull } from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import { appSettings, healthMetrics, runs } from "#/db/schema/index.ts";
 import { isoOf, localDay } from "#/engine/run/days.ts";
@@ -76,14 +76,31 @@ function store(s: Stored) {
 
 export const garminConfigured = () => Boolean(env.GARMIN_API_KEY);
 
+/** Runs and health values from Garmin kept so far. */
+function totals(): { activities: number; metrics: number } {
+	const activities =
+		db
+			.select({ n: count() })
+			.from(runs)
+			.where(and(eq(runs.source, "garmin_api"), isNull(runs.deletedAt)))
+			.get()?.n ?? 0;
+	const metrics =
+		db
+			.select({ n: count() })
+			.from(healthMetrics)
+			.where(eq(healthMetrics.source, "garmin_api"))
+			.get()?.n ?? 0;
+	return { activities, metrics };
+}
+
 /** Data from a Garmin device is in use (Garmin's attribution rule for the coach and charts). */
 export function garminHasData(): boolean {
-	const s = stored();
-	return s.activities > 0 || s.metrics > 0;
+	const t = totals();
+	return t.activities > 0 || t.metrics > 0;
 }
 
 export function garminStatus(): GarminStatus {
-	return { configured: garminConfigured(), ...stored() };
+	return { configured: garminConfigured(), ...stored(), ...totals() };
 }
 
 // --- HTTP --------------------------------------------------------------------------------
@@ -256,7 +273,7 @@ async function importActivity(
 					? unzip(bytes).find((e) => /\.fit$/i.test(e.name))?.data
 					: bytes;
 			if (fit) {
-				const r = ingestFit(name, fit, tz, "garmin_api", ext);
+				const r = ingestFit(name, fit, tz, "garmin_api", ext, a.activityName);
 				if (r.status !== "error") return r;
 			}
 		}
