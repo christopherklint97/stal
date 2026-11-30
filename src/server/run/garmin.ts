@@ -138,7 +138,11 @@ async function getToken(now = Date.now()): Promise<string> {
 	// The sample client reads a bare JWT; accept a JSON wrapper too without guessing further.
 	let value = text;
 	if (text.startsWith("{")) {
-		const j = JSON.parse(text) as Record<string, unknown>;
+		// A parse error can quote the body, so it's replaced with a fixed message.
+		let j: Record<string, unknown> = {};
+		try {
+			j = JSON.parse(text) as Record<string, unknown>;
+		} catch {}
 		value = String(j.token ?? j.accessToken ?? j.access_token ?? "");
 	}
 	if (value.split(".").length !== 3)

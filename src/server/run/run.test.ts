@@ -810,6 +810,92 @@ describe("Garmin Personal API adapter (fake network)", () => {
 		(env as { GARMIN_API_KEY?: string }).GARMIN_API_KEY = undefined;
 	});
 
+	test("a hostile or broken Garmin never gets the key or token into logs, errors or API responses", async () => {
+		const key = "secret-key-ABC123";
+		(env as { GARMIN_API_KEY?: string }).GARMIN_API_KEY = key;
+		const exp = Math.floor(Date.now() / 1000) + 86_400;
+		const jwt = `h.${Buffer.from(JSON.stringify({ exp, sub: "secret-token-XYZ" })).toString("base64url")}.s`;
+		const secrets = [key, jwt, "secret-token-XYZ"];
+		const logs: string[] = [];
+		const methods = ["log", "info", "warn", "error", "debug"] as const;
+		const orig = methods.map((m) => console[m]);
+		for (const m of methods)
+			console[m] = (...a: unknown[]) =>
+				void logs.push(
+					a
+						.map((x) =>
+							x instanceof Error ? `${x.message} ${x.stack}` : String(x),
+						)
+						.join(" "),
+				);
+		const tokenUrls: string[] = [];
+		const echo = (init?: RequestInit) =>
+			`${new Headers(init?.headers).get("authorization")} ${key} ${jwt}`;
+		const scenarios: [string, Parameters<typeof setGarminFetch>[0]][] = [
+			[
+				"token endpoint error echoing the key",
+				async (_url, init) => new Response(echo(init), { status: 500 }),
+			],
+			[
+				"malformed JSON token containing the key",
+				async () => new Response(`{"token": "${key}`),
+			],
+			[
+				"data call error echoing the token",
+				async (url, init) =>
+					url.includes("/personal-api-key/token")
+						? new Response(jwt)
+						: new Response(echo(init), { status: 500 }),
+			],
+			[
+				"network error quoting the headers",
+				async (url, init) => {
+					if (url.includes("/personal-api-key/token")) return new Response(jwt);
+					throw new Error(`connect failed: ${echo(init)}`);
+				},
+			],
+			[
+				"token rejected on every data call",
+				async (url) =>
+					url.includes("/personal-api-key/token")
+						? new Response(jwt)
+						: new Response(jwt, { status: 401 }),
+			],
+		];
+		try {
+			for (const [name, fake] of scenarios) {
+				setGarminFetch(async (url, init) => {
+					if (url.includes("/personal-api-key/token")) tokenUrls.push(url);
+					return (fake as NonNullable<typeof fake>)(url, init);
+				});
+				const status = await syncGarmin();
+				expect([name, status.lastError]).toEqual([name, expect.any(String)]);
+				const sync = await call("POST", "/api/garmin/sync");
+				const get = await call("GET", "/api/garmin");
+				for (const text of [
+					JSON.stringify(status),
+					JSON.stringify(sync.data),
+					JSON.stringify(get.data),
+					logs.join("\n"),
+				])
+					for (const secret of secrets)
+						expect([name, text.includes(secret)]).toEqual([name, false]);
+			}
+		} finally {
+			methods.forEach((m, i) => {
+				console[m] = orig[i];
+			});
+			(env as { GARMIN_API_KEY?: string }).GARMIN_API_KEY = undefined;
+		}
+		expect(logs.length).toBeGreaterThan(0);
+		// The token URL carries no key and no query string; the key travels only in a header.
+		expect(tokenUrls.length).toBeGreaterThan(0);
+		for (const u of tokenUrls) {
+			expect(u).not.toContain(key);
+			expect(new URL(u).search).toBe("");
+		}
+	});
+
 	test("daily summaries parser tolerates missing fields", () => {
 		expect(
 			readDailySummaries({ data: [{ calendarDate: "2026-01-01" }, {}] }),
