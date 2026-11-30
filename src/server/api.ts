@@ -665,6 +665,12 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 	],
 ];
 
+/** Every API route (method + pattern), for tests that must cover all of them. */
+export const apiRoutes = routes.map(([method, pattern]) => ({
+	method,
+	pattern,
+}));
+
 const compiled = routes.map(([method, pattern, handler]) => {
 	const names: string[] = [];
 	const re = new RegExp(
