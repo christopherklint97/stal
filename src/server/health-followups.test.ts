@@ -2,6 +2,7 @@
 // the health reminders.
 import { beforeAll, describe, expect, test } from "bun:test";
 import { db } from "#/db/index.ts";
+import { painFlags } from "#/db/schema/index.ts";
 import {
 	defaultHealthProfile,
 	type HealthProfile,
@@ -20,7 +21,7 @@ import { asUser, createTestUser, headersFor } from "#/test/users.ts";
 import { handleApi } from "./api.ts";
 import type { RequestUser } from "./context.ts";
 import { ensureExercises } from "./exercise-seed.ts";
-import { healthToday, saveGoal } from "./health.ts";
+import { healthToday, saveDailyCheckin, saveGoal } from "./health.ts";
 import { dismissReminder, pushReminders } from "./reminders.ts";
 import { runningState } from "./run/plan.ts";
 
@@ -351,6 +352,180 @@ describe("the walk-run path in her week", () => {
 			),
 		);
 		expect(saved.health?.runPath).toBe(false);
+	});
+
+	const lightAnswers = () =>
+		answers({
+			runPath: true,
+			days: ALL,
+			screen: {
+				...answers().screen,
+				at: now(),
+				answers: {
+					heart: false,
+					chest_pain: false,
+					dizziness: false,
+					chronic: true,
+					medication: false,
+					joint: false,
+					supervised: false,
+				},
+				cleared: "no",
+			},
+		});
+
+	test("a held run with a pain flag is dropped, not turned into a walk", async () => {
+		const u = await onPath();
+		await startPlan(u);
+		asUser(u, () =>
+			saveGoal({ goal: "health", health: lightAnswers() }, now()),
+		);
+		db.insert(painFlags)
+			.values({
+				id: crypto.randomUUID(),
+				userId: u.id,
+				region: "knee",
+				level: "red",
+				rule: "test",
+				expiresAt: now() + 14 * 86_400_000,
+			})
+			.run();
+		const h = asUser(u, () => healthToday(now())) as HealthDto;
+		const runs = h.queue.filter((q) => q.run);
+		expect(runs.length).toBeGreaterThan(0);
+		for (const q of runs) {
+			expect(q.dropped).toBe(true);
+			expect(q.run?.held).toBe(false);
+			expect(q.modality).not.toBe("brisk_walk");
+		}
+		expect(h.nextUp == null || !runs.some((q) => q.id === h.nextUp)).toBe(true);
+	});
+
+	test("hiding running pauses the path in her week, and turning it on brings it back", async () => {
+		const u = await onPath();
+		const walksOnly = asUser(u, () => healthToday(now())) as HealthDto;
+		await startPlan(u);
+		const on = asUser(u, () => healthToday(now())) as HealthDto;
+		expect(on.queue.some((q) => q.kind === "run")).toBe(true);
+
+		await call(u, "PUT", "/api/settings/ui", { running: false });
+		const off = asUser(u, () => healthToday(now())) as HealthDto;
+		expect(off.runPath).toBe("off");
+		expect(off.queue.some((q) => q.run || q.kind === "run")).toBe(false);
+		// Walks fill her movement minutes, as before the run plan started.
+		expect(aerobic(off)).toBe(aerobic(walksOnly));
+		// Her choice and the run plan are kept.
+		expect(off.profile.runPath).toBe(true);
+		expect(asUser(u, () => runningState(now())).plan).not.toBeNull();
+
+		await call(u, "PUT", "/api/settings/ui", { running: true });
+		const back = asUser(u, () => healthToday(now())) as HealthDto;
+		expect(back.runPath).toBe("active");
+		expect(back.queue.filter((q) => q.kind === "run").map((q) => q.id)).toEqual(
+			on.queue.filter((q) => q.kind === "run").map((q) => q.id),
+		);
+		expect(aerobic(back)).toBe(aerobic(on));
+	});
+});
+
+describe("her daily check-in reaches the run plan", () => {
+	const TZ = "Europe/Stockholm";
+	const ALL = [0, 1, 2, 3, 4, 5, 6] as HealthProfile["days"];
+	const MONDAY = Date.parse(
+		`${isoOf(weekOf(localDay(Date.now(), TZ)))}T07:00:00Z`,
+	);
+
+	/** On the run path with a plan; `at` is 08:00 on the day of her first run. */
+	async function onRunDay() {
+		const u = createTestUser();
+		asUser(u, () =>
+			saveGoal(
+				{ goal: "health", health: answers({ runPath: true, days: ALL }) },
+				MONDAY,
+			),
+		);
+		const res = await call(u, "POST", "/api/running/plan", {
+			goal: "5k",
+			startDate: isoOf(localDay(MONDAY, TZ)),
+			ready: true,
+		});
+		expect(res.status).toBe(200);
+		const first = asUser(u, () => runningState(MONDAY)).week?.runs.find(
+			(r) => r.status === "planned" && r.day != null,
+		);
+		const day = first?.day as number;
+		const at = Date.parse(`${isoOf(day)}T07:00:00Z`);
+		const run = asUser(u, () => runningState(at)).week?.runs.find(
+			(r) => r.day === day,
+		);
+		expect(run?.status).toBe("planned");
+		return { u, day, at, run: run as NonNullable<typeof run> };
+	}
+
+	const checkin = (
+		u: RequestUser,
+		day: number,
+		over: Partial<Parameters<typeof saveDailyCheckin>[0]>,
+	) =>
+		asUser(u, () =>
+			saveDailyCheckin({
+				date: isoOf(day),
+				energy: 4,
+				mood: 4,
+				sleep: 4,
+				ill: "none",
+				...over,
+			}),
+		);
+
+	test("a fever or an illness below the neck blocks today's run, on /run and in her queue", async () => {
+		const { u, day, at, run } = await onRunDay();
+		checkin(u, day, { ill: "below_neck_or_fever" });
+		const s = asUser(u, () => runningState(at));
+		const r = s.week?.runs.find((x) => x.key === run.key);
+		expect(r?.status).toBe("blocked");
+		expect(r?.reasons.some((x) => x.code === "ill_rest")).toBe(true);
+		expect(s.todayRun == null || s.todayRun.status === "blocked").toBe(true);
+		const h = asUser(u, () => healthToday(at)) as HealthDto;
+		const q = h.queue.find((x) => x.run?.key === run.key);
+		expect(q?.dropped).toBe(true);
+		expect(q?.run?.note).toBe(
+			r?.reasons.find((x) => x.code === "ill_rest")?.text ?? "",
+		);
+		expect(h.nextUp).not.toBe(q?.id);
+		// Only that day: tomorrow the run is placed again.
+		const next = asUser(u, () => runningState(at + 86_400_000));
+		const again = next.week?.runs.find((x) => x.key === run.key);
+		expect(again?.status).toBe("planned");
+		expect(again?.day).toBeGreaterThan(day);
+	});
+
+	for (const [name, over] of [
+		["a head cold", { ill: "above_neck" as const }],
+		["a low day", { energy: 1, mood: 1, sleep: 1 }],
+	] as const)
+		test(`${name} makes today's run easy and shorter, the same on /run and in her queue`, async () => {
+			const { u, day, at, run } = await onRunDay();
+			checkin(u, day, over);
+			const r = asUser(u, () => runningState(at)).week?.runs.find(
+				(x) => x.key === run.key,
+			);
+			expect(r?.status).toBe("planned");
+			expect(r?.reasons.some((x) => x.code === "readiness_low")).toBe(true);
+			expect(r?.minutes).toBeLessThan(run.minutes);
+			const h = asUser(u, () => healthToday(at)) as HealthDto;
+			const q = h.queue.find((x) => x.run?.key === run.key);
+			expect(q?.minutes).toBe(r?.minutes);
+		});
+
+	test("a normal check-in changes nothing", async () => {
+		const { u, day, at, run } = await onRunDay();
+		checkin(u, day, {});
+		const r = asUser(u, () => runningState(at)).week?.runs.find(
+			(x) => x.key === run.key,
+		);
+		expect(r?.minutes).toBe(run.minutes);
+		expect(r?.reasons.some((x) => x.code === "readiness_low")).toBe(false);
 	});
 });
 

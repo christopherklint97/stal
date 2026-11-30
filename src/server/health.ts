@@ -97,11 +97,13 @@ import type {
 	HealthQueueItem,
 } from "#/lib/api-types.ts";
 import { mine, mineAnd, owned, uid } from "./context.ts";
+import { checkinsSince } from "./daily-checkin.ts";
 import { activePainFlags } from "./engine.ts";
 import { goalOf, replanHealthWeek } from "./goal.ts";
 import { HttpError } from "./http.ts";
 import { healthReminders } from "./reminders.ts";
-import { healthRunHold, runWeekForHealth } from "./run/plan.ts";
+import { healthRunHold, heldOnly, runWeekForHealth } from "./run/plan.ts";
+import { getUiPrefs } from "./settings.ts";
 
 // --- profile ---
 
@@ -308,21 +310,6 @@ export function saveDailyCheckin(
 		})
 		.run();
 	return c;
-}
-
-function checkinsSince(from: string): DailyCheckin[] {
-	return db
-		.select({
-			date: dailyCheckins.date,
-			energy: dailyCheckins.energy,
-			mood: dailyCheckins.mood,
-			sleep: dailyCheckins.sleep,
-			ill: dailyCheckins.ill,
-		})
-		.from(dailyCheckins)
-		.where(mineAnd(dailyCheckins, gte(dailyCheckins.date, from)))
-		.orderBy(asc(dailyCheckins.date))
-		.all() as DailyCheckin[];
 }
 
 // --- activities ---
@@ -560,7 +547,10 @@ function daysOff(today: number, tz: string): number | null {
 /** This week's stored plan, generated on first read from last week's reality (§6.2). */
 /** Where the walk-to-run path stands, with this week's runs from the run plan. */
 function runPathOf(p: HealthProfile, now: number) {
-	if (!p.runPath) return { path: "off" as const, week: null };
+	// "Show running" off pauses the path in her week: walks fill her minutes. The run plan and
+	// her choice stay, and the runs come back when she turns it on.
+	if (!p.runPath || !getUiPrefs().running)
+		return { path: "off" as const, week: null };
 	const week = runWeekForHealth(now);
 	if (healthRunHold(now)) return { path: "held" as const, week };
 	return week
@@ -977,7 +967,8 @@ function runItems(
 		const id = `R${r.index + 1}`;
 		const at = r.day != null && r.day >= start && r.day < start + 7;
 		const blocked = r.status === "blocked";
-		const walk = held && blocked;
+		// Held by her mode: a walk of the same minutes. A pain-gate or sick-day block drops it.
+		const walk = held && heldOnly(r);
 		return {
 			id,
 			kind: walk ? "aerobic" : "run",
@@ -1003,6 +994,7 @@ function runItems(
 							(x) =>
 								x.code === "red_rest" ||
 								x.code === "pain_flag" ||
+								x.code === "ill_rest" ||
 								x.code.startsWith("health_"),
 						)?.text ?? null)
 					: null,

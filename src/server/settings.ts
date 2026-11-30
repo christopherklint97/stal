@@ -13,7 +13,7 @@ import {
 	withDefaults,
 } from "#/engine/settings.ts";
 import { mineAnd, uid } from "./context.ts";
-import { goalOf } from "./goal.ts";
+import { goalOf, replanHealthWeek } from "./goal.ts";
 
 const KEY = "gym";
 const UI_KEY = "ui";
@@ -60,7 +60,10 @@ export function getUiPrefs(): UiPrefs {
 
 /** Only hides parts of the app: no data, plan or setting changes beyond the switch itself. */
 export function saveUiPrefs(patch: z.infer<typeof uiPrefsInput>): UiPrefs {
-	const value = { ...getUiPrefs(), ...patch };
+	const before = getUiPrefs();
+	const value = { ...before, ...patch };
 	write(UI_KEY, value);
+	// Running in or out of her Health & energy week: plan this week again.
+	if (value.running !== before.running) replanHealthWeek();
 	return value;
 }

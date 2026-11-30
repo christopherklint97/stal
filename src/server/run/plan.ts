@@ -62,6 +62,7 @@ import type {
 	RunPlanDto,
 } from "#/lib/api-types.ts";
 import { mineAnd, owned, uid } from "../context.ts";
+import { runDayAdjustment } from "../daily-checkin.ts";
 import { exerciseInfos, recentCheckins, weeklyVolume } from "../engine.ts";
 import { goalOf, replanHealthWeek } from "../goal.ts";
 import { HttpError } from "../http.ts";
@@ -488,6 +489,24 @@ export function healthRunHold(now = Date.now()): Reason | null {
 	return null;
 }
 
+/** Blocks that take a run off the week: the pain gate and a sick day. */
+const OFF_CODES = new Set(["red_rest", "pain_flag", "ill_rest"]);
+
+/**
+ * Blocked only by her Health & energy mode (light, pregnancy, early postpartum): the run keeps
+ * its day and Today offers a walk of the same minutes. Any other block drops it.
+ */
+export const heldOnly = (r: Pick<PlannedRun, "status" | "reasons">) =>
+	r.status === "blocked" && !r.reasons.some((x) => OFF_CODES.has(x.code));
+
+const illRestReason = (): Reason => ({
+	code: "ill_rest",
+	text: tr({
+		en: "Rest today: you checked in with a fever or an illness below the neck. Running waits until you feel better.",
+		sv: "Vila i dag: du checkade in med feber eller sjukdom under halsen. Löpningen väntar tills du mår bättre.",
+	}),
+});
+
 // --- the whole picture --------------------------------------------------------------------
 
 type Computed = {
@@ -530,12 +549,20 @@ function compute(now = Date.now(), planOverride?: RunPlanDto): Computed | null {
 	const liftDeload = pw?.phase === "deload" || Boolean(pw?.reactiveDeload);
 	const checks = recentCheckins(now);
 	const todays = checks.filter((c) => localDay(c.at, tz) === today).at(-1);
-	const readinessLow = todays
-		? readinessLevel(
-				todays,
-				checks.filter((c) => c.at < todays.at && c.at > todays.at - 28 * DAY),
-			).level === "low"
-		: false;
+	// Her Health & energy check-in counts too (research 05 §6.4), the same way Today reads it:
+	// a low day or a head cold makes the run easy and shorter; a fever or an illness below the
+	// neck takes today's run off.
+	const daily = goalOf().health ? runDayAdjustment(today) : null;
+	const illRest = daily?.level === "ill_rest";
+	const readinessLow =
+		(todays
+			? readinessLevel(
+					todays,
+					checks.filter((c) => c.at < todays.at && c.at > todays.at - 28 * DAY),
+				).level === "low"
+			: false) ||
+		daily?.level === "low" ||
+		daily?.level === "ill_light";
 	const pace = recentPace(runs, today);
 	const overrides = Object.fromEntries(
 		Object.entries(plan.config.overrides).filter(
@@ -599,9 +626,7 @@ function compute(now = Date.now(), planOverride?: RunPlanDto): Computed | null {
 		done: r.status === "done",
 		// A run held only by her Health & energy mode keeps a day: Today shows it as a walk of
 		// the same minutes on that day. Pain-gate blocks take the run off the week.
-		blocked:
-			r.status === "blocked" &&
-			r.reasons.some((x) => x.code === "red_rest" || x.code === "pain_flag"),
+		blocked: r.status === "blocked" && !heldOnly(r),
 	}));
 	const schedule = scheduleWeek({
 		week,
@@ -614,10 +639,18 @@ function compute(now = Date.now(), planOverride?: RunPlanDto): Computed | null {
 	});
 	const dayOfKey = new Map(schedule.runs.map((r) => [r.key, r.day]));
 	const dropped = new Set(schedule.dropped);
-	const placed = weekly.runs.map((r) => ({
-		...r,
-		day: dayOfKey.get(r.key) ?? r.day,
-	}));
+	const placed = weekly.runs.map((r): PlannedRun => {
+		const day = dayOfKey.get(r.key) ?? r.day;
+		// A sick day blocks today's run with the reason; from tomorrow it is placed again.
+		return illRest && day === today && r.status === "planned"
+			? {
+					...r,
+					day,
+					status: "blocked",
+					reasons: [...r.reasons, illRestReason()],
+				}
+			: { ...r, day };
+	});
 	return {
 		plan,
 		settings,
