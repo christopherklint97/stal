@@ -213,6 +213,23 @@ describe("the week", () => {
 		expect(a?.short.rounds).toBe(2);
 		// Monday is a home day: dumbbell-level ladders; Wednesday is the gym.
 		expect(a?.full.exercises[0]?.slot).toBe("squat@db");
+		// New rungs start on her lightest band and, at home, her lightest dumbbells.
+		const loadType = new Map(
+			db
+				.select()
+				.from(exercises)
+				.all()
+				.map((r) => [r.id, r.loadType]),
+		);
+		const planned = Object.values(h.sessions).flatMap((x) => x.full.exercises);
+		const banded = planned.filter((e) => loadType.get(e.exerciseId) === "band");
+		expect(banded.length).toBeGreaterThan(0);
+		for (const e of banded) expect(e.band).toBe("light");
+		for (const e of planned.filter(
+			(e) =>
+				loadType.get(e.exerciseId) === "dumbbell" && !e.slot.endsWith("@gym"),
+		))
+			expect(e.loadKg).toBe(4);
 	});
 
 	test("a done session moves Next up; activities count as movement", () => {

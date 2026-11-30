@@ -95,6 +95,22 @@ function at(ctx: ProgressCtx, rank: number) {
 	return { rank: r, rung: ctx.ladder[r] as Rung };
 }
 
+/** A new rung starts on her lightest band or dumbbell (calibration moves it from there). */
+function startLoad(
+	ctx: ProgressCtx,
+	rung: Rung,
+): Pick<PatternState, "band" | "loadKg"> {
+	const kind = ctx.loadOf(rung.ex).kind;
+	return {
+		band: kind === "band" ? (ctx.bands[0] ?? null) : null,
+		// At the gym she picks the weight; at home it's her lightest pair.
+		loadKg:
+			kind === "kg" && ctx.level !== "gym" && ctx.dumbbellsKg.length > 0
+				? Math.min(...ctx.dumbbellsKg)
+				: null,
+	};
+}
+
 function initial(ctx: ProgressCtx): PatternState {
 	const { rank, rung } = at(ctx, ctx.startRank);
 	return {
@@ -107,8 +123,7 @@ function initial(ctx: ProgressCtx): PatternState {
 		repMax: HI,
 		target: timed(rung) ? holdStart(rung) : HI,
 		tempo: rung.tempo ?? null,
-		band: null,
-		loadKg: null,
+		...startLoad(ctx, rung),
 		reason: "CALIBRATE",
 		calibrating: true,
 		atTop: 0,
@@ -127,8 +142,7 @@ function toRung(ctx: ProgressCtx, s: PatternState, rank: number): PatternState {
 		tempo: n.rung.tempo ?? null,
 		repMax: HI,
 		target: timed(n.rung) ? holdStart(n.rung) : LO,
-		band: ctx.loadOf(n.rung.ex).kind === "band" ? (ctx.bands[0] ?? null) : null,
-		loadKg: null,
+		...startLoad(ctx, n.rung),
 		atTop: 0,
 		misses: 0,
 	};

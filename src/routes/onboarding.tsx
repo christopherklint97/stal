@@ -70,6 +70,12 @@ const kgList = (s: string) =>
 	].sort((a, b) => a - b);
 
 function Onboarding() {
+	// The form starts from her saved answers, so wait for the local copy to load.
+	const ready = useApp((s) => s.ready);
+	return ready ? <OnboardingForm /> : null;
+}
+
+function OnboardingForm() {
 	const t = useT();
 	const o = t.health.onboarding;
 	const navigate = useNavigate();
