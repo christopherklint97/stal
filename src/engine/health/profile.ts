@@ -248,13 +248,9 @@ export function healthMode(
 	const a = p.screen.answers;
 	if (screenYes(a, URGENT_SCREEN) && !p.screen.assessed) return "blocked";
 	if (screenYes(a) && p.screen.cleared !== "yes") return "light";
-	if (p.pregnancy.status === "pregnant") {
-		// The branch ends at her stated due date (§5.4): from then the early-postpartum
-		// defaults apply, counted from the due date, until she updates her answer.
-		const w = weeksSince(p.pregnancy.due, now);
-		if (w == null || w < 0) return "pregnancy";
-		return w < 12 ? "postpartum" : "normal";
-	}
+	// While she says she is pregnant the pregnancy plan holds, whatever the date: past the due
+	// date the birth reminder asks for the birth date, and early postpartum counts from that.
+	if (p.pregnancy.status === "pregnant") return "pregnancy";
 	if (p.pregnancy.status === "postpartum") {
 		const w = weeksSince(p.pregnancy.since, now);
 		if (w == null || w < 12) return "postpartum";

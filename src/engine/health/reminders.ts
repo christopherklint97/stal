@@ -40,7 +40,7 @@ function occurrence(today: number, first: number, every: number) {
 	return today < first ? null : Math.floor((today - first) / every);
 }
 
-/** The pregnancy branch ends at her stated due date (§5.4). */
+/** Past her stated due date (§5.4): the four-weekly check becomes "has the baby arrived?". */
 export function duePassed(
 	p: Pick<HealthProfile, "pregnancy">,
 	now: number,

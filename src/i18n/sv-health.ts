@@ -252,7 +252,7 @@ export const health: Messages["health"] = {
 		},
 		birth: {
 			title: "Ditt beräknade datum har passerat",
-			body: "Planen har gått över till de första veckorna efter förlossningen. Har bebisen kommit? Lägg in födelsedatumet så räknas veckorna från rätt dag.",
+			body: "Planen följer graviditeten tills du uppdaterar den. Har bebisen kommit? Lägg in födelsedatumet så går planen över till de första veckorna efter förlossningen.",
 			action: "Lägg in födelsedatumet",
 		},
 		dismiss: "Inte nu",

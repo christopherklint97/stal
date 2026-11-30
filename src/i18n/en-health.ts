@@ -252,7 +252,7 @@ export const health = {
 		},
 		birth: {
 			title: "Your due date has passed",
-			body: "Your plan has moved to the early weeks after birth. Has the baby arrived? Add the birth date so the weeks count from the right day.",
+			body: "Your plan stays on the pregnancy settings until you update it. Has the baby arrived? Add the birth date and the plan moves on to the first weeks after birth.",
 			action: "Add the birth date",
 		},
 		dismiss: "Not now",
