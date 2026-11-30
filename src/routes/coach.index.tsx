@@ -233,6 +233,7 @@ function Chat({
 			<p className="text-muted-foreground text-xs">
 				{t.coach.disclaimer}
 				{status.fixtures && ` ${t.coach.fixtures}`}
+				{status.garminData && ` ${t.run.garmin.coachAttribution}`}
 			</p>
 			<section aria-live="polite" className="space-y-3">
 				{visible.length === 0 && !sending && (

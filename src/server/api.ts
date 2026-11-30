@@ -66,7 +66,12 @@ import {
 import { cancelTimer, upsertTimer } from "./rest-timers.ts";
 import { archiveRoutine, routineInput, saveRoutine } from "./routines.ts";
 import { encodeWorkout } from "./run/fit.ts";
-import { garminStatus, healthSummary, syncGarmin } from "./run/garmin.ts";
+import {
+	garminHasData,
+	garminStatus,
+	healthSummary,
+	syncGarmin,
+} from "./run/garmin.ts";
 import {
 	afterCheckin,
 	archiveRunPlan,
@@ -78,13 +83,13 @@ import {
 	runningState,
 	runPlanInput,
 	runSettingsInput,
+	runsWithGate,
 	updateRunSettings,
 } from "./run/plan.ts";
 import {
 	checkinInput,
 	createManualRun,
 	deleteRun,
-	listRuns,
 	manualRunInput,
 	runFile,
 	runPatch,
@@ -322,6 +327,7 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 			settings: coachSettings(),
 			spend: monthSpend(),
 			conversations: listConversations(),
+			garminData: garminHasData(),
 		}),
 	],
 	[
@@ -420,7 +426,7 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 	[
 		"GET",
 		"/api/runs",
-		({ url }) => listRuns(Number(url.searchParams.get("before")) || null),
+		({ url }) => runsWithGate(Number(url.searchParams.get("before")) || null),
 	],
 	[
 		"POST",

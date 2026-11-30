@@ -76,6 +76,12 @@ function store(s: Stored) {
 
 export const garminConfigured = () => Boolean(env.GARMIN_API_KEY);
 
+/** Data from a Garmin device is in use (Garmin's attribution rule for the coach and charts). */
+export function garminHasData(): boolean {
+	const s = stored();
+	return s.activities > 0 || s.metrics > 0;
+}
+
 export function garminStatus(): GarminStatus {
 	return { configured: garminConfigured(), ...stored() };
 }

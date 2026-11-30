@@ -235,6 +235,8 @@ export type CoachStatus = {
 		capUsd: number;
 	};
 	conversations: { id: string; title: string; updatedAt: number }[];
+	/** Garmin device data reaches the coach's tools (attribution line). */
+	garminData: boolean;
 };
 
 // --- running (Phase 3) ---------------------------------------------------------------------
@@ -315,6 +317,8 @@ export type RunningDto = {
 		start: number;
 		days: { day: number; items: CalendarItem[] }[];
 		collisions: Collision[];
+		/** Back-to-back easy days are fine once quality work has started. */
+		consecutiveOk: boolean;
 		runs: PlannedRun[];
 		dropped: PlannedRun[];
 		total: number;
@@ -350,4 +354,21 @@ export type RunningDto = {
 	hrMaxSource: "setting" | "observed" | null;
 	pace: number | null;
 	garmin: { connected: boolean; attribution: boolean };
+};
+
+export type GarminDto = {
+	status: {
+		configured: boolean;
+		lastAttemptAt: number | null;
+		lastSuccessAt: number | null;
+		lastError: string | null;
+		activities: number;
+		metrics: number;
+		verified: boolean;
+	};
+	health: {
+		kind: string;
+		latest: { date: string; value: number } | null;
+		series: { date: string; value: number }[];
+	}[];
 };

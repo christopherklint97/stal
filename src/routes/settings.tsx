@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { Download, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -14,8 +14,8 @@ import {
 import type { GymSettings } from "#/engine/settings.ts";
 import { type ThemePref, useTheme } from "#/hooks/use-theme.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
-import { api } from "#/lib/api.ts";
-import type { CoachStatus } from "#/lib/api-types.ts";
+import { ApiError, api } from "#/lib/api.ts";
+import type { CoachStatus, GarminDto } from "#/lib/api-types.ts";
 import {
 	flush,
 	refresh,
@@ -281,6 +281,8 @@ function SettingsPage() {
 					</Button>
 				</Section>
 
+				<GarminSettings />
+
 				<CoachSettings />
 
 				<Section title={t.settings.data}>
@@ -458,6 +460,101 @@ function CoachSettings() {
 					</ul>
 				)}
 			</div>
+		</Section>
+	);
+}
+
+const metricText = (kind: string, v: number) =>
+	kind === "sleep_seconds"
+		? `${Math.floor(v / 3600)} h ${String(Math.round((v % 3600) / 60)).padStart(2, "0")} min`
+		: kind === "resting_hr"
+			? `${Math.round(v)} bpm`
+			: kind === "hrv"
+				? `${Math.round(v)} ms`
+				: fmt.kg(Math.round(v * 10) / 10);
+
+function GarminSettings() {
+	const t = useT();
+	const g = t.run.garmin;
+	const { data, reload } = useFetch<GarminDto>("/api/garmin");
+	const [busy, setBusy] = useState(false);
+	if (!data) return null;
+	const s = data.status;
+	async function sync() {
+		setBusy(true);
+		try {
+			await api("/api/garmin/sync", { body: {} });
+			toast.success(g.synced);
+		} catch (e) {
+			toast.error(e instanceof ApiError ? e.message : t.common.needsConnection);
+		} finally {
+			setBusy(false);
+			reload();
+		}
+	}
+	const metrics = data.health.filter((h) => h.latest);
+	return (
+		<Section id="garmin" title={g.title}>
+			{s.configured ? (
+				<div className="space-y-1 text-sm">
+					<p className="font-medium">{g.configured}</p>
+					{!s.verified && (
+						<p className="text-muted-foreground text-xs">{g.unverified}</p>
+					)}
+					<p className="text-muted-foreground">
+						{s.lastSuccessAt
+							? format(g.lastSync, {
+									when: `${fmt.date(s.lastSuccessAt)} ${fmt.time(s.lastSuccessAt)}`,
+								})
+							: g.never}
+						{" · "}
+						{format(g.counts, { a: s.activities, m: s.metrics })}
+					</p>
+					{s.lastError && (
+						<p className="text-destructive text-xs">
+							{format(g.lastError, { error: s.lastError })}
+						</p>
+					)}
+				</div>
+			) : (
+				<div className="space-y-1 text-sm">
+					<p>{g.notConfigured}</p>
+					<p className="text-muted-foreground text-xs">
+						<Link to="/run" className="text-primary-ink underline">
+							{g.upload}
+						</Link>
+					</p>
+				</div>
+			)}
+			{s.configured && (
+				<Button className="w-full" disabled={busy} onClick={sync}>
+					<RefreshCw
+						className={busy ? "size-5 animate-spin" : "size-5"}
+						aria-hidden
+					/>
+					{g.sync}
+				</Button>
+			)}
+			{metrics.length > 0 && (
+				<div>
+					<p className="mb-1.5 font-medium text-sm">{g.health}</p>
+					<dl className="grid grid-cols-2 gap-2">
+						{metrics.map((h) => (
+							<div key={h.kind} className="rounded-xl bg-muted px-3 py-2">
+								<dt className="text-muted-foreground text-xs">
+									{g.kind[h.kind] ?? h.kind}
+								</dt>
+								<dd className="tabular font-semibold">
+									{h.latest ? metricText(h.kind, h.latest.value) : "–"}
+								</dd>
+							</div>
+						))}
+					</dl>
+				</div>
+			)}
+			{(s.activities > 0 || metrics.length > 0) && (
+				<p className="text-muted-foreground text-xs">{g.attribution}</p>
+			)}
 		</Section>
 	);
 }

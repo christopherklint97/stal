@@ -1,5 +1,8 @@
 // English UI strings. Placeholders: {name}; plurals: {n|one|other} where "#" is the number.
+import { run } from "./en-run.ts";
+
 export const en = {
+	run,
 	common: {
 		errorTitle: "Something went wrong",
 		backToToday: "Back to Today",
@@ -24,6 +27,7 @@ export const en = {
 		routines: "Routines",
 		history: "History",
 		exercises: "Exercises",
+		run: "Run",
 		coach: "Coach",
 		settings: "Settings",
 	},

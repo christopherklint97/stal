@@ -1,7 +1,7 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
 	CalendarDays,
-	Dumbbell,
+	Footprints,
 	History,
 	ListChecks,
 	MessageCircle,
@@ -36,13 +36,14 @@ export function AppShell({ children }: { children: ReactNode }) {
 			to: "/history",
 			label: t.nav.history,
 			icon: History,
-			match: (p: string) => p.startsWith("/history"),
+			match: (p: string) =>
+				p.startsWith("/history") || p.startsWith("/exercises"),
 		},
 		{
-			to: "/exercises",
-			label: t.nav.exercises,
-			icon: Dumbbell,
-			match: (p: string) => p.startsWith("/exercises"),
+			to: "/run",
+			label: t.nav.run,
+			icon: Footprints,
+			match: (p: string) => p.startsWith("/run"),
 		},
 		{
 			to: "/coach",

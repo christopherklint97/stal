@@ -45,7 +45,11 @@ import {
 	scheduleWeek,
 } from "#/engine/run/schedule.ts";
 import { coverage } from "#/engine/run/strength.ts";
-import type { RunCtx, RunDraftPayload } from "#/engine/run/validate-run.ts";
+import {
+	type RunCtx,
+	type RunDraftPayload,
+	validateRunDraft,
+} from "#/engine/run/validate-run.ts";
 import type {
 	CheckinDue,
 	ProgrammeDto,
@@ -92,6 +96,11 @@ export const runPlanInput = z.object({
 
 export const runSettingsInput = z
 	.object({
+		goal: z.enum(GOAL_ORDER as [Goal, ...Goal[]]),
+		raceDate: z
+			.string()
+			.regex(/^\d{4}-\d{2}-\d{2}$/)
+			.nullable(),
 		painBaseline: z.number().int().min(0).max(10),
 		hrMax: z.number().int().min(120).max(230).nullable(),
 		liftWeekdays: weekdays,
@@ -210,7 +219,17 @@ export function updateRunSettings(
 ): RunPlanDto {
 	const p = activeRunPlan();
 	if (!p) throw new HttpError(409, "no run plan");
-	saveConfig(p.id, { ...p.config, ...patch });
+	const { goal = p.goal, raceDate = p.raceDate, ...config } = patch;
+	const extra: Partial<PlanRow> = {};
+	// A goal or race change keeps the progress so far and passes the same checks as a coach draft.
+	if (goal !== p.goal || raceDate !== p.raceDate) {
+		const v = validateRunDraft({ kind: "run_goal", goal, raceDate }, runCtx());
+		if (!v.ok)
+			throw new HttpError(400, v.violations.map((x) => x.message).join(" "));
+		extra.goal = goal;
+		extra.raceDate = raceDate;
+	}
+	saveConfig(p.id, { ...p.config, ...config }, extra);
 	return activeRunPlan() as RunPlanDto;
 }
 
@@ -719,6 +738,7 @@ export function runningState(now = Date.now()): RunningDto {
 				items: d.items,
 			})),
 			collisions: c.schedule.collisions,
+			consecutiveOk: c.unlocked.quality,
 			runs: c.planned,
 			dropped: c.dropped,
 			total: c.weekly.target.total,
@@ -749,6 +769,16 @@ export function runningState(now = Date.now()): RunningDto {
 			attribution: c.runs.some((r) => r.source === "garmin_api"),
 		},
 	};
+}
+
+/** Runs, newest first, with their pain gate; `before` pages by start time. */
+export function runsWithGate(before: number | null, limit = 30): RunDto[] {
+	const plan = activeRunPlan();
+	const { runs } = eventsOf(allRuns(), plan?.config.painBaseline ?? 0);
+	return runs
+		.filter((r) => before == null || r.startedAt < before)
+		.reverse()
+		.slice(0, limit);
 }
 
 /** Running facts for the weekly review of the week starting `weekStart` (YYYY-MM-DD). */

@@ -396,6 +396,26 @@ describe("run plan API", () => {
 		expect(s.data.timeline?.researchWeeks).toEqual([9, 16]);
 	});
 
+	test("goal changes in settings keep the plan and pass the run-goal checks", async () => {
+		const soon = new Date(Date.now() + 30 * 86_400_000)
+			.toISOString()
+			.slice(0, 10);
+		const early = await call<{ error: string }>(
+			"PUT",
+			"/api/running/settings",
+			{ goal: "marathon", raceDate: soon },
+		);
+		expect(early.status).toBe(400);
+		expect(early.data.error).toMatch(/earlier than the plan/);
+		const before = await call<RunningDto>("GET", "/api/running");
+		const ok = await call("PUT", "/api/running/settings", { goal: "10k" });
+		expect(ok.status).toBe(200);
+		const after = await call<RunningDto>("GET", "/api/running");
+		expect(after.data.plan?.goal).toBe("10k");
+		expect(after.data.plan?.id).toBe(before.data.plan?.id);
+		await call("PUT", "/api/running/settings", { goal: "5k" });
+	});
+
 	test("a planned run downloads as a FIT workout", async () => {
 		const s = await call<RunningDto>("GET", "/api/running");
 		const run = s.data.week?.runs.find((r) => r.status === "planned");

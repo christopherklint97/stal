@@ -1,7 +1,7 @@
 // Logged runs: typed in, uploaded as FIT (single files or zips), or pulled from Garmin. One run
 // is one row whatever the source (engine/run/dedupe.ts); pain check-ins hang off the run.
 import { createHash } from "node:crypto";
-import { and, desc, eq, gte, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db/index.ts";
 import {
@@ -111,29 +111,6 @@ export function allRuns(): RunDto[] {
 		.orderBy(runs.startedAt)
 		.all();
 	const checks = db.select().from(painCheckins).all();
-	return rows.map((r) => toRunDto(r, checks));
-}
-
-export function listRuns(before: number | null, limit = 30): RunDto[] {
-	const rows = db
-		.select()
-		.from(runs)
-		.where(
-			and(
-				isNull(runs.deletedAt),
-				before ? lt(runs.startedAt, before) : undefined,
-			),
-		)
-		.orderBy(desc(runs.startedAt))
-		.limit(limit)
-		.all();
-	const checks = rows.length
-		? db
-				.select()
-				.from(painCheckins)
-				.where(sql`${painCheckins.runId} in ${rows.map((r) => r.id)}`)
-				.all()
-		: [];
 	return rows.map((r) => toRunDto(r, checks));
 }
 
