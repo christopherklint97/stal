@@ -149,6 +149,21 @@ switch (cmd) {
 			die("--role is member or owner.");
 		const db = open();
 		if (find(db, username)) die(`${username} already exists.`);
+		// The first account is the admin: the owner the migration created, claimed by renaming it.
+		const claimed = db
+			.query<{ n: number }, []>(
+				"SELECT count(*) AS n FROM users WHERE password_hash IS NOT NULL",
+			)
+			.get();
+		const placeholder = db
+			.query<{ username: string }, []>(
+				"SELECT username FROM users WHERE role = 'owner' AND password_hash IS NULL ORDER BY created_at LIMIT 1",
+			)
+			.get();
+		if (!claimed?.n && placeholder)
+			die(
+				`Claim the owner account first (it holds the existing data and is the admin):\n  bun scripts/user.ts rename ${placeholder.username} ${username}\n  bun scripts/user.ts passwd ${username}`,
+			);
 		const password = await askPassword(username);
 		const now = Date.now();
 		db.query(

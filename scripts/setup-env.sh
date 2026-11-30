@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Create or update .env.production (mode 600) without printing secrets: asks for the public URL
-# and owner login, and generates the VAPID key pair for web push if there is none yet.
+# and generates the VAPID key pair for web push if there is none yet.
 #
 #   ./scripts/setup-env.sh
 set -euo pipefail
@@ -37,9 +37,7 @@ ask() {
 	return 0
 }
 
-ask PUBLIC_URL "Public URL (Tailscale Serve, https://...)"
-ask OWNER_LOGIN "Owner tailnet login"
-[ -n "$(current AUTH_TRANSPORT)" ] || store AUTH_TRANSPORT socket
+ask PUBLIC_URL "Public URL (https://...)"
 
 if [ -z "$(current VAPID_PRIVATE_KEY)" ]; then
 	# Captured into variables and written with store(): never printed, never in argv.

@@ -5,6 +5,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Page } from "@playwright/test";
+import { signIn } from "./shots-login.ts";
 
 const BASE = process.env.BASE ?? "http://127.0.0.1:3297";
 const THEME = process.env.THEME === "light" ? "light" : "dark";
@@ -198,9 +199,10 @@ await context.addInitScript(
 );
 const page = await context.newPage();
 page.on("dialog", (d) => void d.accept());
+await signIn(page);
 const write = { headers: { origin: new URL(BASE).origin } };
 
-// The first page load signs in (DEV_LOGIN); API requests share its cookie.
+// API requests share the page's session cookie.
 await page.goto("/");
 await page.getByText("No programme yet").waitFor({ timeout: 120_000 });
 const coach = (await (await page.request.get("/api/coach")).json()) as {
@@ -225,12 +227,12 @@ await page.getByLabel("Bench press kg").fill("80");
 await page.getByLabel("Bench press Reps").fill("5");
 await page.getByRole("button", { name: "Create programme" }).click();
 await page.waitForURL(`${BASE}/`);
-const { programme } = (await (
+const { programme, user } = (await (
 	await page.request.get("/api/bootstrap")
-).json()) as { programme: Programme };
+).json()) as { programme: Programme; user: { id: string } };
 const res = await page.request.post("/api/sync", {
 	...write,
-	data: { ops: seed(programme) },
+	data: { ops: seed(programme), userId: user.id },
 });
 if (!res.ok()) throw new Error(`seed failed: ${res.status()}`);
 await page.reload();

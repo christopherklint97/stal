@@ -5,7 +5,8 @@
 # (default 3297). The run stops if something else already answers on that port.
 # CHROMIUM=/path/to/chromium uses a system browser instead of Playwright's.
 # THEMES="light" limits the run to one theme.
-# SHOTS_SCRIPT=scripts/shots-engine.ts captures the engine and coach screens instead;
+# SHOTS_SCRIPT=scripts/shots-engine.ts captures the engine and coach screens instead
+# (scripts/shots-multiuser.ts: login, account settings and the Swedish UI);
 # COACH_FIXTURES=1 gives the dev server a scripted coach (no key, no network).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -14,6 +15,10 @@ PORT=${SHOTS_PORT:-3297}
 BASE=http://127.0.0.1:$PORT
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
+# A throwaway account per run; the scripts sign in with it (scripts/shots-login.ts).
+export SHOTS_USER=${SHOTS_USER:-demo}
+SHOTS_PASSWORD=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
+export SHOTS_PASSWORD
 
 for theme in ${THEMES:-dark light}; do
 	# The previous theme's server may still be letting go of the port.
@@ -25,7 +30,10 @@ for theme in ${THEMES:-dark light}; do
 	fi
 	tmp=$(mktemp -d)
 	DATABASE_URL="$tmp/shots.db" bun scripts/migrate.ts >/dev/null
-	DATABASE_URL="$tmp/shots.db" DATA_DIR="$tmp" PUBLIC_URL=$BASE AUTH_TRANSPORT=tcp DEV_LOGIN=owner@example.com \
+	# Claim the owner account of the throwaway database (password via stdin, never argv).
+	DATABASE_URL="$tmp/shots.db" bun scripts/user.ts rename owner "$SHOTS_USER" >/dev/null
+	printf '%s\n' "$SHOTS_PASSWORD" | DATABASE_URL="$tmp/shots.db" bun scripts/user.ts passwd "$SHOTS_USER" >/dev/null
+	DATABASE_URL="$tmp/shots.db" DATA_DIR="$tmp" PUBLIC_URL=$BASE \
 		COACH_FIXTURES=${COACH_FIXTURES:-} OPENROUTER_API_KEY= \
 		setsid bun --bun vite dev --port $PORT --strictPort --host 127.0.0.1 >"$tmp/dev.log" 2>&1 &
 	pid=$!

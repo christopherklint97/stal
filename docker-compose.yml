@@ -10,13 +10,14 @@ services:
     env_file: .env.production
     environment:
       NODE_ENV: production
+      # Host networking, bound to loopback: only local processes (the Cloudflare tunnel) reach
+      # it, and they connect from 127.0.0.1, so the app can trust CF-Connecting-IP for rate
+      # limiting. A published port would make every peer the Docker bridge instead.
+      HOST: 127.0.0.1
+      PORT: "3290"
+    network_mode: host
     volumes:
       - ./data:/data
-      # AUTH_TRANSPORT=socket: the app listens on ./run/stal.sock for Tailscale Serve.
-      - ./run:/run/stal
-    ports:
-      # Loopback only. In socket mode this port answers nothing but /api/health.
-      - "127.0.0.1:3290:3000"
     cpus: "0.75"
     mem_limit: 384m
     memswap_limit: 512m
