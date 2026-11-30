@@ -213,6 +213,33 @@ await both(async () => {
 		await page.keyboard.press("Escape");
 	}
 });
+// ---- A sick day with a run today: the run is off, with the reason. ------------------------
+const next = q0.find((q) => q.kind === "run" && !q.done);
+if (next?.run) {
+	await send("POST", `/api/running/planned/${next.run.key}/move`, {
+		date: today(),
+	});
+	await send("PUT", "/api/checkins", {
+		date: today(),
+		energy: 2,
+		mood: 3,
+		sleep: 3,
+		ill: "below_neck_or_fever",
+	});
+	await both(async () => {
+		await waitToday();
+		await toTop("#week");
+		await shot(page, "12-week-sick-day");
+	});
+	await send("PUT", "/api/checkins", {
+		date: today(),
+		energy: 4,
+		mood: 4,
+		sleep: 3,
+		ill: "none",
+	});
+}
+
 const firstRun = q0.find((q) => q.kind === "run");
 if (firstRun?.run) {
 	await send("POST", "/api/runs", {
@@ -228,11 +255,13 @@ await both(async () => {
 	await shot(page, "07-today-run-checkin", true);
 });
 
-// ---- Running hidden: no Run tab, no run card on Today. ------------------------------------
+// ---- Running hidden: no Run tab, and no runs in her week (walks instead). ----------------
 await send("PUT", "/api/settings/ui", { running: false });
 await both(async () => {
 	await waitToday();
 	await shot(page, "08-today-running-hidden");
+	await toTop("#week");
+	await shot(page, "08b-week-running-hidden");
 });
 await send("PUT", "/api/settings/ui", { running: true });
 
