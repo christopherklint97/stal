@@ -101,6 +101,8 @@ export type OpKind = SyncOp["kind"];
 export const SYNC_BATCH_MAX = 200;
 export const syncRequest = z.object({
 	ops: z.array(z.unknown()).max(SYNC_BATCH_MAX),
+	/** The account that queued the ops; refused if another account is signed in. */
+	userId: z.string().min(1).max(64),
 });
 
 /**

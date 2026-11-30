@@ -10,12 +10,14 @@ import {
 import { registerRoute, setCatchHandler } from "workbox-routing";
 import { NetworkFirst, NetworkOnly } from "workbox-strategies";
 import {
+	apiCacheKey,
 	buildIdOf,
 	createStaleClientRecovery,
 	hasLegacyUserCaches,
 	isBuildAsset,
 	isUserCache,
 	staleUserCaches,
+	USER_HEADER,
 	userCachesOf,
 } from "./lib/pwa-cache.ts";
 
@@ -40,18 +42,20 @@ addPlugins([
 precacheAndRoute(manifest);
 cleanupOutdatedCaches();
 
-// Writes, exports and health are never cached. (Workout writes go through the app's own
+// Writes, exports, health and the account endpoints are never cached. (Workout writes go through the app's own
 // IndexedDB outbox, not the service worker, so they survive offline either way.)
 registerRoute(
 	({ url }) =>
-		/^\/api\/(sync|export|health|rest-timer|push)/.test(url.pathname),
+		/^\/api\/(sync|export|health|rest-timer|push|auth|me)\b/.test(url.pathname),
 	new NetworkOnly(),
 );
 
 // The app shell and last-viewed API reads, so the app opens and history pages show offline.
 registerRoute(
 	({ request, url }) =>
-		request.mode === "navigate" && !url.pathname.startsWith("/api/"),
+		request.mode === "navigate" &&
+		!url.pathname.startsWith("/api/") &&
+		url.pathname !== "/login",
 	new NetworkFirst({
 		cacheName: userCaches.pages,
 		networkTimeoutSeconds: 3,
@@ -78,6 +82,18 @@ registerRoute(
 		cacheName: userCaches.data,
 		networkTimeoutSeconds: 4,
 		plugins: [
+			// API reads are cached per account: the key carries the user id the page sent
+			// (USER_HEADER), so one account's cached data can never answer another's request,
+			// even if the logout purge didn't run. Without the header nothing is cached or served.
+			{
+				cacheKeyWillBeUsed: async ({ request }) =>
+					apiCacheKey(request.url, request.headers.get(USER_HEADER)) ??
+					"/__stal-no-user__",
+				cacheWillUpdate: async ({ request, response }) =>
+					request.headers.get(USER_HEADER) ? response : null,
+				cachedResponseWillBeUsed: async ({ request, cachedResponse }) =>
+					request.headers.get(USER_HEADER) ? cachedResponse : null,
+			},
 			new CacheableResponsePlugin({ statuses: [200] }),
 			new ExpirationPlugin({ maxEntries: 200, maxAgeSeconds: 30 * 86400 }),
 		],

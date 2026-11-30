@@ -4,11 +4,14 @@
 import { useSyncExternalStore } from "react";
 import type { ReadinessLevel } from "#/engine/readiness.ts";
 import type { PrHit } from "#/engine/records.ts";
-import { ApiError, api } from "./api.ts";
+import { applyLocale } from "#/i18n/index.ts";
+import type { Locale } from "#/i18n/locale.ts";
+import { ApiError, api, setApiUser } from "./api.ts";
 import type { ActiveSession, Bootstrap } from "./api-types.ts";
-import { idbOutboxStore, kvGet, kvSet } from "./idb.ts";
+import { clearLocalData, idbOutboxStore, kvGet, kvSet } from "./idb.ts";
 import { uuidv7 } from "./ids.ts";
 import { Outbox } from "./outbox.ts";
+import { LAST_USER_KEY, purgeUserCaches, syncCacheOwner } from "./pwa-cache.ts";
 import type { SyncOp, SyncResponse } from "./sync-ops.ts";
 import { type Ctx, ctxFor, foldSession, type Step } from "./workout.ts";
 
@@ -37,6 +40,8 @@ export type PrAlert = {
 };
 
 export type AppState = {
+	/** The account this device's data belongs to (null before the first sign-in). */
+	user: Me | null;
 	ready: boolean;
 	boot: Bootstrap | null;
 	active: ActiveSession | null;
@@ -45,7 +50,18 @@ export type AppState = {
 	prAlert: PrAlert | null;
 };
 
+/** The signed-in account, as /api/me returns it. */
+export type Me = {
+	id: string;
+	username: string;
+	displayName: string;
+	role: "owner" | "member";
+	/** The stored language choice; null = follow the browser. */
+	locale: Locale | null;
+};
+
 const K = {
+	user: "user",
 	boot: "bootstrap",
 	active: "active-session",
 	timer: "rest-timer",
@@ -53,6 +69,7 @@ const K = {
 
 let state: AppState = {
 	ready: false,
+	user: null,
 	boot: null,
 	active: null,
 	timer: null,
@@ -81,12 +98,12 @@ export function useApp<T>(select: (s: AppState) => T): T {
 	);
 }
 
-export const outbox = new Outbox(idbOutboxStore);
+export const outbox = new Outbox(idbOutboxStore, () => state.user?.id ?? null);
 
 // --- sync loop -------------------------------------------------------------------------
 
-const transport = (ops: SyncOp[]) =>
-	api<SyncResponse>("/api/sync", { body: { ops } });
+const transport = (ops: SyncOp[], userId: string) =>
+	api<SyncResponse>("/api/sync", { body: { ops, userId } });
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
 let failures = 0;
 let flushing: Promise<void> | null = null;
@@ -116,6 +133,12 @@ export function flush(): Promise<void> {
 				},
 			});
 		} catch (err) {
+			if (err instanceof ApiError && err.message === "user_mismatch") {
+				// Another account signed in on this device meanwhile: its data must not mix
+				// with this queue. Find out who it is; a switch wipes the local copy.
+				await identify();
+				return;
+			}
 			failures++;
 			const error =
 				err instanceof ApiError
@@ -136,8 +159,92 @@ export function flush(): Promise<void> {
 
 // --- boot ----------------------------------------------------------------------------
 
+// --- account -------------------------------------------------------------------------
+
+function adoptAccount(user: Me | null) {
+	set({ user });
+	setApiUser(user?.id ?? null);
+	applyLocale(user?.locale ?? null);
+}
+
+/** Forget everything this device holds for the previous account. */
+async function resetDevice(): Promise<void> {
+	await outbox.clear().catch(() => {});
+	await clearLocalData().catch(() => {});
+	await purgeUserCaches();
+	set({
+		boot: null,
+		active: null,
+		timer: null,
+		prAlert: null,
+		sync: { ...state.sync, pending: 0, dead: 0, error: null },
+	});
+}
+
+/**
+ * Ask the server who is signed in. Same account: nothing changes. Another account: the
+ * device's offline copy, write queue and cached responses are wiped first. The first sign-in
+ * after accounts were introduced takes over changes queued before (they were made on this
+ * phone by its owner). Offline: keep what we have.
+ */
+export async function identify(): Promise<Me | null> {
+	let me: Me;
+	try {
+		me = await api<Me>("/api/me");
+	} catch {
+		return state.user;
+	}
+	const previous = state.user;
+	if (previous && previous.id !== me.id) await resetDevice();
+	else if (!previous) await outbox.adopt(me.id).catch(() => 0);
+	await syncCacheOwner(me.id);
+	await kvSet(K.user, me);
+	adoptAccount(me);
+	return me;
+}
+
+/** Save the language choice (null = the browser's) and switch the UI to it. */
+export async function setLanguage(locale: Locale | null): Promise<void> {
+	const me = await api<Me>("/api/me", { method: "PUT", body: { locale } });
+	await kvSet(K.user, me);
+	adoptAccount(me);
+}
+
+/**
+ * Sign out: send what's queued, stop push to this device, end the session on the server, then
+ * wipe the offline copy, the queue and the cached responses before showing the login page.
+ */
+export async function logout(): Promise<void> {
+	await flush().catch(() => {});
+	try {
+		const reg = await navigator.serviceWorker?.getRegistration();
+		const sub = await reg?.pushManager.getSubscription();
+		if (sub) {
+			await api("/api/push/unsubscribe", {
+				body: { endpoint: sub.endpoint },
+				redirectOn401: false,
+			}).catch(() => {});
+			await sub.unsubscribe().catch(() => false);
+		}
+	} catch {
+		// no service worker or push: nothing to stop
+	}
+	await api("/api/auth/logout", { method: "POST", redirectOn401: false }).catch(
+		() => {},
+	);
+	await resetDevice();
+	try {
+		localStorage.removeItem(LAST_USER_KEY);
+	} catch {}
+	adoptAccount(null);
+	location.replace("/login");
+}
+
 export async function init() {
 	if (state.ready || typeof window === "undefined") return;
+	const user = (await kvGet<Me>(K.user)) ?? null;
+	if (user) adoptAccount(user);
+	await identify();
 	const [boot, active, timer] = await Promise.all([
 		kvGet<Bootstrap>(K.boot),
 		kvGet<ActiveSession | null>(K.active),
@@ -166,6 +273,7 @@ export async function init() {
 
 /** Fetch a fresh copy from the server (after pending writes went out). */
 export async function refresh(): Promise<void> {
+	await identify();
 	if (state.sync.pending > 0) await flush();
 	if (state.sync.pending > 0) return; // still offline: keep the local copy
 	try {

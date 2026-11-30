@@ -106,6 +106,17 @@ export function createStaleClientRecovery(deps: {
 	};
 }
 
+/** Header the page adds to API reads: which account the service worker may cache them for. */
+export const USER_HEADER = "x-stal-user";
+
+/** The cache key of an API read for one account, or null without an account. */
+export function apiCacheKey(url: string, userId: string | null): string | null {
+	if (!userId || !/^[\w-]{1,64}$/.test(userId)) return null;
+	const u = new URL(url);
+	u.searchParams.set("__user", userId);
+	return u.href;
+}
+
 /** postMessage type understood by the service worker. */
 export const PURGE_USER_CACHES = "PURGE_USER_CACHES";
 

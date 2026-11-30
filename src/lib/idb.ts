@@ -106,4 +106,17 @@ export const idbOutboxStore: OutboxStore = {
 		if (!(await open())) return memory.removeDead(opId);
 		await run("dead", "readwrite", (s) => s.delete(opId));
 	},
+	async clear() {
+		await memory.clear();
+		if (!(await open())) return;
+		await run("outbox", "readwrite", (s) => s.clear());
+		await run("dead", "readwrite", (s) => s.clear());
+	},
 };
+
+/** Wipe everything this device keeps: the offline copy and the write queue. */
+export async function clearLocalData(): Promise<void> {
+	memoryKv.clear();
+	await idbOutboxStore.clear();
+	if (await open()) await run("kv", "readwrite", (s) => s.clear());
+}

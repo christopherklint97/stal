@@ -21,7 +21,7 @@ import {
 	setPassword,
 	verifyPassword,
 } from "./auth.ts";
-import { bootstrap } from "./bootstrap.ts";
+import { bootstrap, me } from "./bootstrap.ts";
 import {
 	archiveConversation,
 	getConversation,
@@ -34,6 +34,7 @@ import {
 	coachSettings,
 	monthSpend,
 	saveCoachSettings,
+	unreachableMessage,
 } from "./coach/client.ts";
 import { createReview, latestReview } from "./coach/review.ts";
 import { currentUser, owned, runAs, uid } from "./context.ts";
@@ -144,23 +145,6 @@ async function body<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
 
 const id = z.string().min(1).max(64);
 
-function me() {
-	const u = currentUser();
-	const row = db
-		.select({ locale: users.locale })
-		.from(users)
-		.where(eq(users.id, u.id))
-		.get();
-	return {
-		id: u.id,
-		username: u.username,
-		displayName: u.displayName,
-		role: u.role,
-		/** The stored choice; null = follow the browser. */
-		locale: row?.locale ?? null,
-	};
-}
-
 const routes: [method: string, pattern: string, handler: Handler][] = [
 	[
 		"GET",
@@ -248,9 +232,12 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 	[
 		"POST",
 		"/api/sync",
-		async ({ request }) => ({
-			results: applyOps((await body(request, syncRequest)).ops),
-		}),
+		async ({ request }) => {
+			const input = await body(request, syncRequest);
+			// Queued on a device under another account: never apply it to this one.
+			if (input.userId !== uid()) throw new HttpError(409, "user_mismatch");
+			return { results: applyOps(input.ops) };
+		},
 	],
 	[
 		"GET",
@@ -729,7 +716,7 @@ async function dispatch(
 			console.error("[coach]", err);
 			return json(
 				{
-					error: "The coach couldn't be reached. Try again in a moment.",
+					error: unreachableMessage(),
 					reason: "upstream",
 				},
 				{ status: 502 },
