@@ -100,7 +100,14 @@ import { HttpError } from "./http.ts";
 // --- profile ---
 
 const weekdayZ = z.number().int().min(0).max(6);
-const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+/** A real calendar date, YYYY-MM-DD (no 2026-13-01 or 2026-02-30). */
+const date = z
+	.string()
+	.regex(/^\d{4}-\d{2}-\d{2}$/)
+	.refine((s) => {
+		const t = Date.parse(`${s}T00:00:00Z`);
+		return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === s;
+	}, "not a calendar date");
 
 /** Onboarding answers (§5); every health question is optional and stored as flags. */
 export const healthProfileInput = z.object({
@@ -245,6 +252,13 @@ export function saveGoal(input: z.infer<typeof goalInput>, now = Date.now()) {
 }
 
 // --- check-ins ---
+
+/** Check-ins and activities are logged for her today, or a day either side of it. */
+export function nearToday(day: string, now = Date.now()) {
+	const tz = goalOf().health?.tz ?? "UTC";
+	if (Math.abs(dayOf(day) - localDay(now, tz)) > 1)
+		throw new HttpError(400, "date must be within a day of today");
+}
 
 export const dailyCheckinInput = z.object({
 	date,

@@ -71,6 +71,7 @@ import {
 	goalOf,
 	itemInput,
 	logActivity,
+	nearToday,
 	saveDailyCheckin,
 	saveGoal,
 	updateItem,
@@ -507,13 +508,20 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 	[
 		"PUT",
 		"/api/checkins",
-		async ({ request }) =>
-			saveDailyCheckin(await body(request, dailyCheckinInput)),
+		async ({ request }) => {
+			const c = await body(request, dailyCheckinInput);
+			nearToday(c.date);
+			return saveDailyCheckin(c);
+		},
 	],
 	[
 		"POST",
 		"/api/activities",
-		async ({ request }) => logActivity(await body(request, activityInput)),
+		async ({ request }) => {
+			const a = await body(request, activityInput);
+			nearToday(a.date);
+			return logActivity(a);
+		},
 	],
 	["DELETE", "/api/activities/:id", ({ params }) => deleteActivity(params.id)],
 	[

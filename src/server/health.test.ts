@@ -13,6 +13,7 @@ import {
 	type HealthProfile,
 } from "#/engine/health/profile.ts";
 import { prescribe } from "#/engine/progression.ts";
+import { isoOf, localDay } from "#/engine/run/days.ts";
 import { withDefaults } from "#/engine/settings.ts";
 import { setModeOf } from "#/lib/workout.ts";
 import { asUser, createTestUser, headersFor } from "#/test/users.ts";
@@ -481,6 +482,36 @@ describe("the week", () => {
 		expect(p?.screen.answers?.supervised).toBeNull();
 		expect(p?.screen.regions).toEqual(["knee"]);
 		expect(asUser(u, () => healthToday(MON))?.mode).toBe("blocked");
+	});
+
+	test("check-ins and activities need a real date within a day of today", async () => {
+		const u = createTestUser();
+		asUser(u, () => saveGoal({ goal: "health", health: answers() }, MON));
+		// Her today in her time zone, n days away.
+		const day = (n: number) =>
+			isoOf(localDay(Date.now(), "Europe/Stockholm") + n);
+		const checkin = (date: string) =>
+			call(u, "PUT", "/api/checkins", {
+				date,
+				energy: 3,
+				mood: 3,
+				sleep: 3,
+				ill: "none",
+			});
+		const walk = (date: string) =>
+			call(u, "POST", "/api/activities", {
+				kind: "brisk_walk",
+				date,
+				minutes: 20,
+			});
+		for (const bad of ["2026-13-01", "2026-02-30", day(-5)]) {
+			expect((await checkin(bad)).status).toBe(400);
+			expect((await walk(bad)).status).toBe(400);
+		}
+		const today = day(0);
+		expect((await checkin(today)).status).toBe(200);
+		expect((await walk(today)).status).toBe(200);
+		expect((await walk(day(-1))).status).toBe(200);
 	});
 
 	test("a low check-in offers the short, easy version first; ill means rest", () => {
