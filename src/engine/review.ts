@@ -96,7 +96,7 @@ export function reviewFacts(
 			stalled.push(
 				tr({
 					en: `${l.name}: e1RM flat around ${kg(l.current)} for 4+ weeks.`,
-					sv: `${l.name}: e1RM still kring ${kg(l.current)} i 4+ veckor.`,
+					sv: `${l.name}: e1RM står still kring ${kg(l.current)} i 4+ veckor.`,
 				}),
 			);
 		else if (l.weekChange != null && l.weekChange > 0.05)
