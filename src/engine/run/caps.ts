@@ -43,7 +43,10 @@ export type Cap = {
 };
 
 /** Runs in the 30 days before `day` (not the day itself, so a second run that day can't lift it). */
-export function windowRuns<T extends CapRun>(runs: readonly T[], day: number): T[] {
+export function windowRuns<T extends CapRun>(
+	runs: readonly T[],
+	day: number,
+): T[] {
 	return runs.filter((r) => r.day < day && r.day >= day - CAP_WINDOW_DAYS);
 }
 
@@ -70,7 +73,9 @@ export function capFor(
 		// Floor to a tenth so rounding never lifts a run over the factor.
 		maxMinutes: Math.floor(minutes * factor * 10) / 10,
 		maxKm:
-			km == null ? Number.POSITIVE_INFINITY : Math.floor(km * factor * 100) / 100,
+			km == null
+				? Number.POSITIVE_INFINITY
+				: Math.floor(km * factor * 100) / 100,
 		allowance: false,
 		factor,
 	};
@@ -91,4 +96,3 @@ export function spikeOf(
 	if (worst <= SPIKE_CAP - 1 + 1e-9) return null;
 	return { pct: worst, by: overD > overT ? "distance" : "time" };
 }
-

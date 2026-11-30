@@ -76,7 +76,10 @@ export type GateResult = {
  * Scores rising over the week: at least three after-run scores in 7 days, each higher than the
  * one before, the last at least 2 (design choice for 02 §4.5 "no upward trend over 7 days").
  */
-export function rising(scores: readonly { day: number; score: number }[], day: number) {
+export function rising(
+	scores: readonly { day: number; score: number }[],
+	day: number,
+) {
 	const week = scores.filter((s) => s.day > day - 7 && s.day <= day);
 	if (week.length < 3) return false;
 	const last3 = week.slice(-3);
@@ -134,7 +137,10 @@ export function escalate(
 }
 
 /** Two reds within 28 days: suggest a physiotherapist (02 §7.2, §8.5 refer("physio")). */
-export function needsPhysio(redDays: readonly number[], today: number): boolean {
+export function needsPhysio(
+	redDays: readonly number[],
+	today: number,
+): boolean {
 	return (
 		redDays.filter((d) => d > today - PHYSIO_REDS.days && d <= today).length >=
 		PHYSIO_REDS.count

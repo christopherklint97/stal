@@ -8,6 +8,7 @@ import { syncAssetArchive } from "../asset-archive.ts";
 import { maybeScheduledReview } from "../coach/review.ts";
 import { env, isProd } from "../env.ts";
 import { registerJob } from "../jobs.ts";
+import { garminDue, syncGarmin } from "../run/garmin.ts";
 
 const KEEP_BACKUPS = 14;
 
@@ -58,5 +59,14 @@ registerJob({
 	everyMs: 60 * 60_000,
 	run: async () => {
 		await maybeScheduledReview();
+	},
+});
+
+// Garmin pull (official Personal API): nightly, never more than hourly; off without a key.
+registerJob({
+	name: "garmin-sync",
+	everyMs: 15 * 60_000,
+	run: async () => {
+		if (garminDue()) await syncGarmin();
 	},
 });

@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { capFor, FIRST_RUN_ALLOWANCE, HARD_CAP, SPIKE_CAP, spikeOf } from "./caps.ts";
+import {
+	capFor,
+	FIRST_RUN_ALLOWANCE,
+	HARD_CAP,
+	SPIKE_CAP,
+	spikeOf,
+} from "./caps.ts";
 
 const D = 20_000;
 

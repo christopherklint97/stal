@@ -16,7 +16,11 @@ const lift = (offset: number, heavyLower: boolean, name = "Lift"): LiftDay => ({
 	heavyLower,
 	done: false,
 });
-const run = (key: string, type: CalRun["type"], day: number | null = null): CalRun => ({
+const run = (
+	key: string,
+	type: CalRun["type"],
+	day: number | null = null,
+): CalRun => ({
 	key,
 	type,
 	minutes: 30,
@@ -35,7 +39,9 @@ describe("collision rules (02 §3.2)", () => {
 			consecutiveOk: true,
 		});
 		expect(cs.map((c) => c.code)).toContain("hard_before_heavy");
-		expect(cs.find((c) => c.code === "hard_before_heavy")?.severity).toBe("hard");
+		expect(cs.find((c) => c.code === "hard_before_heavy")?.severity).toBe(
+			"hard",
+		);
 	});
 
 	test("an easy run the day before legs is fine", () => {
@@ -89,9 +95,15 @@ describe("collision rules (02 §3.2)", () => {
 	});
 
 	test("heavy lower = main-role squat or deadlift", () => {
-		expect(isHeavyLower([{ exerciseId: "Barbell_Squat", role: "main" }])).toBe(true);
-		expect(isHeavyLower([{ exerciseId: "Barbell_Squat", role: "secondary" }])).toBe(false);
-		expect(isHeavyLower([{ exerciseId: "Leg_Extensions", role: "main" }])).toBe(false);
+		expect(isHeavyLower([{ exerciseId: "Barbell_Squat", role: "main" }])).toBe(
+			true,
+		);
+		expect(
+			isHeavyLower([{ exerciseId: "Barbell_Squat", role: "secondary" }]),
+		).toBe(false);
+		expect(isHeavyLower([{ exerciseId: "Leg_Extensions", role: "main" }])).toBe(
+			false,
+		);
 	});
 });
 

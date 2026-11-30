@@ -72,7 +72,8 @@ export function isHeavyLower(
 ): boolean {
 	return items.some(
 		(i) =>
-			(i.exerciseId === "Barbell_Squat" || i.exerciseId === "Barbell_Deadlift") &&
+			(i.exerciseId === "Barbell_Squat" ||
+				i.exerciseId === "Barbell_Deadlift") &&
 			(i.role == null || i.role === "main"),
 	);
 }
@@ -206,7 +207,11 @@ export type ScheduledWeek = {
 	collisions: Collision[];
 };
 
-function* combos(pool: readonly number[], k: number, from = 0): Generator<number[]> {
+function* combos(
+	pool: readonly number[],
+	k: number,
+	from = 0,
+): Generator<number[]> {
 	if (k === 0) {
 		yield [];
 		return;
@@ -249,10 +254,7 @@ export function scheduleWeek(input: ScheduleInput): ScheduledWeek {
 	);
 
 	const score = (assign: number[], runs: readonly CalRun[]): number | null => {
-		const all = [
-			...fixed,
-			...runs.map((r, i) => ({ ...r, day: assign[i] })),
-		];
+		const all = [...fixed, ...runs.map((r, i) => ({ ...r, day: assign[i] }))];
 		const cs = collisions({
 			week,
 			lifts,
@@ -269,7 +271,8 @@ export function scheduleWeek(input: ScheduleInput): ScheduledWeek {
 			if (preferred.size && !preferred.has(weekday(d))) cost += 1;
 		});
 		// Keep the order of the plan (easy, quality, easy, long) through the week.
-		for (let i = 1; i < assign.length; i++) if (assign[i] < assign[i - 1]) cost += 1;
+		for (let i = 1; i < assign.length; i++)
+			if (assign[i] < assign[i - 1]) cost += 1;
 		return cost;
 	};
 
@@ -288,8 +291,10 @@ export function scheduleWeek(input: ScheduleInput): ScheduledWeek {
 				}
 			}
 		if (bestCost < Number.POSITIVE_INFINITY || open.length === 0) break;
-		const drop = open.reduce((lo, r, i) =>
-			DROP_RANK[r.type] < DROP_RANK[open[lo].type] ? i : lo, 0);
+		const drop = open.reduce(
+			(lo, r, i) => (DROP_RANK[r.type] < DROP_RANK[open[lo].type] ? i : lo),
+			0,
+		);
 		dropped.push(open[drop].key);
 		open = open.filter((_, i) => i !== drop);
 	}
@@ -298,13 +303,19 @@ export function scheduleWeek(input: ScheduleInput): ScheduledWeek {
 		...open.map((r, i) => ({ ...r, day: best[i] })),
 		...blocked,
 	];
-	const placed = runs.filter((r): r is CalRun & { day: number } => r.day != null);
+	const placed = runs.filter(
+		(r): r is CalRun & { day: number } => r.day != null,
+	);
 	const days = Array.from({ length: 7 }, (_, i) => {
 		const day = week + i;
 		// Same day: lift first, then run (02 §3.2 rule 2).
 		const items: CalendarItem[] = [
-			...lifts.filter((l) => l.day === day).map((lift) => ({ kind: "lift" as const, lift })),
-			...placed.filter((r) => r.day === day).map((run) => ({ kind: "run" as const, run })),
+			...lifts
+				.filter((l) => l.day === day)
+				.map((lift) => ({ kind: "lift" as const, lift })),
+			...placed
+				.filter((r) => r.day === day)
+				.map((run) => ({ kind: "run" as const, run })),
 		];
 		return { day, items };
 	});

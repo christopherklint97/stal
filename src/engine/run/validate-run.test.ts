@@ -1,13 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { validateDraft } from "../validate.ts";
 import { dayOf, isoOf, weekOf } from "./days.ts";
-import { type PlannedRun, timeline, replay } from "./plan.ts";
+import { type PlannedRun, replay, timeline } from "./plan.ts";
 import type { LiftDay } from "./schedule.ts";
 import { coverage, runnerAdditions } from "./strength.ts";
 import type { RunCtx } from "./validate-run.ts";
 
 const W = weekOf(20_400);
-const planned = (key: string, type: PlannedRun["type"], day: number, minutes = 30): PlannedRun => ({
+const planned = (
+	key: string,
+	type: PlannedRun["type"],
+	day: number,
+	minutes = 30,
+): PlannedRun => ({
 	key,
 	index: 0,
 	type,
@@ -40,7 +45,11 @@ const ctx = (over: Partial<RunCtx> = {}): RunCtx => {
 		raceDay: null,
 		week: W,
 		today: W,
-		runs: [planned("e1", "easy", W + 1), planned("e2", "easy", W + 4), planned("l", "long", W + 6, 50)],
+		runs: [
+			planned("e1", "easy", W + 1),
+			planned("e2", "easy", W + 4),
+			planned("l", "long", W + 6, 50),
+		],
 		lifts,
 		consecutiveOk: false,
 		unlocked: { strides: true, quality: false },
@@ -53,7 +62,12 @@ const ctx = (over: Partial<RunCtx> = {}): RunCtx => {
 		...over,
 	};
 };
-const base = { plan: null, exercise: () => undefined, lastTopKg: () => null, painFlags: [] };
+const base = {
+	plan: null,
+	exercise: () => undefined,
+	lastTopKg: () => null,
+	painFlags: [],
+};
 
 describe("running drafts are validated against the caps and the pain gate", () => {
 	test("moving the long run to the day before a heavy leg day is blocked", () => {
@@ -66,8 +80,16 @@ describe("running drafts are validated against the caps and the pain gate", () =
 	});
 
 	test("moving an easy run to a free day is fine; out of the week is not", () => {
-		expect(validateDraft({ kind: "move_run", key: "e1", toDate: isoOf(W + 2) }, { ...base, run: ctx() }).ok).toBe(true);
-		const v = validateDraft({ kind: "move_run", key: "e1", toDate: isoOf(W + 9) }, { ...base, run: ctx() });
+		expect(
+			validateDraft(
+				{ kind: "move_run", key: "e1", toDate: isoOf(W + 2) },
+				{ ...base, run: ctx() },
+			).ok,
+		).toBe(true);
+		const v = validateDraft(
+			{ kind: "move_run", key: "e1", toDate: isoOf(W + 9) },
+			{ ...base, run: ctx() },
+		);
 		expect(v.violations.map((x) => x.code)).toContain("other_week");
 	});
 
@@ -106,9 +128,15 @@ describe("running drafts are validated against the caps and the pain gate", () =
 	});
 
 	test("locked run types and a red gate block drafts", () => {
-		const q = validateDraft({ kind: "run_type", key: "e1", type: "quality" }, { ...base, run: ctx() });
+		const q = validateDraft(
+			{ kind: "run_type", key: "e1", type: "quality" },
+			{ ...base, run: ctx() },
+		);
 		expect(q.violations.map((x) => x.code)).toContain("locked_quality");
-		const red = validateDraft({ kind: "move_run", key: "e1", toDate: isoOf(W + 2) }, { ...base, run: ctx({ gate: "red" }) });
+		const red = validateDraft(
+			{ kind: "move_run", key: "e1", toDate: isoOf(W + 2) },
+			{ ...base, run: ctx({ gate: "red" }) },
+		);
 		expect(red.violations.map((x) => x.code)).toContain("pain_red");
 	});
 
@@ -118,13 +146,22 @@ describe("running drafts are validated against the caps and the pain gate", () =
 			{ ...base, run: ctx() },
 		);
 		expect(soon.violations.map((x) => x.code)).toContain("race_too_soon");
-		const amber = validateDraft({ kind: "run_goal", goal: "half" }, { ...base, run: ctx({ gate: "amber" }) });
+		const amber = validateDraft(
+			{ kind: "run_goal", goal: "half" },
+			{ ...base, run: ctx({ gate: "amber" }) },
+		);
 		expect(amber.violations.map((x) => x.code)).toContain("pain_gate");
-		expect(validateDraft({ kind: "run_goal", goal: "half" }, { ...base, run: ctx() }).ok).toBe(true);
+		expect(
+			validateDraft({ kind: "run_goal", goal: "half" }, { ...base, run: ctx() })
+				.ok,
+		).toBe(true);
 	});
 
 	test("no run plan: running drafts are blocked", () => {
-		const v = validateDraft({ kind: "run_goal", goal: "5k" }, { ...base, run: null });
+		const v = validateDraft(
+			{ kind: "run_goal", goal: "5k" },
+			{ ...base, run: null },
+		);
 		expect(v.violations.map((x) => x.code)).toEqual(["no_run_plan"]);
 	});
 });
@@ -157,12 +194,24 @@ describe("runner strength (02 §3.3)", () => {
 				phase: "build" as const,
 				deload: false,
 				sessions: [
-					session("A", 1, ["Barbell_Squat", "Barbell_Bench_Press_-_Medium_Grip"]),
-					session("B", 2, ["Barbell_Deadlift", "Standing_Military_Press", "Leg_Extensions"]),
+					session("A", 1, [
+						"Barbell_Squat",
+						"Barbell_Bench_Press_-_Medium_Grip",
+					]),
+					session("B", 2, [
+						"Barbell_Deadlift",
+						"Standing_Military_Press",
+						"Leg_Extensions",
+					]),
 					session("C", 3, ["Barbell_Squat", "Standing_Calf_Raises"]),
 				],
 			},
-			{ week: 6, phase: "deload" as const, deload: true, sessions: [session("D", 1, ["Barbell_Squat"])] },
+			{
+				week: 6,
+				phase: "deload" as const,
+				deload: true,
+				sessions: [session("D", 1, ["Barbell_Squat"])],
+			},
 		],
 	};
 
@@ -174,7 +223,10 @@ describe("runner strength (02 §3.3)", () => {
 			calf_bent: false,
 		});
 		const adds = runnerAdditions(plan);
-		expect(adds.map((a) => a.exerciseId).sort()).toEqual(["Seated_Calf_Raise", "Thigh_Abductor"]);
+		expect(adds.map((a) => a.exerciseId).sort()).toEqual([
+			"Seated_Calf_Raise",
+			"Thigh_Abductor",
+		]);
 		expect(adds.every((a) => a.week === 5)).toBe(true);
 		expect(new Set(adds.map((a) => a.routineId)).size).toBe(2);
 	});
@@ -201,7 +253,12 @@ describe("runner strength (02 §3.3)", () => {
 		expect(v0.ok).toBe(true);
 		const v1 = validateDraft(
 			{ kind: "runner_strength", adds: runnerAdditions(plan) },
-			{ ...base, plan, exercise: (id) => infos[id], painFlags: [{ region: "ankle", level: "amber" }] },
+			{
+				...base,
+				plan,
+				exercise: (id) => infos[id],
+				painFlags: [{ region: "ankle", level: "amber" }],
+			},
 		);
 		expect(v1.violations.map((x) => x.code)).toContain("pain_amber");
 	});

@@ -132,7 +132,9 @@ const LOWER = new Set([
 ]);
 
 /** Which exposures one week's sessions (plus what's done this week) cover. */
-export function coverage(exerciseIds: readonly string[]): Record<Exposure, boolean> {
+export function coverage(
+	exerciseIds: readonly string[],
+): Record<Exposure, boolean> {
 	const ids = new Set(exerciseIds);
 	return Object.fromEntries(
 		EXPOSURE_KEYS.map((k) => [k, EXPOSURES[k].ids.some((id) => ids.has(id))]),
@@ -164,7 +166,9 @@ export function runnerAdditions(
 			if (have[k]) continue;
 			const add = EXPOSURES[k].add;
 			const target = [...pool]
-				.filter((s) => !s.exercises.some((e) => e.exerciseId === add.exerciseId))
+				.filter(
+					(s) => !s.exercises.some((e) => e.exerciseId === add.exerciseId),
+				)
 				.sort(
 					(a, b) =>
 						(size.get(a.routineId) ?? 0) - (size.get(b.routineId) ?? 0) ||

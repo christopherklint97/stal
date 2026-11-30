@@ -2,7 +2,7 @@
 // the plan itself: the single-run cap (caps.ts), the pain gate (pain-gate.ts), the unlocks for
 // strides and quality work (plan.ts) and the scheduling rules (schedule.ts). Pure: the server
 // builds the context, this module answers, with the same Validation shape as lifting drafts.
-import { type Cap, capFor, type CapRun } from "./caps.ts";
+import { type Cap, type CapRun, capFor } from "./caps.ts";
 import { isoOf } from "./days.ts";
 import {
 	GOAL_ORDER,
@@ -91,7 +91,8 @@ export function validateRunDraft(
 		warnings,
 		changes,
 	});
-	const v = (code: string, message: string) => violations.push({ code, message });
+	const v = (code: string, message: string) =>
+		violations.push({ code, message });
 	if (!ctx) {
 		v("no_run_plan", "There is no run plan yet. Set a running goal first.");
 		return done();

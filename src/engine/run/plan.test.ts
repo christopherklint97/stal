@@ -38,7 +38,11 @@ const run = (day: number, over: Partial<RunEvent> = {}): RunEvent => ({
 
 describe("walk-run ladder (02 §8.5)", () => {
 	test("two green sessions move up one step; unchecked runs don't", () => {
-		const s1 = replay({ plan: plan(), runs: [run(START), run(START + 2)], today: START + 3 });
+		const s1 = replay({
+			plan: plan(),
+			runs: [run(START), run(START + 2)],
+			today: START + 3,
+		});
 		expect(s1.step).toBe(1);
 		const s2 = replay({
 			plan: plan(),
@@ -65,7 +69,14 @@ describe("walk-run ladder (02 §8.5)", () => {
 		});
 		expect(s.step).toBe(3);
 		expect(s.blockedUntil).toBe(START + 3);
-		const w = weekRuns({ plan: plan(), state: s, week: START, today: START + 1, runs: [], done: [] });
+		const w = weekRuns({
+			plan: plan(),
+			state: s,
+			week: START,
+			today: START + 1,
+			runs: [],
+			done: [],
+		});
 		expect(w.runs.every((r) => r.status === "blocked")).toBe(true);
 	});
 
@@ -77,9 +88,7 @@ describe("walk-run ladder (02 §8.5)", () => {
 		});
 		expect(s.step).toBe(4);
 		expect(s.stepGreen).toBe(0);
-		const history = [
-			{ id: "a", day: START, minutes: 60, km: null },
-		];
+		const history = [{ id: "a", day: START, minutes: 60, km: null }];
 		const w = weekRuns({
 			plan: plan(),
 			state: s,
@@ -89,7 +98,9 @@ describe("walk-run ladder (02 §8.5)", () => {
 			done: [],
 		});
 		const next = w.runs[0];
-		expect(next.minutes).toBeLessThanOrEqual(Math.round(ladderMinutes(4) * 0.7));
+		expect(next.minutes).toBeLessThanOrEqual(
+			Math.round(ladderMinutes(4) * 0.7),
+		);
 		expect(next.reasons.map((r) => r.code)).toContain("amber_cut");
 		expect(next.cadenceCue).toBe(true);
 		// Only the next run is cut.
@@ -119,14 +130,22 @@ describe("walk-run ladder (02 §8.5)", () => {
 
 describe("continuous weeks (02 §8.5 plan_next_week)", () => {
 	const cont = plan({ startPhase: "continuous", goal: "10k" });
-	const weekOfRuns = (week: number, minutes: number, gate: RunEvent["gate"] = "green") => [
+	const weekOfRuns = (
+		week: number,
+		minutes: number,
+		gate: RunEvent["gate"] = "green",
+	) => [
 		run(week, { minutes, gate }),
 		run(week + 2, { minutes, gate }),
 		run(week + 5, { minutes, gate }),
 	];
 
 	test("a green, completed week builds; a missed week holds", () => {
-		const green = replay({ plan: cont, runs: weekOfRuns(START, 40), today: START + 7 });
+		const green = replay({
+			plan: cont,
+			runs: weekOfRuns(START, 40),
+			today: START + 7,
+		});
 		expect(green.base).toBe(Math.round(120 + 12));
 		const missed = replay({
 			plan: cont,
@@ -139,7 +158,10 @@ describe("continuous weeks (02 §8.5 plan_next_week)", () => {
 	test("an amber week holds; a leg-set raise week holds", () => {
 		const amber = replay({
 			plan: cont,
-			runs: [...weekOfRuns(START, 40).slice(0, 2), run(START + 5, { minutes: 40, gate: "amber" })],
+			runs: [
+				...weekOfRuns(START, 40).slice(0, 2),
+				run(START + 5, { minutes: 40, gate: "amber" }),
+			],
 			today: START + 7,
 		});
 		expect(amber.base).toBe(120);
@@ -171,7 +193,9 @@ describe("continuous weeks (02 §8.5 plan_next_week)", () => {
 		const s = replay({ plan: cont, runs: [], today: START });
 		s.base = 200;
 		s.buildWeeks = 4;
-		expect(weekTarget(s, cont, START).runs.every((r) => r.hardMinutes === 0)).toBe(true);
+		expect(
+			weekTarget(s, cont, START).runs.every((r) => r.hardMinutes === 0),
+		).toBe(true);
 		s.buildWeeks = 13;
 		const t = weekTarget(s, cont, START);
 		expect(t.runs.some((r) => r.type === "quality")).toBe(true);
@@ -180,22 +204,34 @@ describe("continuous weeks (02 §8.5 plan_next_week)", () => {
 	});
 
 	test("the marathon long run never passes 3 hours", () => {
-		const s = replay({ plan: plan({ startPhase: "continuous", goal: "marathon" }), runs: [], today: START });
+		const s = replay({
+			plan: plan({ startPhase: "continuous", goal: "marathon" }),
+			runs: [],
+			today: START,
+		});
 		s.base = 600;
 		s.buildWeeks = 30;
 		const t = weekTarget(s, plan({ goal: "marathon" }), START);
-		expect(t.runs.find((r) => r.type === "long")?.minutes).toBeLessThanOrEqual(180);
+		expect(t.runs.find((r) => r.type === "long")?.minutes).toBeLessThanOrEqual(
+			180,
+		);
 	});
 
 	test("marathon taper is three weeks", () => {
 		expect(GOALS.marathon.taper.length).toBe(3);
 		const race = START + 7 * 70;
-		const p = plan({ goal: "marathon", startPhase: "continuous", raceDay: race });
+		const p = plan({
+			goal: "marathon",
+			startPhase: "continuous",
+			raceDay: race,
+		});
 		const s = replay({ plan: p, runs: [], today: START });
 		s.base = 400;
 		expect(weekTarget(s, p, weekOf(race) - 21).codes).not.toContain("taper");
 		expect(weekTarget(s, p, weekOf(race) - 14).codes).toContain("taper");
-		expect(weekTarget(s, p, weekOf(race)).total).toBeLessThan(weekTarget(s, p, weekOf(race) - 14).total);
+		expect(weekTarget(s, p, weekOf(race)).total).toBeLessThan(
+			weekTarget(s, p, weekOf(race) - 14).total,
+		);
 	});
 });
 
@@ -221,13 +257,22 @@ describe("caps on planned runs", () => {
 			expect(r.minutes).toBeLessThanOrEqual(cap.maxMinutes);
 			expect(r.minutes / 6.5).toBeLessThanOrEqual(cap.maxKm + 0.01);
 		}
-		expect(w.runs.some((r) => r.reasons.some((x) => x.code === "spike_cap"))).toBe(true);
+		expect(
+			w.runs.some((r) => r.reasons.some((x) => x.code === "spike_cap")),
+		).toBe(true);
 	});
 
 	test("first run with no history: the first-run allowance", () => {
 		const p = plan({ startPhase: "continuous" });
 		const s = replay({ plan: p, runs: [], today: START });
-		const w = weekRuns({ plan: p, state: s, week: START, today: START, runs: [], done: [] });
+		const w = weekRuns({
+			plan: p,
+			state: s,
+			week: START,
+			today: START,
+			runs: [],
+			done: [],
+		});
 		for (const r of w.runs) expect(r.minutes).toBeLessThanOrEqual(30);
 		expect(w.runs[0].reasons.map((x) => x.code)).toContain("first_run");
 	});
@@ -271,7 +316,10 @@ describe("timeline (02 §5)", () => {
 			const s = replay({ plan: p, runs: [], today: START });
 			const t = timeline(p, s, START);
 			expect(t.earliestWeeks).toBeGreaterThanOrEqual(GOALS[goal].minWeeks);
-			expect(t.researchWeeks).toEqual([GOALS[goal].minWeeks, GOALS[goal].maxWeeks]);
+			expect(t.researchWeeks).toEqual([
+				GOALS[goal].minWeeks,
+				GOALS[goal].maxWeeks,
+			]);
 		}
 	});
 

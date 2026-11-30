@@ -274,7 +274,8 @@ function initial(plan: PlanSettings): RunState {
 }
 
 export const isStepBackWeek = (s: RunState) =>
-	s.phase === "continuous" && s.buildWeeks % STEP_BACK_EVERY === STEP_BACK_EVERY - 1;
+	s.phase === "continuous" &&
+	s.buildWeeks % STEP_BACK_EVERY === STEP_BACK_EVERY - 1;
 
 /** Weeks since the plan started, at `week`. */
 const weeksIn = (plan: PlanSettings, week: number) =>
@@ -528,8 +529,7 @@ export function weekTarget(
 	}
 	const day = week;
 	const green21 = greenFor(s, day, 21);
-	const strides =
-		!easyOnly && s.buildWeeks >= STRIDES_AFTER_WEEKS && green21;
+	const strides = !easyOnly && s.buildWeeks >= STRIDES_AFTER_WEEKS && green21;
 	const quality =
 		!easyOnly &&
 		s.buildWeeks >= QUALITY_AFTER_WEEKS &&
@@ -568,7 +568,10 @@ export function weekTarget(
 	}
 	const easyCount = Math.max(0, n - 1 - runs.length);
 	const easyEach = Math.floor(
-		Math.max(MIN_RUN_MIN, (total - long - qualityMinutes) / Math.max(1, easyCount)),
+		Math.max(
+			MIN_RUN_MIN,
+			(total - long - qualityMinutes) / Math.max(1, easyCount),
+		),
 	);
 	const easy: RunSpec[] = Array.from({ length: easyCount }, (_, i) =>
 		strides && i < 2
@@ -602,7 +605,14 @@ export function weekTarget(
 
 export type Step =
 	| {
-			kind: "warmup" | "run" | "walk" | "hard" | "recover" | "stride" | "cooldown";
+			kind:
+				| "warmup"
+				| "run"
+				| "walk"
+				| "hard"
+				| "recover"
+				| "stride"
+				| "cooldown";
 			seconds: number;
 	  }
 	| { kind: "repeat"; times: number; steps: Step[] };
@@ -642,7 +652,12 @@ export type WeekInput = {
 	/** Every logged run (for the 30-day cap), with day numbers. */
 	runs: readonly (CapRun & { id: string })[];
 	/** Runs done this week, oldest first. */
-	done: readonly { id: string; day: number; minutes: number; km: number | null }[];
+	done: readonly {
+		id: string;
+		day: number;
+		minutes: number;
+		km: number | null;
+	}[];
 	overrides?: Readonly<Record<string, Override>>;
 	/** Lower-body pain flags from chat or the gate (red/amber on knee, hip, ankle, whole body). */
 	painFlag?: "red" | "amber" | null;
@@ -753,7 +768,9 @@ export function specFor(
 ): RunSpec {
 	const same = target.runs.find((r) => r.type === type);
 	if (same) return same;
-	const easy = target.runs.find((r) => r.type === "easy" || r.type === "strides");
+	const easy = target.runs.find(
+		(r) => r.type === "easy" || r.type === "strides",
+	);
 	const base = easy?.minutes ?? MIN_RUN_MIN;
 	if (type === "walk_run")
 		return {
@@ -812,7 +829,9 @@ export function weekRuns(input: WeekInput): {
 	physio: boolean;
 } {
 	const { state, plan, week, today } = input;
-	const target = weekTarget(state, plan, week, { liftDeload: input.liftDeload });
+	const target = weekTarget(state, plan, week, {
+		liftDeload: input.liftDeload,
+	});
 	const out: PlannedRun[] = [];
 	const done = [...input.done].sort((a, b) => a.day - b.day);
 	const count = Math.max(target.runs.length, done.length);
@@ -865,7 +884,11 @@ export function weekRuns(input: WeekInput): {
 			});
 		}
 		if (input.painFlag === "amber" || amberPending) {
-			if (spec.type === "quality" || spec.type === "long" || spec.type === "strides")
+			if (
+				spec.type === "quality" ||
+				spec.type === "long" ||
+				spec.type === "strides"
+			)
 				spec = { ...spec, type: "easy", hardMinutes: 0, intervals: undefined };
 			spec = trimTo(spec, spec.minutes * AMBER_CUT, state.step);
 			reasons.push({
@@ -998,7 +1021,8 @@ export function timeline(
 			const stepBack = isStepBackWeek(sim);
 			sim.buildWeeks++;
 			if (!stepBack) {
-				const inc = sim.base < 120 ? Math.max(0.1 * sim.base, 10) : 0.1 * sim.base;
+				const inc =
+					sim.base < 120 ? Math.max(0.1 * sim.base, 10) : 0.1 * sim.base;
 				sim.longestEverMin = Math.max(sim.longestEverMin, long);
 				sim.base = Math.min(
 					Math.round(sim.base + inc),

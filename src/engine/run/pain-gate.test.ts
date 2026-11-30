@@ -1,7 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { escalate, gateOf, needsPhysio, regionOfArea, rising } from "./pain-gate.ts";
+import {
+	escalate,
+	gateOf,
+	needsPhysio,
+	regionOfArea,
+	rising,
+} from "./pain-gate.ts";
 
-const after = (score: number, extra: { limp?: boolean; swelling?: boolean } = {}) => ({
+const after = (
+	score: number,
+	extra: { limp?: boolean; swelling?: boolean } = {},
+) => ({
 	score,
 	area: "knee" as const,
 	limp: extra.limp ?? false,
@@ -14,7 +23,11 @@ describe("pain gate (02 §4.5, §8.5)", () => {
 	});
 
 	test("green: ≤ 3 after the run and back to baseline next morning", () => {
-		const g = gateOf({ after: after(3), morning: { score: 1, area: null }, baseline: 0 });
+		const g = gateOf({
+			after: after(3),
+			morning: { score: 1, area: null },
+			baseline: 0,
+		});
 		expect(g?.gate).toBe("green");
 		expect(g?.provisional).toBe(false);
 	});
@@ -25,24 +38,51 @@ describe("pain gate (02 §4.5, §8.5)", () => {
 	});
 
 	test("amber: 4–5 after, or the morning +2 over baseline", () => {
-		expect(gateOf({ after: after(4), morning: null, baseline: 0 })?.gate).toBe("amber");
-		expect(gateOf({ after: after(5), morning: null, baseline: 0 })?.gate).toBe("amber");
-		const m = gateOf({ after: after(1), morning: { score: 3, area: "knee" }, baseline: 1 });
+		expect(gateOf({ after: after(4), morning: null, baseline: 0 })?.gate).toBe(
+			"amber",
+		);
+		expect(gateOf({ after: after(5), morning: null, baseline: 0 })?.gate).toBe(
+			"amber",
+		);
+		const m = gateOf({
+			after: after(1),
+			morning: { score: 3, area: "knee" },
+			baseline: 1,
+		});
 		expect(m).toMatchObject({ gate: "amber", codes: ["morning_up"] });
 	});
 
 	test("red: over 5, limp, swelling, or the morning +3 over baseline", () => {
-		expect(gateOf({ after: after(6), morning: null, baseline: 0 })?.gate).toBe("red");
-		expect(gateOf({ after: after(1, { limp: true }), morning: null, baseline: 0 })?.gate).toBe("red");
-		expect(gateOf({ after: after(1, { swelling: true }), morning: null, baseline: 0 })?.gate).toBe("red");
+		expect(gateOf({ after: after(6), morning: null, baseline: 0 })?.gate).toBe(
+			"red",
+		);
 		expect(
-			gateOf({ after: after(2), morning: { score: 4, area: "knee" }, baseline: 1 })?.gate,
+			gateOf({ after: after(1, { limp: true }), morning: null, baseline: 0 })
+				?.gate,
+		).toBe("red");
+		expect(
+			gateOf({
+				after: after(1, { swelling: true }),
+				morning: null,
+				baseline: 0,
+			})?.gate,
+		).toBe("red");
+		expect(
+			gateOf({
+				after: after(2),
+				morning: { score: 4, area: "knee" },
+				baseline: 1,
+			})?.gate,
 		).toBe("red");
 	});
 
 	test("green after the run can turn amber the next morning", () => {
 		const first = gateOf({ after: after(2), morning: null, baseline: 0 });
-		const next = gateOf({ after: after(2), morning: { score: 2, area: "knee" }, baseline: 0 });
+		const next = gateOf({
+			after: after(2),
+			morning: { score: 2, area: "knee" },
+			baseline: 0,
+		});
 		expect(first?.gate).toBe("green");
 		expect(next?.gate).toBe("amber");
 	});
@@ -54,7 +94,13 @@ describe("pain gate (02 §4.5, §8.5)", () => {
 		];
 		expect(rising([...trend, { day: 14, score: 2 }], 14)).toBe(true);
 		expect(rising([...trend, { day: 14, score: 1 }], 14)).toBe(false);
-		const g = gateOf({ after: after(2), morning: null, baseline: 0, trend, day: 14 });
+		const g = gateOf({
+			after: after(2),
+			morning: null,
+			baseline: 0,
+			trend,
+			day: 14,
+		});
 		expect(g).toMatchObject({ gate: "amber", codes: ["rising"] });
 	});
 
