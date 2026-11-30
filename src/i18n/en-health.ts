@@ -389,6 +389,7 @@ export const health = {
 		inTank: "stop with {n} left in the tank",
 		rounds: "{n|# round|# rounds}",
 		bandOf: "Band for set {n}",
+		then: "Then: {name}",
 		secondsOf: "Seconds for set {n}",
 	},
 	settings: {

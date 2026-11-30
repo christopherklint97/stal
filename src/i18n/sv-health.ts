@@ -391,6 +391,7 @@ export const health: Messages["health"] = {
 		inTank: "sluta med {n} kvar i tanken",
 		rounds: "{n|# varv|# varv}",
 		bandOf: "Band för set {n}",
+		then: "Sedan: {name}",
 		secondsOf: "Sekunder för set {n}",
 	},
 	settings: {

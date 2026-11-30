@@ -342,11 +342,14 @@ function WorkoutPage() {
 				title={t.workout.finishTitle}
 			>
 				<div className="space-y-3">
-					<MuscleCheck
-						groups={trainedGroups}
-						value={feedback}
-						onChange={setFeedback}
-					/>
+					{/* Pump and soreness per muscle group is strength-programme detail. */}
+					{!active.session.planItem && (
+						<MuscleCheck
+							groups={trainedGroups}
+							value={feedback}
+							onChange={setFeedback}
+						/>
+					)}
 					<p className="text-sm">
 						{format(t.workout.finishSummary, { n: doneSets.length })}
 						{openSets > 0 &&

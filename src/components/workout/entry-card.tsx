@@ -84,7 +84,7 @@ export function EntryCard({
 			<header className="flex items-start gap-2 pt-3 pr-1 pl-4">
 				<div className="min-w-0 flex-1">
 					<h2 className="font-bold text-lg leading-snug">
-						{entry.supersetGroup && (
+						{entry.supersetGroup && !health && (
 							<span className="mr-2 inline-flex items-center gap-1 rounded-md bg-muted px-1.5 align-middle font-semibold text-xs">
 								<Link2 className="size-3" aria-hidden />
 								{entry.supersetGroup}
@@ -211,7 +211,11 @@ export function EntryCard({
 				</fieldset>
 			)}
 			{supersetNext && (
-				<p className="px-4 pb-1 text-muted-foreground text-xs">{`${t.workout.supersetThen} ${supersetNext}`}</p>
+				<p className="px-4 pt-2 pb-1 text-muted-foreground text-xs">
+					{health
+						? format(t.health.logger.then, { name: supersetNext })
+						: `${t.workout.supersetThen} ${supersetNext}`}
+				</p>
 			)}
 		</section>
 	);
