@@ -80,6 +80,11 @@ export function EntryCard({
 							{done}/{working}
 						</span>
 					</p>
+					{entry.targetReason && (
+						<p className="mt-0.5 text-primary-ink text-xs">
+							{entry.targetReason}
+						</p>
+					)}
 					{entry.notes && <p className="mt-1 text-sm">{entry.notes}</p>}
 				</div>
 				<button

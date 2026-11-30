@@ -29,7 +29,10 @@ const OHP = "Standing_Military_Press";
 
 beforeAll(async () => {
 	await ensureExercises(db);
-	db.update(exercises).set({ archived: false }).where(eq(exercises.id, OHP)).run();
+	db.update(exercises)
+		.set({ archived: false })
+		.where(eq(exercises.id, OHP))
+		.run();
 });
 
 async function newProgramme(days = 4): Promise<ProgrammeDto> {

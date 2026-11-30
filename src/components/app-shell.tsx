@@ -4,6 +4,7 @@ import {
 	Dumbbell,
 	History,
 	ListChecks,
+	MessageCircle,
 	Settings,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -44,6 +45,12 @@ export function AppShell({ children }: { children: ReactNode }) {
 			match: (p: string) => p.startsWith("/exercises"),
 		},
 		{
+			to: "/coach",
+			label: t.nav.coach,
+			icon: MessageCircle,
+			match: (p: string) => p.startsWith("/coach"),
+		},
+		{
 			to: "/settings",
 			label: t.nav.settings,
 			icon: Settings,
@@ -62,7 +69,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 					aria-label={t.nav.label}
 					className="pb-safe pointer-events-auto border-t bg-card/95 backdrop-blur"
 				>
-					<ul className="grid grid-cols-5">
+					<ul className="grid grid-cols-6">
 						{tabs.map((tab) => {
 							const active = tab.match(path);
 							const Icon = tab.icon;

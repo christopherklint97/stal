@@ -206,3 +206,20 @@ export type ExerciseDetail = {
 		sessionId: string;
 	}[];
 };
+
+/** GET /api/coach. */
+export type CoachStatus = {
+	enabled: boolean;
+	keyMissing: boolean;
+	fixtures: boolean;
+	settings: { monthlyCapUsd: number; weeklyReviewAuto: boolean };
+	spend: {
+		costUsd: number;
+		calls: number;
+		promptTokens: number;
+		cachedTokens: number;
+		completionTokens: number;
+		capUsd: number;
+	};
+	conversations: { id: string; title: string; updatedAt: number }[];
+};

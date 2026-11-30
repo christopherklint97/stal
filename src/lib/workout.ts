@@ -554,7 +554,9 @@ export function updateEntry(
 
 export function updateSession(
 	s: ActiveSession,
-	patch: Partial<Pick<SessionRow, "notes" | "title" | "sessionRpe">>,
+	patch: Partial<
+		Pick<SessionRow, "notes" | "title" | "sessionRpe" | "muscleFeedback">
+	>,
 	now: number,
 ): Step {
 	const row = { ...touchSession(s, now), ...patch };
