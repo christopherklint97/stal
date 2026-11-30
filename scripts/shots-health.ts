@@ -19,7 +19,11 @@ let lang = "en";
 async function shot(page: Page, name: string, fullPage = false) {
 	await page.waitForTimeout(600);
 	const file = join(OUT, `${name}-${lang}-${THEME}.png`);
-	await page.screenshot({ path: file, fullPage });
+	// A full-page capture would paint the fixed tab bar mid-page; put it at the end instead.
+	const style = fullPage
+		? "div.fixed.bottom-0.z-30 { position: static !important; }"
+		: undefined;
+	await page.screenshot({ path: file, fullPage, style });
 	console.log(file);
 }
 
@@ -219,41 +223,11 @@ await page.getByRole("button", { name: o.next }).click();
 await shot(page, "06-privacy");
 await page.getByRole("button", { name: o.finish }).click();
 
-// ---- Today: check-in, Next up, the week. ------------------------------------------------
+// ---- Today before any training: the check-in, then Next up (strength, with its 10-minute
+// version) and the logger. Swedish first, discarded; then English, finished.
 await waitToday(m);
 await shot(page, "07-today-checkin");
-await checkin(4, 4, 3);
-await waitToday(m);
-await page.getByText(m.health.checkin.saved).waitFor();
-await page
-	.getByText(m.health.today.nextUp, { exact: true })
-	.scrollIntoViewIfNeeded();
-await shot(page, "08-next-up");
-await openLogger(m, true);
-await loggerShots(m);
-await finishLogger(m);
-// A brisk walk through the activity sheet.
-await waitToday(m);
-await page.getByRole("button", { name: m.health.activity.add }).click();
-await page.getByLabel(m.health.activity.minutes).fill("30");
-await shot(page, "12-activity");
-await page
-	.getByRole("dialog")
-	.getByRole("button", { name: m.health.activity.save })
-	.click();
-await page.getByText(m.health.activity.logged).waitFor();
-await scrollTo("#targets");
-await shot(page, "13-week-targets");
-await scrollTo("#week");
-await shot(page, "14-week-queue");
-await shot(page, "15-today-full", true);
-// A low day: gentler options first.
-await checkin(1, 2, 2);
-await waitToday(m);
-await page.getByText(m.health.adjust.low).scrollIntoViewIfNeeded();
-await shot(page, "16-low-day");
 
-// ---- Swedish: the same screens (onboarding as an edit of her answers). -----------------
 await language("sv");
 m = sv;
 const s = m.health.onboarding;
@@ -278,51 +252,81 @@ for (const [step, name] of [
 	await page.getByText(fill(s.step, { n: step, total: 9 })).waitFor();
 	await shot(page, name, step !== 9);
 }
+await waitToday(m);
+await shot(page, "07-today-checkin");
 await checkin(4, 4, 3);
 await waitToday(m);
-await page.getByRole("button", { name: m.health.checkin.edit }).click();
-await shot(page, "07-today-checkin");
-await page.goto("/");
-await page.getByText(m.health.today.nextUp, { exact: true }).first().waitFor();
+await page.getByText(m.health.checkin.saved).waitFor();
 await page
 	.getByText(m.health.today.nextUp, { exact: true })
 	.scrollIntoViewIfNeeded();
 await shot(page, "08-next-up");
-await scrollTo("#targets");
-await shot(page, "13-week-targets");
-await scrollTo("#week");
-await shot(page, "14-week-queue");
-await shot(page, "15-today-full", true);
-await page.getByRole("button", { name: m.health.activity.add }).click();
-await shot(page, "12-activity");
-await page.keyboard.press("Escape");
-await page.goto("/");
-await page.getByText(m.health.today.nextUp, { exact: true }).first().waitFor();
-const ten = page.getByRole("button", {
-	name: m.health.today.tenMinute,
-	exact: true,
-});
-if (await ten.count()) {
-	await openLogger(m, true);
-	await loggerShots(m);
-	await discardLogger(m);
-}
-await checkin(1, 2, 2);
-await waitToday(m);
-await page.getByText(m.health.adjust.low).scrollIntoViewIfNeeded();
-await shot(page, "16-low-day");
+await openLogger(m, true);
+await loggerShots(m);
+await discardLogger(m);
 
-// The coach, for a user on the Health & energy goal.
-await page.goto("/coach");
+await language("en");
+m = en;
+await waitToday(m);
 await page
-	.getByRole("button", { name: m.coach.newChat })
-	.waitFor({ timeout: 120_000 });
-await page.getByRole("button", { name: m.coach.newChat }).click();
-await page
-	.getByLabel(m.coach.placeholder)
-	.fill("Jag har varit så trött den här veckan. Vad ska jag göra i dag?");
-await page.getByRole("button", { name: m.coach.send }).click();
-await page.waitForTimeout(4000);
-await shot(page, "17-coach");
+	.getByText(m.health.today.nextUp, { exact: true })
+	.scrollIntoViewIfNeeded();
+await shot(page, "08-next-up");
+await openLogger(m, true);
+await loggerShots(m);
+await finishLogger(m);
+
+// ---- After a session and a walk: targets, the week, a low day, the coach. ----------------
+for (const [locale, msgs] of [
+	["en", en],
+	["sv", sv],
+] as const) {
+	await language(locale);
+	m = msgs;
+	await checkin(4, 4, 3);
+	await waitToday(m);
+	if (locale === "en") {
+		await page.getByRole("button", { name: m.health.activity.add }).click();
+		await page.getByLabel(m.health.activity.minutes).fill("30");
+		await shot(page, "12-activity");
+		await page
+			.getByRole("dialog")
+			.getByRole("button", { name: m.health.activity.save })
+			.click();
+		await page.getByText(m.health.activity.logged).waitFor();
+	} else {
+		await page.getByRole("button", { name: m.health.activity.add }).click();
+		await page.getByLabel(m.health.activity.minutes).fill("30");
+		await shot(page, "12-activity");
+		await page.keyboard.press("Escape");
+		await waitToday(m);
+	}
+	await scrollTo("#targets");
+	await shot(page, "13-week-targets");
+	await scrollTo("#week");
+	await shot(page, "14-week-queue");
+	await shot(page, "15-today-full", true);
+	// A low day: gentler options first.
+	await checkin(1, 2, 2);
+	await waitToday(m);
+	await page.getByText(m.health.adjust.low).scrollIntoViewIfNeeded();
+	await shot(page, "16-low-day");
+	// The coach, for a user on the Health & energy goal.
+	await page.goto("/coach");
+	await page
+		.getByRole("button", { name: m.coach.newChat })
+		.waitFor({ timeout: 120_000 });
+	await page.getByRole("button", { name: m.coach.newChat }).click();
+	await page
+		.getByLabel(m.coach.placeholder)
+		.fill(
+			locale === "sv"
+				? "Jag har varit så trött den här veckan. Vad ska jag göra i dag?"
+				: "I've been so tired this week. What should I do today?",
+		);
+	await page.getByRole("button", { name: m.coach.send }).click();
+	await page.waitForTimeout(4000);
+	await shot(page, "17-coach");
+}
 
 await browser.close();
