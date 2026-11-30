@@ -4,6 +4,7 @@
 import type { Phase } from "#/engine/comeback.ts";
 import { e1rmOfSet, round1 } from "#/engine/e1rm.ts";
 import type { SessionPlan } from "#/engine/health/session.ts";
+import { nextUp } from "#/engine/health/week.ts";
 import { LOWER_BODY } from "#/engine/muscles.ts";
 import {
 	type LiftState,
@@ -746,6 +747,35 @@ export function prsFor(
  * Fold a finished session into the cached bootstrap, so the next session's ghost values,
  * load suggestions and PRs are right even before the phone is back online.
  */
+/**
+ * A finished Health & energy session ticks its week-queue item off locally (offline too); the
+ * next bootstrap brings the server's view, which also reshuffles.
+ */
+function foldHealth(
+	health: Bootstrap["health"],
+	s: ActiveSession,
+	any: boolean,
+): Bootstrap["health"] {
+	const [week, itemId] = (s.session.planItem ?? "").split(":");
+	if (!health || !any || week !== health.weekStart || !itemId) return health;
+	const item = health.queue.find((q) => q.id === itemId);
+	if (!item || item.done) return health;
+	const queue = health.queue.map((q) =>
+		q.id === itemId ? { ...q, done: true } : q,
+	);
+	const done = new Set(queue.filter((q) => q.done).map((q) => q.id));
+	return {
+		...health,
+		queue,
+		nextUp: nextUp(queue, done, item.kind === "strength")?.id ?? null,
+		progress: {
+			...health.progress,
+			strength: health.progress.strength + (item.kind === "strength" ? 1 : 0),
+			mobility: health.progress.mobility + (item.kind === "mobility" ? 1 : 0),
+		},
+	};
+}
+
 export function foldSession(boot: Bootstrap, s: ActiveSession): Bootstrap {
 	if (s.session.deletedAt != null) return boot;
 	const done = s.sets.filter((x) => x.completedAt != null);
@@ -827,6 +857,7 @@ export function foldSession(boot: Bootstrap, s: ActiveSession): Bootstrap {
 	};
 	return {
 		...boot,
+		health: foldHealth(boot.health, s, done.length > 0),
 		lastPerformance,
 		recentE1rms,
 		bests,

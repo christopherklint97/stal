@@ -1,12 +1,45 @@
 import { Link2, MoreHorizontal, Plus } from "lucide-react";
-import { fmt, useT } from "#/i18n/index.ts";
+import { EFFORTS, type Effort } from "#/engine/health/profile.ts";
+import type { PlannedExercise } from "#/engine/health/session.ts";
+import { fmt, format, useT } from "#/i18n/index.ts";
 import type { ExerciseSummary, LastPerformance } from "#/lib/api-types.ts";
 import type { EntryRow, SetRow } from "#/lib/sync-ops.ts";
+import { cn } from "#/lib/utils.ts";
 import { PrescriptionText } from "../exercise-line.tsx";
-import { SetRowView } from "./set-row.tsx";
+import { Chip } from "../ui.tsx";
+import {
+	SET_GRID,
+	type SetMode,
+	type SetPatch,
+	SetRowView,
+} from "./set-row.tsx";
 
 const setText = (s: { weightKg: number | null; reps: number | null }) =>
 	s.weightKg ? `${fmt.kg(s.weightKg)} × ${s.reps ?? "–"}` : `${s.reps ?? "–"}`;
+
+/** Health & energy logging for one entry (research 05 §6.1): plain words and effort chips. */
+export type HealthEntry = {
+	bands: string[];
+	/** Plain words (the default): no RIR, rest or set-type jargon. */
+	plain: boolean;
+	/** The planned exercise, for tempo and "each side"; null when it can't be found. */
+	planned: PlannedExercise | null;
+	onEffort: (effort: Effort | null) => void;
+};
+
+/** How this entry's sets are logged, from its sets and the exercise's load type. */
+export function setModeOf(
+	sets: SetRow[],
+	exercise: ExerciseSummary | undefined,
+	health: boolean,
+): SetMode {
+	if (sets.some((s) => s.targetSeconds != null || s.seconds != null))
+		return "time";
+	if (exercise?.loadType === "band" || sets.some((s) => s.band != null))
+		return "band";
+	if (health && exercise?.loadType === "bodyweight") return "reps";
+	return "kg";
+}
 
 /** One exercise in the logger: its sets, with last time's numbers alongside. */
 export function EntryCard({
@@ -20,6 +53,7 @@ export function EntryCard({
 	onSetMenu,
 	onAddSet,
 	onMenu,
+	health,
 }: {
 	entry: EntryRow;
 	exercise: ExerciseSummary | undefined;
@@ -27,16 +61,15 @@ export function EntryCard({
 	last: LastPerformance | undefined;
 	/** Name of the next exercise in the superset round, if any. */
 	supersetNext: string | null;
-	onSetChange: (
-		setId: string,
-		patch: Partial<Pick<SetRow, "weightKg" | "reps">>,
-	) => void;
+	onSetChange: (setId: string, patch: SetPatch) => void;
 	onToggle: (setId: string) => void;
 	onSetMenu: (setId: string) => void;
 	onAddSet: () => void;
 	onMenu: () => void;
+	health?: HealthEntry;
 }) {
 	const t = useT();
+	const mode = setModeOf(sets, exercise, health != null);
 	const lastWorking = (last?.sets ?? []).filter((s) => s.setType !== "warmup");
 	const done = sets.filter(
 		(s) => s.completedAt != null && s.setType !== "warmup",
@@ -60,7 +93,13 @@ export function EntryCard({
 						{exercise?.name ?? entry.exerciseId}
 					</h2>
 					<p className="text-muted-foreground text-xs">
-						{entry.targetSets != null &&
+						{health ? (
+							<>
+								<HealthPrescription entry={entry} sets={sets} health={health} />
+								{" · "}
+							</>
+						) : (
+							entry.targetSets != null &&
 							entry.targetRepMin != null &&
 							entry.targetRepMax != null && (
 								<>
@@ -75,14 +114,17 @@ export function EntryCard({
 									/>
 									{" · "}
 								</>
-							)}
+							)
+						)}
 						<span className="tabular">
 							{done}/{working}
 						</span>
 					</p>
 					{entry.targetReason && (
 						<p className="mt-0.5 text-primary-ink text-xs">
-							{entry.targetReason}
+							{health
+								? (t.health.progress[entry.targetReason] ?? null)
+								: entry.targetReason}
 						</p>
 					)}
 					{entry.notes && <p className="mt-1 text-sm">{entry.notes}</p>}
@@ -96,11 +138,26 @@ export function EntryCard({
 					<MoreHorizontal className="size-6" aria-hidden />
 				</button>
 			</header>
-			<div className="mt-1 grid grid-cols-[2.75rem_1fr_auto_1fr_3.25rem] gap-1.5 px-2 font-semibold text-[11px] text-muted-foreground uppercase tracking-wide">
+			<div
+				className={cn(
+					"mt-1 grid gap-1.5 px-2 font-semibold text-[11px] text-muted-foreground uppercase tracking-wide",
+					SET_GRID[mode],
+				)}
+			>
 				<span className="text-center">{t.workout.colSet}</span>
-				<span className="text-center">kg</span>
-				<span aria-hidden> </span>
-				<span className="text-center">{t.workout.colReps}</span>
+				{mode === "time" ? (
+					<span className="text-center">{t.health.logger.colSeconds}</span>
+				) : mode === "reps" ? (
+					<span className="text-center">{t.workout.colReps}</span>
+				) : (
+					<>
+						<span className="text-center">
+							{mode === "band" ? t.health.logger.colBand : "kg"}
+						</span>
+						<span aria-hidden> </span>
+						<span className="text-center">{t.workout.colReps}</span>
+					</>
+				)}
 				<span className="text-center">{t.workout.colDone}</span>
 			</div>
 			<ul className="space-y-1 px-1">
@@ -113,7 +170,10 @@ export function EntryCard({
 							key={s.id}
 							set={s}
 							index={warm ? 0 : n}
-							last={prev ? setText(prev) : null}
+							last={prev && mode !== "time" ? setText(prev) : null}
+							mode={mode}
+							bands={health?.bands}
+							plain={health?.plain}
 							onChange={(patch) => onSetChange(s.id, patch)}
 							onToggle={() => onToggle(s.id)}
 							onMenu={() => onSetMenu(s.id)}
@@ -131,9 +191,72 @@ export function EntryCard({
 					{t.workout.addSet}
 				</button>
 			</div>
+			{health && (
+				<fieldset className="px-3 pt-2">
+					<legend className="mb-1.5 font-medium text-muted-foreground text-xs">
+						{t.health.effort.q}
+					</legend>
+					<div className="flex flex-wrap gap-1.5">
+						{EFFORTS.map((e) => (
+							<Chip
+								key={e}
+								active={entry.effort === e}
+								className="min-h-10 px-3"
+								onClick={() => health.onEffort(entry.effort === e ? null : e)}
+							>
+								{t.health.effort[e]}
+							</Chip>
+						))}
+					</div>
+				</fieldset>
+			)}
 			{supersetNext && (
 				<p className="px-4 pb-1 text-muted-foreground text-xs">{`${t.workout.supersetThen} ${supersetNext}`}</p>
 			)}
 		</section>
 	);
+}
+
+/** "2 × 8–15 reps · each side · lower slowly (3 s) · stop with 2–3 left in the tank" */
+function HealthPrescription({
+	entry,
+	sets,
+	health,
+}: {
+	entry: EntryRow;
+	sets: SetRow[];
+	health: HealthEntry;
+}) {
+	const t = useT();
+	const l = t.health.logger;
+	const n = entry.targetSets ?? sets.length;
+	const seconds = sets.find((s) => s.targetSeconds != null)?.targetSeconds;
+	const parts = [
+		seconds != null
+			? `${n} × ${format(l.hold, { n: seconds })}`
+			: entry.targetRepMin != null && entry.targetRepMax != null
+				? `${n} × ${format(l.reps, { min: entry.targetRepMin, max: entry.targetRepMax })}`
+				: null,
+		health.planned?.uni ? l.eachSide : null,
+		health.planned?.tempo === "3-1-1"
+			? l.slow
+			: health.planned?.tempo === "pause"
+				? l.pause
+				: null,
+		health.plain
+			? entry.targetRir != null
+				? format(l.inTank, { n: inTank(entry.targetRir) })
+				: null
+			: entry.targetRir != null
+				? format(t.common.rir, { n: entry.targetRir })
+				: null,
+	];
+	return <span className="tabular">{parts.filter(Boolean).join(" · ")}</span>;
+}
+
+/** Reps in reserve as words: 2.5 → "2–3". */
+function inTank(rir: number): string {
+	const lo = Math.floor(rir);
+	const hi = Math.ceil(rir);
+	return lo === hi ? fmt.int(lo) : `${lo}–${hi}`;
 }

@@ -1,10 +1,12 @@
 // English UI strings. Placeholders: {name}; plurals: {n|one|other} where "#" is the number.
 import { account } from "./en-account.ts";
+import { health } from "./en-health.ts";
 import { run } from "./en-run.ts";
 
 export const en = {
 	run,
 	account,
+	health,
 	common: {
 		errorTitle: "Something went wrong",
 		backToToday: "Back to Today",

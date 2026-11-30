@@ -14,8 +14,11 @@ export function SetMenu({
 	onOpenChange,
 	onChange,
 	onDelete,
+	plain = false,
 }: {
 	set: SetRow | null;
+	/** Health & energy in plain words: no RPE/RIR scale (effort is a chip per exercise). */
+	plain?: boolean;
 	open: boolean;
 	onOpenChange: (o: boolean) => void;
 	onChange: (
@@ -52,44 +55,46 @@ export function SetMenu({
 						))}
 					</div>
 				</fieldset>
-				<fieldset>
-					<legend className="mb-2 font-medium text-sm">
-						{t.workout.effortLabel}
-					</legend>
-					<Segmented
-						label={t.workout.effortLabel}
-						value={scale}
-						onChange={setScale}
-						options={[
-							{ value: "rpe", label: "RPE" },
-							{ value: "rir", label: t.workout.rirLong },
-						]}
-					/>
-					<div className="mt-3 flex flex-wrap gap-2">
-						{(scale === "rpe" ? RPE : RIR).map((v) => {
-							const active = scale === "rpe" ? set.rpe === v : set.rir === v;
-							return (
-								<Chip
-									key={v}
-									active={active}
-									className="min-w-12"
-									onClick={() =>
-										onChange(
-											scale === "rpe"
-												? { rpe: active ? null : v, rir: null }
-												: { rir: active ? null : v, rpe: null },
-										)
-									}
-								>
-									{v}
-								</Chip>
-							);
-						})}
-					</div>
-					<p className="mt-2 text-muted-foreground text-xs">
-						{t.workout.effortHelp}
-					</p>
-				</fieldset>
+				{!plain && (
+					<fieldset>
+						<legend className="mb-2 font-medium text-sm">
+							{t.workout.effortLabel}
+						</legend>
+						<Segmented
+							label={t.workout.effortLabel}
+							value={scale}
+							onChange={setScale}
+							options={[
+								{ value: "rpe", label: "RPE" },
+								{ value: "rir", label: t.workout.rirLong },
+							]}
+						/>
+						<div className="mt-3 flex flex-wrap gap-2">
+							{(scale === "rpe" ? RPE : RIR).map((v) => {
+								const active = scale === "rpe" ? set.rpe === v : set.rir === v;
+								return (
+									<Chip
+										key={v}
+										active={active}
+										className="min-w-12"
+										onClick={() =>
+											onChange(
+												scale === "rpe"
+													? { rpe: active ? null : v, rir: null }
+													: { rir: active ? null : v, rpe: null },
+											)
+										}
+									>
+										{v}
+									</Chip>
+								);
+							})}
+						</div>
+						<p className="mt-2 text-muted-foreground text-xs">
+							{t.workout.effortHelp}
+						</p>
+					</fieldset>
+				)}
 				<label className="block">
 					<span className="mb-1.5 block font-medium text-sm">
 						{t.workout.setNote}
