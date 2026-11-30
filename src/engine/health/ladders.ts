@@ -257,7 +257,10 @@ export function ladderFor(
 	if (level === "gym" && L.gym) rungs = L.gym;
 	else {
 		const top = level === "gym" ? "db" : level;
-		const levels = ORDER.slice(0, ORDER.indexOf(top) + 1);
+		// The band column is band work: without bands it isn't hers, even at the dumbbell level.
+		const levels = ORDER.slice(0, ORDER.indexOf(top) + 1).filter(
+			(l) => l !== "bands" || f.items.includes("bands"),
+		);
 		rungs = [];
 		for (const [i, lv] of levels.entries()) {
 			const later = levels

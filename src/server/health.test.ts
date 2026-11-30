@@ -22,6 +22,7 @@ import {
 	logActivity,
 	saveDailyCheckin,
 	saveGoal,
+	setOverride,
 	updateItem,
 } from "./health.ts";
 
@@ -302,6 +303,63 @@ describe("the week", () => {
 		);
 		expect(next?.exerciseId).not.toBe(push.exerciseId);
 		expect(next?.reason).toBe("NEXT_VARIATION");
+	});
+
+	test("a swap uses its own rung's target and load, and expires with her ladder", () => {
+		const u = createTestUser();
+		const active = {
+			activity: {
+				days: 5,
+				minutes: 40,
+				strengthDays: 1 as const,
+				walk30: "yes" as const,
+			},
+		};
+		asUser(u, () => saveGoal({ goal: "health", health: answers(active) }, MON));
+		const slot = (id: string) =>
+			asUser(u, () => healthToday(MON))?.sessions["S-A"]?.full.exercises.find(
+				(e) => e.slot === id,
+			);
+		// Active start: rung 3 of pull@db is the band pull-apart.
+		expect(slot("pull@db")?.exerciseId).toBe("Band_Pull_Apart");
+		asUser(u, () => {
+			setOverride("pull@db", "stal-prone-ytw");
+			// A "swap" to a harder rung is never used.
+			setOverride("push@db", "Dumbbell_Floor_Press");
+		});
+		const easier = slot("pull@db");
+		expect(easier).toMatchObject({
+			exerciseId: "stal-prone-ytw",
+			band: null,
+			loadKg: null,
+			target: 8,
+			reason: "SWAPPED",
+		});
+		expect(slot("push@db")?.exerciseId).not.toBe("Dumbbell_Floor_Press");
+		// Without bands the banded row she swapped to is off her ladder: the swap lapses.
+		asUser(u, () => setOverride("pull@db", "stal-seated-band-row"));
+		expect(slot("pull@db")?.exerciseId).toBe("stal-seated-band-row");
+		expect(slot("pull@db")?.band).toBe("light");
+		const base = answers(active);
+		asUser(u, () =>
+			saveGoal(
+				{
+					goal: "health",
+					health: answers({
+						...active,
+						equipment: {
+							...base.equipment,
+							items: ["dumbbells", "mat"],
+							bands: [],
+						},
+					}),
+				},
+				MON,
+			),
+		);
+		const after = slot("pull@db");
+		expect(after?.exerciseId).not.toBe("stal-seated-band-row");
+		expect(after?.reason).not.toBe("SWAPPED");
 	});
 
 	test("chest pain on the screen: no plan until she has been assessed", () => {

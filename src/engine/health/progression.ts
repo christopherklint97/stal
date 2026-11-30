@@ -34,7 +34,8 @@ export type Reason =
 	| "RUNG_TOO_HARD"
 	| "CONSERVATIVE"
 	| "REENTRY"
-	| "HOLD";
+	| "HOLD"
+	| "SWAPPED";
 
 /** How a rung's exercise is loaded: bodyweight, a band, or kg with a step. */
 export type LoadKind =
@@ -146,6 +147,19 @@ function toRung(ctx: ProgressCtx, s: PatternState, rank: number): PatternState {
 		atTop: 0,
 		misses: 0,
 	};
+}
+
+/**
+ * A swap she chose (same or easier rung): the session uses that rung with its own target and
+ * load, not the planned rung's. Progress itself still comes from what she logs.
+ */
+export function swapTo(
+	ctx: ProgressCtx,
+	s: PatternState,
+	rank: number,
+): PatternState {
+	if (rank === s.rank) return s;
+	return { ...toRung(ctx, s, rank), justAdvanced: false, reason: "SWAPPED" };
 }
 
 function advance(ctx: ProgressCtx, s: PatternState): PatternState {

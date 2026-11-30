@@ -369,6 +369,7 @@ export const health: Messages["health"] = {
 		CONSERVATIVE: "Hålls lätt: bara repetitioner, inga svårare varianter än.",
 		REENTRY: "Mjukstart efter ett uppehåll.",
 		HOLD: "Ligger kvar den här veckan.",
+		SWAPPED: "Varianten du valde i stället.",
 	},
 	effort: {
 		q: "Hur kändes det?",

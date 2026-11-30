@@ -69,8 +69,10 @@ import {
 	type Exposure,
 	type LoadKind,
 	type PatternState,
+	type ProgressCtx,
 	replay,
 	startRank,
+	swapTo,
 } from "#/engine/health/progression.ts";
 import {
 	mobilitySession,
@@ -725,11 +727,16 @@ export type StatesCtx = {
 	now: number;
 };
 
-/** Every pattern's current rung at an equipment level; red-flagged regions are left out. */
+/**
+ * Every pattern's current rung at an equipment level; red-flagged regions are left out. With
+ * `swaps`, a swap she chose replaces the rung while it is still on her filtered ladder at or
+ * below that rung (equipment or progress can retire it); without, the plan's own rungs.
+ */
 export function patternStates(
 	c: StatesCtx,
 	level: EquipLevel,
 	logged = exposures(),
+	swaps?: Readonly<Record<string, string>>,
 ): Map<Pattern, PatternState> {
 	const flags = activePainFlags(c.now);
 	const red = new Set(
@@ -752,32 +759,29 @@ export function patternStates(
 		if (regions.some((r) => red.has(r))) continue;
 		const ladder = ladders.get(pattern) ?? [];
 		if (ladder.length === 0) continue;
-		out.set(
+		const slot = `${pattern}@${level}`;
+		const ctx: ProgressCtx = {
 			pattern,
-			replay(
-				{
-					pattern,
-					level,
-					ladder,
-					startRank: easiest
-						? 0
-						: startRank(tier, pattern, c.p.ageBand === "65+"),
-					startSets:
-						c.p.activity.strengthDays === 0 ? 1 : HEALTH.setsStart[tier],
-					conservative:
-						conservativeMode(c.mode) || regions.some((r) => amber.has(r)),
-					hold: c.hold,
-					bands: c.p.equipment.bands,
-					dumbbellsKg: [
-						...c.p.equipment.dumbbellsKg,
-						...c.p.equipment.kettlebellsKg,
-					],
-					loadOf,
-					now: c.now,
-				},
-				logged.get(`${pattern}@${level}`) ?? [],
-			),
-		);
+			level,
+			ladder,
+			startRank: easiest ? 0 : startRank(tier, pattern, c.p.ageBand === "65+"),
+			startSets: c.p.activity.strengthDays === 0 ? 1 : HEALTH.setsStart[tier],
+			conservative:
+				conservativeMode(c.mode) || regions.some((r) => amber.has(r)),
+			hold: c.hold,
+			bands: c.p.equipment.bands,
+			dumbbellsKg: [
+				...c.p.equipment.dumbbellsKg,
+				...c.p.equipment.kettlebellsKg,
+			],
+			loadOf,
+			now: c.now,
+		};
+		let s = replay(ctx, logged.get(slot) ?? []);
+		const swap = swaps?.[slot];
+		const at = swap ? ladder.findIndex((r) => r.ex === swap) : -1;
+		if (at >= 0 && at <= s.rank) s = swapTo(ctx, s, at);
+		out.set(pattern, s);
 	}
 	return out;
 }
@@ -820,7 +824,7 @@ export function healthToday(now = Date.now()): HealthDto | null {
 		if (done.done.has(q.id) || q.status !== "planned" || q.dropped) continue;
 		if (q.kind === "strength" && q.label) {
 			const level = levelForDay(p, q.id === next?.id ? wd : q.day);
-			const states = patternStates({ p, mode, hold, now }, level, logged);
+			const states = patternStates({ p, mode, hold, now }, level, logged, ovr);
 			const build = (version: "full" | "short", e: boolean): SessionPlan =>
 				strengthSession({
 					label: q.label ?? "A",
@@ -828,7 +832,6 @@ export function healthToday(now = Date.now()): HealthDto | null {
 					version,
 					states,
 					easy: e,
-					overrides: ovr,
 				});
 			sessionsOut[q.id] = {
 				full: build(

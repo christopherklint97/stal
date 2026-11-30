@@ -367,6 +367,7 @@ export const health = {
 		CONSERVATIVE: "Kept easy: reps only, no harder versions for now.",
 		REENTRY: "Easing back in after a break.",
 		HOLD: "Holding steady this week.",
+		SWAPPED: "The version you chose instead.",
 	} as Record<string, string>,
 	effort: {
 		q: "How did it feel?",

@@ -86,7 +86,7 @@ function planned(
 /**
  * `strength_session` + `fit_to_time`: full body every time; drops sets before exercises and
  * carry or core before the main patterns. `easy` (a low day or light mode) takes a set off and
- * sets the effort to easy; it never adds.
+ * sets the effort to easy; it never adds. Swaps she chose are already in `states`.
  */
 export function strengthSession(input: {
 	label: "A" | "B" | "C";
@@ -94,8 +94,6 @@ export function strengthSession(input: {
 	version: "full" | "short";
 	states: ReadonlyMap<Pattern, PatternState>;
 	easy: boolean;
-	/** Exercise swaps she chose, by slot (`pattern@level`). */
-	overrides?: Readonly<Record<string, string>>;
 }): SessionPlan {
 	const order = ORDERS[input.label].filter((p) => input.states.has(p));
 	const st = (p: Pattern) => input.states.get(p) as PatternState;
@@ -138,10 +136,6 @@ export function strengthSession(input: {
 				input.easy,
 			),
 		);
-	}
-	for (const e of ex) {
-		const o = input.overrides?.[e.slot];
-		if (o) e.exerciseId = o;
 	}
 	const budget = (input.version === "short" ? 10 : input.minutes) * 60;
 	if (format !== "circuit") {

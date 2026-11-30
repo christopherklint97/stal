@@ -72,6 +72,7 @@ export const STEP_WHY: Record<string, string> = {
 	CONSERVATIVE: "careful: more reps only, no harder versions",
 	REENTRY: "easier after a break",
 	HOLD: "holding steady this week",
+	SWAPPED: "the version they chose instead",
 };
 
 const MOVEMENT: Record<Pattern, string> = {
@@ -196,10 +197,9 @@ function patterns(h: HealthDto, data: CoachData) {
 	const ovr = overrides();
 	const out = [];
 	for (const level of levels) {
-		const states = patternStates(
-			{ p, mode: h.mode, hold: false, now: data.now },
-			level,
-		);
+		const c = { p, mode: h.mode, hold: false, now: data.now };
+		const states = patternStates(c, level);
+		const swapped = patternStates(c, level, undefined, ovr);
 		for (const pattern of PATTERNS) {
 			const slot = `${pattern}@${level}`;
 			const s = states.get(pattern);
@@ -208,19 +208,20 @@ function patterns(h: HealthDto, data: CoachData) {
 				continue;
 			}
 			const ladder = ctx?.ladder(slot) ?? [];
-			const now = ovr[slot] ?? s.rung.ex;
+			// What her sessions use now (her swap, if it still applies); options follow the plan.
+			const e = swapped.get(pattern) ?? s;
 			out.push({
 				slot,
 				movement: MOVEMENT[pattern],
 				equipment: level,
-				now: { exerciseId: now, name: data.name(now) },
+				now: { exerciseId: e.rung.ex, name: data.name(e.rung.ex) },
 				prescription:
-					s.rung.iso || s.rung.carry
-						? `${s.sets} × ${s.target} seconds`
-						: `${s.sets} × ${s.repMin}–${s.repMax}${s.rung.uni ? " each side" : ""}`,
-				band: s.band,
-				kg: s.loadKg,
-				nextTime: STEP_WHY[s.reason] ?? s.reason,
+					e.rung.iso || e.rung.carry
+						? `${e.sets} × ${e.target} seconds`
+						: `${e.sets} × ${e.repMin}–${e.repMax}${e.rung.uni ? " each side" : ""}`,
+				band: e.band,
+				kg: e.loadKg,
+				nextTime: STEP_WHY[e.reason] ?? e.reason,
 				sameOrEasierOptions: ladder
 					.slice(0, s.rank + 1)
 					.map((r) => ({ exerciseId: r.ex, name: data.name(r.ex) })),

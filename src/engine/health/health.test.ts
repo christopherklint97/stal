@@ -197,6 +197,21 @@ describe("ladders", () => {
 			"stal-prone-ytw",
 		]);
 	});
+	test("no bands, no band rungs, even at the dumbbell level", () => {
+		const p = secondUser();
+		const noBands = filterOf({
+			...p,
+			equipment: { ...p.equipment, items: ["dumbbells", "mat"], bands: [] },
+		});
+		expect(ladderFor("pull", "db", noBands).map((r) => r.ex)).toEqual([
+			"stal-prone-ytw",
+			"One-Arm_Dumbbell_Row",
+			"Bent_Over_Two-Dumbbell_Row",
+		]);
+		expect(
+			ladderFor("pull", "db", f).some((r) => r.ex === "stal-seated-band-row"),
+		).toBe(true);
+	});
 	test("gym days have their own column", () => {
 		expect(ladderFor("pull", "gym", f)[0]?.ex).toBe("Seated_Cable_Rows");
 		expect(ladderFor("core", "gym", f)[0]?.ex).toBe("Dead_Bug");

@@ -32,16 +32,23 @@ export function healthCtx(now = Date.now()): HealthCtx | null {
 	if (!h) return null;
 	const p = h.profile;
 	const filter = filterOf(p);
-	const states = new Map<EquipLevel, ReturnType<typeof patternStates>>();
-	const statesAt = (level: EquipLevel) => {
-		let s = states.get(level);
+	const ovr = overrides();
+	// The plan's rungs (what a swap is checked against) and the sessions' (swaps applied).
+	const states = new Map<string, ReturnType<typeof patternStates>>();
+	const statesAt = (level: EquipLevel, swapped = false) => {
+		const key = `${level}:${swapped}`;
+		let s = states.get(key);
 		if (!s) {
-			s = patternStates({ p, mode: h.mode, hold: false, now }, level);
-			states.set(level, s);
+			s = patternStates(
+				{ p, mode: h.mode, hold: false, now },
+				level,
+				undefined,
+				swapped ? ovr : undefined,
+			);
+			states.set(key, s);
 		}
 		return s;
 	};
-	const ovr = overrides();
 	let infos: ReturnType<typeof exerciseInfos> | null = null;
 	return {
 		profile: p,
@@ -58,7 +65,7 @@ export function healthCtx(now = Date.now()): HealthCtx | null {
 		},
 		current: (slot) => {
 			const { pattern, level } = parseSlot(slot);
-			return ovr[slot] ?? statesAt(level).get(pattern)?.rung.ex ?? null;
+			return statesAt(level, true).get(pattern)?.rung.ex ?? null;
 		},
 		name: (id) => {
 			infos ??= exerciseInfos();
