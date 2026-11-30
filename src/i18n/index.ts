@@ -20,7 +20,10 @@ const KEY = "stal-locale";
 
 let locale: Locale = initialLocale();
 const listeners = new Set<() => void>();
-setLocaleResolver(() => locale);
+// In the browser, engine and shared text follow the UI language. On the server this module is
+// loaded too (the router imports it for the app shell), but there the language is the signed-in
+// user's (src/server/context.ts): never take that over.
+if (typeof window !== "undefined") setLocaleResolver(() => locale);
 
 function browserLocale(): Locale {
 	if (typeof navigator === "undefined") return "en";

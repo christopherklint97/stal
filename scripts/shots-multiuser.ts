@@ -39,6 +39,15 @@ await context.addInitScript(
 );
 const page = await context.newPage();
 page.on("dialog", (d) => void d.accept());
+if (process.env.SHOTS_DEBUG) {
+	page.on("console", (m) => console.log("console:", m.type(), m.text()));
+	page.on("pageerror", (e) => console.log("pageerror:", e));
+	process.on("uncaughtException", async (e) => {
+		await page.screenshot({ path: join(OUT, `zz-error-${THEME}.png`) });
+		console.log("url:", page.url(), (await page.locator("body").innerText()).slice(0, 400));
+		throw e;
+	});
+}
 const write = { headers: { origin: new URL(BASE).origin } };
 const post = async (url: string, data: unknown) => {
 	const r = await page.request.post(url, { ...write, data });
@@ -86,7 +95,9 @@ await post("/api/runs", {
 
 // 3. Settings: the account section, in English, with the password form open.
 await page.goto("/settings");
-await page.getByRole("heading", { name: "Account" }).waitFor();
+await page
+	.getByRole("heading", { name: "Account" })
+	.waitFor({ timeout: 120_000 });
 await page.getByRole("button", { name: "Change password" }).click();
 await shot(page, "04-settings-account");
 
@@ -97,7 +108,10 @@ await shot(page, "05-settings-account-sv");
 
 // 5. Today, the logger, Run and the coach in Swedish.
 await page.goto("/");
-await page.getByRole("button", { name: sv.today.start }).first().waitFor();
+await page
+	.getByRole("button", { name: sv.today.start })
+	.first()
+	.waitFor({ timeout: 120_000 });
 await shot(page, "06-today-sv");
 await page.getByRole("button", { name: sv.today.start }).first().click();
 await page
@@ -106,7 +120,10 @@ await page
 	.click();
 await page.waitForURL(`${BASE}/workout`);
 const complete1 = sv.workout.completeSet.replace("{n}", "1");
-await page.getByRole("button", { name: complete1 }).first().waitFor();
+await page
+	.getByRole("button", { name: complete1 })
+	.first()
+	.waitFor({ timeout: 120_000 });
 await shot(page, "07-logger-sv");
 await page.getByRole("button", { name: complete1 }).first().click();
 await page.getByRole("timer").waitFor();
@@ -114,11 +131,16 @@ await page.waitForTimeout(1500);
 await shot(page, "08-logger-rest-sv");
 
 await page.goto("/run");
-await page.getByRole("heading", { name: sv.run.title }).first().waitFor();
+await page
+	.getByRole("heading", { name: sv.run.title })
+	.first()
+	.waitFor({ timeout: 120_000 });
 await shot(page, "09-run-sv");
 
 await page.goto("/coach");
-await page.getByRole("button", { name: sv.coach.newChat }).waitFor();
+await page
+	.getByRole("button", { name: sv.coach.newChat })
+	.waitFor({ timeout: 120_000 });
 await shot(page, "10-coach-sv");
 await page.getByRole("button", { name: sv.coach.newChat }).click();
 await page

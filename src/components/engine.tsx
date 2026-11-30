@@ -17,7 +17,7 @@ import type { HeatLevel } from "#/engine/volume.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import { api } from "#/lib/api.ts";
 import type { EngineDto, PlateauDto } from "#/lib/api-types.ts";
-import { refresh, useApp } from "#/lib/app-store.ts";
+import { NONE, refresh, useApp } from "#/lib/app-store.ts";
 import { useExerciseMap, useFetch } from "#/lib/hooks.ts";
 import { cn } from "#/lib/utils.ts";
 import type { VolumeRow } from "#/server/engine.ts";
@@ -37,7 +37,7 @@ export function ReadinessSheet({
 	onStart: (checkin: Checkin | null) => void;
 }) {
 	const t = useT();
-	const earlier = useApp((s) => s.boot?.engine.checkins ?? []);
+	const earlier = useApp((s) => s.boot?.engine.checkins ?? NONE);
 	const [c, setC] = useState<Checkin>({ sleep: 3, soreness: 2, stress: 2 });
 	const level = readinessLevel(c, earlier).level;
 	const item = (

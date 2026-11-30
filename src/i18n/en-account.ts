@@ -11,7 +11,7 @@ export const account = {
 	confirmPassword: "Repeat new password",
 	passwordRules: "At least 10 characters.",
 	cancel: "Cancel",
-	savePassword: "Change password",
+	savePassword: "Save",
 	passwordChanged: "Password changed. Other devices are signed out.",
 	errors: {
 		wrong_password: "The current password is wrong.",

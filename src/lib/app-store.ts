@@ -87,6 +87,12 @@ export function getState() {
 	return state;
 }
 
+/**
+ * A stable empty list for selector fallbacks (`s.boot?.x ?? NONE`): a fresh `[]` on every call
+ * makes useSyncExternalStore see a new value each time and render forever.
+ */
+export const NONE: never[] = [];
+
 export function useApp<T>(select: (s: AppState) => T): T {
 	return useSyncExternalStore(
 		(cb) => {

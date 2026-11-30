@@ -13,7 +13,7 @@ export const account: Messages["account"] = {
 	confirmPassword: "Upprepa nytt lösenord",
 	passwordRules: "Minst 10 tecken.",
 	cancel: "Avbryt",
-	savePassword: "Byt lösenord",
+	savePassword: "Spara",
 	passwordChanged: "Lösenordet är bytt. Andra enheter har loggats ut.",
 	errors: {
 		wrong_password: "Nuvarande lösenord stämmer inte.",

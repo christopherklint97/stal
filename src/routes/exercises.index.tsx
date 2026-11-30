@@ -8,7 +8,7 @@ import {
 	MUSCLE_FILTERS,
 } from "#/components/workout/exercise-picker.tsx";
 import { format, useT } from "#/i18n/index.ts";
-import { useApp } from "#/lib/app-store.ts";
+import { NONE, useApp } from "#/lib/app-store.ts";
 
 export const Route = createFileRoute("/exercises/")({
 	component: ExercisesPage,
@@ -16,7 +16,7 @@ export const Route = createFileRoute("/exercises/")({
 
 function ExercisesPage() {
 	const t = useT();
-	const exercises = useApp((s) => s.boot?.exercises ?? []);
+	const exercises = useApp((s) => s.boot?.exercises ?? NONE);
 	const lastPerformance = useApp((s) => s.boot?.lastPerformance);
 	const [query, setQuery] = useState("");
 	const [filter, setFilter] = useState<string | null>(null);

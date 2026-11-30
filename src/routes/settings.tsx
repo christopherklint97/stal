@@ -22,6 +22,7 @@ import type { CoachStatus, GarminDto } from "#/lib/api-types.ts";
 import {
 	flush,
 	logout,
+	NONE,
 	refresh,
 	retryDead,
 	setLanguage,
@@ -522,7 +523,7 @@ function Labeled({
 function CoachSettings() {
 	const t = useT();
 	const { data, reload } = useFetch<CoachStatus>("/api/coach");
-	const flags = useApp((s) => s.boot?.engine.painFlags ?? []);
+	const flags = useApp((s) => s.boot?.engine.painFlags ?? NONE);
 	const [cap, setCap] = useState<number | null>(null);
 	useEffect(() => {
 		if (data) setCap(data.settings.monthlyCapUsd);
