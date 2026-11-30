@@ -63,6 +63,18 @@ import {
 	setArchived,
 } from "./exercises.ts";
 import { exportCsv, exportJson } from "./export.ts";
+import {
+	activityInput,
+	dailyCheckinInput,
+	deleteActivity,
+	goalInput,
+	goalOf,
+	itemInput,
+	logActivity,
+	saveDailyCheckin,
+	saveGoal,
+	updateItem,
+} from "./health.ts";
 import { listHistory, sessionDetail } from "./history.ts";
 import { HttpError, json } from "./http.ts";
 import {
@@ -485,6 +497,31 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 	],
 	["GET", "/api/coach/review", () => latestReview()],
 	["POST", "/api/coach/review", () => createReview({ trigger: "manual" })],
+	// --- goal profile (Health & energy, research 05) ---
+	["GET", "/api/goal", () => goalOf()],
+	[
+		"PUT",
+		"/api/goal",
+		async ({ request }) => saveGoal(await body(request, goalInput)),
+	],
+	[
+		"PUT",
+		"/api/checkins",
+		async ({ request }) =>
+			saveDailyCheckin(await body(request, dailyCheckinInput)),
+	],
+	[
+		"POST",
+		"/api/activities",
+		async ({ request }) => logActivity(await body(request, activityInput)),
+	],
+	["DELETE", "/api/activities/:id", ({ params }) => deleteActivity(params.id)],
+	[
+		"PATCH",
+		"/api/week/items/:id",
+		async ({ request, params }) =>
+			updateItem(params.id, await body(request, itemInput)),
+	],
 	// --- running ---
 	["GET", "/api/running", () => runningState()],
 	[

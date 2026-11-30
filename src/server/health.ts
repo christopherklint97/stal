@@ -1,0 +1,878 @@
+// The Health & energy goal on the server (research 05): the profile from onboarding, the daily
+// check-in, logged activities and the week. The week's targets and queue are stored on its first
+// day; what's done, the reshuffle, Next up and the sessions are worked out on every read from
+// what she logged, so an edit or a delete simply changes the answer.
+import {
+	and,
+	asc,
+	desc,
+	eq,
+	gte,
+	inArray,
+	isNotNull,
+	isNull,
+	lt,
+	ne,
+} from "drizzle-orm";
+import { z } from "zod";
+import { db } from "#/db/index.ts";
+import {
+	activities,
+	dailyCheckins,
+	exercises,
+	planWeeks,
+	runs,
+	sessionExercises,
+	sessions,
+	setLogs,
+	userProfiles,
+	userSettings,
+} from "#/db/schema/index.ts";
+import {
+	adjustToday,
+	type DailyCheckin,
+	energyPattern,
+	wellness,
+} from "#/engine/health/checkin.ts";
+import {
+	filterOf,
+	ladderFor,
+	PATTERN_REGIONS,
+	PATTERNS,
+	type Pattern,
+} from "#/engine/health/ladders.ts";
+import {
+	AGE_BANDS,
+	activityTier,
+	balanceTarget,
+	conservativeMode,
+	EFFORTS,
+	EQUIPMENT,
+	type EquipLevel,
+	GOALS,
+	type Goal,
+	HEALTH,
+	type HealthMode,
+	type HealthProfile,
+	healthMode,
+	JOINT_REGIONS,
+	levelForDay,
+	MINUTE_BUCKETS,
+	MODALITIES,
+	runPathAllowed,
+	SCREEN_QUESTIONS,
+	type Weekday,
+} from "#/engine/health/profile.ts";
+import {
+	type Exposure,
+	type LoadKind,
+	type PatternState,
+	replay,
+	startRank,
+} from "#/engine/health/progression.ts";
+import {
+	mobilitySession,
+	type SessionPlan,
+	strengthSession,
+} from "#/engine/health/session.ts";
+import {
+	ACTIVITY_KINDS,
+	type ActivityKind,
+	DEFAULT_INTENSITY,
+	type Intensity,
+	movementMinutes,
+	nextUp,
+	planWeek,
+	type QueueItem,
+	reshuffle,
+	type WeekHistory,
+} from "#/engine/health/week.ts";
+import { dayOf, isoOf, localDay, weekday, weekOf } from "#/engine/run/days.ts";
+import type { ActivityDto, HealthDto } from "#/lib/api-types.ts";
+import { mine, mineAnd, owned, uid } from "./context.ts";
+import { activePainFlags } from "./engine.ts";
+import { HttpError } from "./http.ts";
+
+// --- profile ---
+
+const weekdayZ = z.number().int().min(0).max(6);
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+/** Onboarding answers (§5); every health question is optional and stored as flags. */
+export const healthProfileInput = z.object({
+	ageBand: z.enum(AGE_BANDS).nullable(),
+	activity: z.object({
+		days: z.number().int().min(0).max(7),
+		minutes: z.number().int().min(0).max(600),
+		strengthDays: z.union([z.literal(0), z.literal(1), z.literal(2)]),
+		walk30: z.enum(["yes", "unsure", "no"]),
+	}),
+	equipment: z.object({
+		items: z.array(z.enum(EQUIPMENT)).max(EQUIPMENT.length),
+		bands: z.array(z.string().trim().min(1).max(24)).max(8),
+		dumbbellsKg: z.array(z.number().min(0.5).max(100)).max(30),
+		kettlebellsKg: z.array(z.number().min(1).max(100)).max(10),
+		gym: z.enum(["never", "occasionally", "regularly"]),
+	}),
+	days: z.array(weekdayZ).min(1).max(7),
+	minutes: z.union(
+		MINUTE_BUCKETS.map((m) => z.literal(m)) as [
+			z.ZodLiteral<20>,
+			z.ZodLiteral<30>,
+			z.ZodLiteral<45>,
+			z.ZodLiteral<60>,
+		],
+	),
+	gymDays: z.array(weekdayZ).max(7),
+	tenMinute: z.boolean(),
+	prefs: z.object({
+		likes: z.array(z.enum(MODALITIES)).max(MODALITIES.length),
+		dislikes: z.array(z.enum(MODALITIES)).max(MODALITIES.length),
+		floorOk: z.boolean(),
+		jumpOk: z.boolean(),
+		outdoor: z.enum(["outdoor", "indoor", "both"]),
+	}),
+	runPath: z.boolean(),
+	screen: z.object({
+		answers: z
+			.object(
+				Object.fromEntries(
+					SCREEN_QUESTIONS.map((q) => [q, z.boolean()]),
+				) as Record<(typeof SCREEN_QUESTIONS)[number], z.ZodBoolean>,
+			)
+			.nullable(),
+		cleared: z.enum(["yes", "no", "unsure"]).nullable(),
+		assessed: z.boolean(),
+		regions: z.array(z.enum(JOINT_REGIONS)).max(JOINT_REGIONS.length),
+	}),
+	pregnancy: z.object({
+		status: z.enum(["none", "pregnant", "postpartum", "undisclosed"]),
+		since: date.nullable(),
+		due: date.nullable(),
+	}),
+	checkinMode: z.enum(["daily", "before", "off"]),
+	cues: z
+		.array(
+			z.object({
+				label: z.enum(["A", "B"]),
+				day: weekdayZ.nullable(),
+				time: z.string().max(5),
+				place: z.string().trim().max(60),
+			}),
+		)
+		.max(2),
+	detailed: z.boolean(),
+	tz: z.string().min(1).max(64),
+});
+
+export const goalInput = z.discriminatedUnion("goal", [
+	z.object({ goal: z.literal("strength") }),
+	z.object({ goal: z.literal("health"), health: healthProfileInput }),
+]);
+
+const validTz = (tz: string) => {
+	try {
+		new Intl.DateTimeFormat("en", { timeZone: tz });
+		return tz;
+	} catch {
+		return "UTC";
+	}
+};
+
+export function goalOf(): { goal: Goal; health: HealthProfile | null } {
+	const row = db.select().from(userProfiles).where(mine(userProfiles)).get();
+	const goal = (GOALS as readonly string[]).includes(row?.goal ?? "")
+		? (row?.goal as Goal)
+		: "strength";
+	return { goal, health: goal === "health" ? (row?.health ?? null) : null };
+}
+
+/** Save the goal and onboarding answers. A change mid-week re-plans this week. */
+export function saveGoal(input: z.infer<typeof goalInput>, now = Date.now()) {
+	const before = goalOf().health;
+	let health: HealthProfile | null = null;
+	if (input.goal === "health") {
+		const p = input.health;
+		health = {
+			...p,
+			days: [...new Set(p.days)].sort() as Weekday[],
+			gymDays: [...new Set(p.gymDays)].sort() as Weekday[],
+			prefs: {
+				...p.prefs,
+				dislikes: p.prefs.dislikes,
+				likes: p.prefs.likes.filter((m) => !p.prefs.dislikes.includes(m)),
+			},
+			screen: {
+				...p.screen,
+				at:
+					before &&
+					JSON.stringify(before.screen.answers) ===
+						JSON.stringify(p.screen.answers)
+						? before.screen.at
+						: now,
+			},
+			tz: validTz(p.tz),
+			onboardedAt: before?.onboardedAt ?? now,
+		} as HealthProfile;
+		// The 5K offer only stands while it is allowed (§3.3).
+		if (health.runPath && !runPathAllowed(health, now)) health.runPath = false;
+	}
+	db.insert(userProfiles)
+		.values({ userId: uid(), goal: input.goal, health })
+		.onConflictDoUpdate({
+			target: userProfiles.userId,
+			set: { goal: input.goal, health, updatedAt: now },
+		})
+		.run();
+	if (health) {
+		const weekStart = isoOf(weekOf(localDay(now, health.tz)));
+		db.delete(planWeeks)
+			.where(mineAnd(planWeeks, eq(planWeeks.weekStart, weekStart)))
+			.run();
+	}
+	return goalOf();
+}
+
+// --- check-ins ---
+
+export const dailyCheckinInput = z.object({
+	date,
+	energy: z.number().int().min(1).max(5),
+	mood: z.number().int().min(1).max(5),
+	sleep: z.number().int().min(1).max(5),
+	ill: z.enum(["none", "above_neck", "below_neck_or_fever"]),
+});
+
+export function saveDailyCheckin(
+	c: z.infer<typeof dailyCheckinInput>,
+): DailyCheckin {
+	const now = Date.now();
+	db.insert(dailyCheckins)
+		.values({ ...c, userId: uid(), id: crypto.randomUUID() })
+		.onConflictDoUpdate({
+			target: [dailyCheckins.userId, dailyCheckins.date],
+			set: { ...c, updatedAt: now },
+		})
+		.run();
+	return c;
+}
+
+function checkinsSince(from: string): DailyCheckin[] {
+	return db
+		.select({
+			date: dailyCheckins.date,
+			energy: dailyCheckins.energy,
+			mood: dailyCheckins.mood,
+			sleep: dailyCheckins.sleep,
+			ill: dailyCheckins.ill,
+		})
+		.from(dailyCheckins)
+		.where(mineAnd(dailyCheckins, gte(dailyCheckins.date, from)))
+		.orderBy(asc(dailyCheckins.date))
+		.all() as DailyCheckin[];
+}
+
+// --- activities ---
+
+export const activityInput = z.object({
+	kind: z.enum(ACTIVITY_KINDS),
+	date,
+	minutes: z.number().int().min(1).max(600),
+	intensity: z.enum(["easy", "moderate", "vigorous"]).optional(),
+	planItem: z.string().max(40).nullable().optional(),
+});
+
+export function logActivity(a: z.infer<typeof activityInput>): ActivityDto {
+	const row = db
+		.insert(activities)
+		.values({
+			userId: uid(),
+			id: crypto.randomUUID(),
+			kind: a.kind,
+			date: a.date,
+			startedAt: Date.parse(`${a.date}T12:00:00Z`),
+			minutes: a.minutes,
+			intensity: a.intensity ?? DEFAULT_INTENSITY[a.kind],
+			planItem: a.planItem ?? null,
+		})
+		.returning()
+		.get();
+	return toActivity(row);
+}
+
+export function deleteActivity(id: string) {
+	const r = db
+		.delete(activities)
+		.where(owned(activities, id))
+		.returning()
+		.get();
+	if (!r) throw new HttpError(404, "not found");
+	return { ok: true };
+}
+
+const toActivity = (r: typeof activities.$inferSelect): ActivityDto => ({
+	id: r.id,
+	kind: r.kind as ActivityKind,
+	date: r.date,
+	startedAt: r.startedAt,
+	minutes: r.minutes,
+	intensity: r.intensity as Intensity,
+	planItem: r.planItem,
+});
+
+// --- the week ---
+
+type Week = {
+	weekStart: string;
+	activities: ActivityDto[];
+	/** Queue item ids done this week. */
+	done: Set<string>;
+	movementMin: number;
+	strength: number;
+	mobility: number;
+	movedDays: Set<string>;
+	/** Strength done on each local day. */
+	strengthDays: Set<string>;
+};
+
+/** What she did in a week: movement minutes, strength sessions, mobility, done queue items. */
+function weekDone(weekStart: string, tz: string): Week {
+	const start = dayOf(weekStart);
+	const end = isoOf(start + 7);
+	const from = Date.parse(`${weekStart}T00:00:00Z`) - 86_400_000;
+	const to = Date.parse(`${end}T00:00:00Z`) + 86_400_000;
+	const inWeek = (ms: number, z: string) => {
+		const d = localDay(ms, z || tz);
+		return d >= start && d < start + 7 ? isoOf(d) : null;
+	};
+	const acts = db
+		.select()
+		.from(activities)
+		.where(
+			mineAnd(
+				activities,
+				gte(activities.date, weekStart),
+				lt(activities.date, end),
+			),
+		)
+		.orderBy(asc(activities.startedAt))
+		.all()
+		.map(toActivity);
+	const w: Week = {
+		weekStart,
+		activities: acts,
+		done: new Set(),
+		movementMin: 0,
+		strength: 0,
+		mobility: 0,
+		movedDays: new Set(),
+		strengthDays: new Set(),
+	};
+	for (const a of acts) {
+		w.movementMin += movementMinutes(a.minutes, a.intensity);
+		w.movedDays.add(a.date);
+		if (a.planItem?.startsWith(`${weekStart}:`))
+			w.done.add(a.planItem.slice(weekStart.length + 1));
+	}
+	for (const r of db
+		.select({ at: runs.startedAt, tz: runs.tz, s: runs.durationS })
+		.from(runs)
+		.where(
+			mineAnd(
+				runs,
+				isNull(runs.deletedAt),
+				gte(runs.startedAt, from),
+				lt(runs.startedAt, to),
+			),
+		)
+		.all()) {
+		const d = inWeek(r.at, r.tz);
+		if (!d) continue;
+		w.movementMin += Math.round(r.s / 60);
+		w.movedDays.add(d);
+	}
+	const ss = db
+		.select({
+			id: sessions.id,
+			at: sessions.startedAt,
+			tz: sessions.tz,
+			planItem: sessions.planItem,
+		})
+		.from(sessions)
+		.where(
+			mineAnd(
+				sessions,
+				isNull(sessions.deletedAt),
+				isNotNull(sessions.endedAt),
+				gte(sessions.startedAt, from),
+				lt(sessions.startedAt, to),
+			),
+		)
+		.all();
+	const counts = new Map<string, number>();
+	if (ss.length)
+		for (const r of db
+			.select({
+				sessionId: setLogs.sessionId,
+				entry: setLogs.sessionExerciseId,
+			})
+			.from(setLogs)
+			.where(
+				mineAnd(
+					setLogs,
+					inArray(
+						setLogs.sessionId,
+						ss.map((s) => s.id),
+					),
+					isNull(setLogs.deletedAt),
+					isNotNull(setLogs.completedAt),
+					ne(setLogs.setType, "warmup"),
+				),
+			)
+			.groupBy(setLogs.sessionId, setLogs.sessionExerciseId)
+			.all())
+			counts.set(r.sessionId, (counts.get(r.sessionId) ?? 0) + 1);
+	for (const s of ss) {
+		const d = inWeek(s.at, s.tz);
+		if (!d) continue;
+		const item = s.planItem?.startsWith(`${weekStart}:`)
+			? s.planItem.slice(weekStart.length + 1)
+			: null;
+		const n = counts.get(s.id) ?? 0;
+		if (n === 0 && !item) continue;
+		if (item) w.done.add(item);
+		w.movedDays.add(d);
+		if (item?.startsWith("M")) w.mobility += 1;
+		// A strength day needs a session covering four patterns (§3.2) or a planned one.
+		else if (item?.startsWith("S-") || n >= 4) {
+			w.strength += 1;
+			w.strengthDays.add(d);
+		}
+	}
+	return w;
+}
+
+function historyOf(weekStart: string, tz: string): WeekHistory | null {
+	const row = db
+		.select()
+		.from(planWeeks)
+		.where(mineAnd(planWeeks, eq(planWeeks.weekStart, weekStart)))
+		.get();
+	if (!row) return null;
+	const w = weekDone(weekStart, tz);
+	const planned = row.queue.length;
+	return {
+		targets: row.targets,
+		movementMin: w.movementMin,
+		completion: planned ? Math.min(1, w.done.size / planned) : 1,
+	};
+}
+
+/** Days since she last logged anything (null: nothing yet). */
+function daysOff(today: number, tz: string): number | null {
+	const last = [
+		db
+			.select({ at: sessions.startedAt })
+			.from(sessions)
+			.where(
+				mineAnd(
+					sessions,
+					isNull(sessions.deletedAt),
+					isNotNull(sessions.endedAt),
+				),
+			)
+			.orderBy(desc(sessions.startedAt))
+			.limit(1)
+			.get()?.at,
+		db
+			.select({ at: activities.startedAt })
+			.from(activities)
+			.where(mine(activities))
+			.orderBy(desc(activities.startedAt))
+			.limit(1)
+			.get()?.at,
+		db
+			.select({ at: runs.startedAt })
+			.from(runs)
+			.where(mineAnd(runs, isNull(runs.deletedAt)))
+			.orderBy(desc(runs.startedAt))
+			.limit(1)
+			.get()?.at,
+	].filter((x): x is number => x != null);
+	if (last.length === 0) return null;
+	return today - localDay(Math.max(...last), tz);
+}
+
+/** This week's stored plan, generated on first read from last week's reality (§6.2). */
+function weekPlan(
+	p: HealthProfile,
+	mode: HealthMode,
+	today: number,
+	flags: string[],
+) {
+	const weekStart = isoOf(weekOf(today));
+	const row = db
+		.select()
+		.from(planWeeks)
+		.where(mineAnd(planWeeks, eq(planWeeks.weekStart, weekStart)))
+		.get();
+	if (row) return row;
+	const last = historyOf(isoOf(weekOf(today) - 7), p.tz);
+	const before = historyOf(isoOf(weekOf(today) - 14), p.tz);
+	const off = daysOff(today, p.tz);
+	const plan = planWeek({
+		profile: p,
+		mode,
+		weekStart,
+		last,
+		before,
+		energyLow: flags.includes("ENERGY_TREND_LOW"),
+		maintenance: flags.includes("PERSISTENT_LOW_ENERGY"),
+		daysOff: last ? off : null,
+	});
+	return (
+		db
+			.insert(planWeeks)
+			.values({
+				userId: uid(),
+				id: crypto.randomUUID(),
+				weekStart,
+				targets: plan.targets,
+				queue: plan.queue,
+				reasons: plan.reasons,
+			})
+			.onConflictDoNothing()
+			.returning()
+			.get() ??
+		db
+			.select()
+			.from(planWeeks)
+			.where(mineAnd(planWeeks, eq(planWeeks.weekStart, weekStart)))
+			.get()
+	);
+}
+
+export const itemInput = z.object({
+	status: z.enum(["planned", "skipped"]).optional(),
+	version: z.enum(["full", "short"]).optional(),
+	day: weekdayZ.optional(),
+	modality: z.enum(ACTIVITY_KINDS).optional(),
+});
+
+/** Skip, shorten, move or change the modality of one item in this week's queue. */
+export function updateItem(
+	id: string,
+	patch: z.infer<typeof itemInput>,
+	now = Date.now(),
+) {
+	const { health: p } = goalOf();
+	if (!p) throw new HttpError(409, "no health profile");
+	const weekStart = isoOf(weekOf(localDay(now, p.tz)));
+	const row = db
+		.select()
+		.from(planWeeks)
+		.where(mineAnd(planWeeks, eq(planWeeks.weekStart, weekStart)))
+		.get();
+	const item = row?.queue.find((q) => q.id === id);
+	if (!row || !item) throw new HttpError(404, "not found");
+	if (patch.modality && item.kind !== "aerobic")
+		throw new HttpError(400, "only aerobic sessions have a modality");
+	const queue = row.queue.map((q) =>
+		q.id === id
+			? {
+					...q,
+					...(patch.status ? { status: patch.status } : {}),
+					...(patch.version
+						? {
+								version: patch.version,
+								minutes: patch.version === "short" ? 10 : q.minutes,
+							}
+						: {}),
+					...(patch.day != null ? { day: patch.day as Weekday } : {}),
+					...(patch.modality ? { modality: patch.modality } : {}),
+				}
+			: q,
+	);
+	db.update(planWeeks)
+		.set({ queue, updatedAt: now })
+		.where(owned(planWeeks, row.id))
+		.run();
+	return queue.find((q) => q.id === id) as QueueItem;
+}
+
+// --- pattern states and sessions ---
+
+function exposures(): Map<string, Exposure[]> {
+	const rows = db
+		.select({
+			entry: sessionExercises.id,
+			slot: sessionExercises.slot,
+			exerciseId: sessionExercises.exerciseId,
+			effort: sessionExercises.effort,
+			at: sessions.startedAt,
+			reps: setLogs.reps,
+			seconds: setLogs.seconds,
+			kg: setLogs.weightKg,
+			band: setLogs.band,
+		})
+		.from(sessionExercises)
+		.innerJoin(sessions, eq(sessions.id, sessionExercises.sessionId))
+		.innerJoin(setLogs, eq(setLogs.sessionExerciseId, sessionExercises.id))
+		.where(
+			and(
+				mine(sessionExercises),
+				isNotNull(sessionExercises.slot),
+				isNull(sessionExercises.deletedAt),
+				isNull(sessions.deletedAt),
+				isNotNull(sessions.endedAt),
+				isNull(setLogs.deletedAt),
+				isNotNull(setLogs.completedAt),
+				ne(setLogs.setType, "warmup"),
+			),
+		)
+		.orderBy(asc(sessions.startedAt), asc(setLogs.position))
+		.all();
+	const byEntry = new Map<string, { slot: string; e: Exposure }>();
+	for (const r of rows) {
+		const cur = byEntry.get(r.entry) ?? {
+			slot: r.slot as string,
+			e: {
+				at: r.at,
+				exerciseId: r.exerciseId,
+				reps: [],
+				seconds: [],
+				kg: null,
+				band: null,
+				effort: (EFFORTS as readonly string[]).includes(r.effort ?? "")
+					? (r.effort as Exposure["effort"])
+					: null,
+			},
+		};
+		if (r.reps != null) cur.e.reps.push(r.reps);
+		if (r.seconds != null) cur.e.seconds.push(r.seconds);
+		if (r.kg != null) cur.e.kg = Math.max(cur.e.kg ?? 0, r.kg);
+		if (r.band) cur.e.band = r.band;
+		byEntry.set(r.entry, cur);
+	}
+	const out = new Map<string, Exposure[]>();
+	for (const { slot, e } of byEntry.values())
+		out.set(slot, [...(out.get(slot) ?? []), e]);
+	return out;
+}
+
+const LOAD_STEP: Record<string, number> = {
+	dumbbell: 2,
+	barbell: 2.5,
+	cable: 2.5,
+	machine: 5,
+};
+
+function loadKinds(ids: string[]): (id: string) => LoadKind {
+	const types = new Map(
+		db
+			.select({ id: exercises.id, t: exercises.loadType })
+			.from(exercises)
+			.where(inArray(exercises.id, ids.length ? ids : [""]))
+			.all()
+			.map((r) => [r.id, r.t]),
+	);
+	return (id) => {
+		const t = types.get(id) ?? "bodyweight";
+		if (t === "band") return { kind: "band" };
+		const step = LOAD_STEP[t];
+		return step ? { kind: "kg", step } : { kind: "bw" };
+	};
+}
+
+const OVERRIDES_KEY = "health.overrides";
+
+/** Exercise swaps she chose per slot (`pattern@level` → exercise id). */
+export function overrides(): Record<string, string> {
+	const row = db
+		.select()
+		.from(userSettings)
+		.where(mineAnd(userSettings, eq(userSettings.key, OVERRIDES_KEY)))
+		.get();
+	return (row?.value as Record<string, string> | undefined) ?? {};
+}
+
+export function setOverride(slot: string, exerciseId: string | null) {
+	const next = { ...overrides() };
+	if (exerciseId) next[slot] = exerciseId;
+	else delete next[slot];
+	db.insert(userSettings)
+		.values({ userId: uid(), key: OVERRIDES_KEY, value: next })
+		.onConflictDoUpdate({
+			target: [userSettings.userId, userSettings.key],
+			set: { value: next },
+		})
+		.run();
+}
+
+export type StatesCtx = {
+	p: HealthProfile;
+	mode: HealthMode;
+	hold: boolean;
+	now: number;
+};
+
+/** Every pattern's current rung at an equipment level; red-flagged regions are left out. */
+export function patternStates(
+	c: StatesCtx,
+	level: EquipLevel,
+	logged = exposures(),
+): Map<Pattern, PatternState> {
+	const flags = activePainFlags(c.now);
+	const red = new Set(
+		flags.filter((f) => f.level === "red").map((f) => f.region as string),
+	);
+	const amber = new Set<string>([
+		...flags.filter((f) => f.level === "amber").map((f) => f.region as string),
+		...c.p.screen.regions,
+	]);
+	const filter = filterOf(c.p, c.mode === "pregnancy");
+	const tier = activityTier(c.p);
+	const easiest = c.mode === "light" || c.mode === "postpartum";
+	const ladders = new Map(
+		PATTERNS.map((p) => [p, ladderFor(p, level, filter)]),
+	);
+	const loadOf = loadKinds([...ladders.values()].flat().map((r) => r.ex));
+	const out = new Map<Pattern, PatternState>();
+	for (const pattern of PATTERNS) {
+		const regions = PATTERN_REGIONS[pattern];
+		if (regions.some((r) => red.has(r))) continue;
+		const ladder = ladders.get(pattern) ?? [];
+		if (ladder.length === 0) continue;
+		out.set(
+			pattern,
+			replay(
+				{
+					pattern,
+					level,
+					ladder,
+					startRank: easiest
+						? 0
+						: startRank(tier, pattern, c.p.ageBand === "65+"),
+					startSets:
+						c.p.activity.strengthDays === 0 ? 1 : HEALTH.setsStart[tier],
+					conservative:
+						conservativeMode(c.mode) || regions.some((r) => amber.has(r)),
+					hold: c.hold,
+					bands: c.p.equipment.bands,
+					dumbbellsKg: [
+						...c.p.equipment.dumbbellsKg,
+						...c.p.equipment.kettlebellsKg,
+					],
+					loadOf,
+					now: c.now,
+				},
+				logged.get(`${pattern}@${level}`) ?? [],
+			),
+		);
+	}
+	return out;
+}
+
+// --- today ---
+
+/** Everything the Today screen needs for the Health & energy goal; null for other goals. */
+export function healthToday(now = Date.now()): HealthDto | null {
+	const { goal, health: p } = goalOf();
+	if (goal !== "health" || !p) return null;
+	const mode = healthMode(p, now);
+	const todayN = localDay(now, p.tz);
+	const today = isoOf(todayN);
+	const wd = weekday(todayN) as Weekday;
+	const checkins = checkinsSince(isoOf(todayN - 27));
+	const well = wellness(checkins, today);
+	const row = weekPlan(p, mode, todayN, well.flags);
+	if (!row) throw new HttpError(500, "week plan");
+	const done = weekDone(row.weekStart, p.tz);
+	const strengthToday = done.strengthDays.has(today);
+	const shuffled = reshuffle(row.queue, done.done, wd, p, strengthToday);
+	const queue = shuffled.queue;
+	const next =
+		mode === "blocked" ? null : nextUp(queue, done.done, strengthToday);
+	const checkin = checkins.find((c) => c.date === today) ?? null;
+	const earlier = checkins.filter((c) => c.date !== today);
+	const off = daysOff(todayN, p.tz);
+	const welcomeBack = off != null && off >= HEALTH.welcomeBackDays;
+	const last = historyOf(isoOf(weekOf(todayN) - 7), p.tz);
+	const hold =
+		well.flags.includes("ENERGY_TREND_LOW") ||
+		(last != null && last.completion < 0.7);
+	const logged = exposures();
+	const easy = conservativeMode(mode);
+	const sessionsOut: HealthDto["sessions"] = {};
+	const ovr = overrides();
+	let mobilityN = 0;
+	for (const q of queue) {
+		if (q.kind === "mobility") mobilityN += 1;
+		if (done.done.has(q.id) || q.status !== "planned" || q.dropped) continue;
+		if (q.kind === "strength" && q.label) {
+			const level = levelForDay(p, q.id === next?.id ? wd : q.day);
+			const states = patternStates({ p, mode, hold, now }, level, logged);
+			const build = (version: "full" | "short", e: boolean): SessionPlan =>
+				strengthSession({
+					label: q.label ?? "A",
+					minutes: q.minutes,
+					version,
+					states,
+					easy: e,
+					overrides: ovr,
+				});
+			sessionsOut[q.id] = {
+				full: build(
+					welcomeBack && q.id === next?.id ? "short" : q.version,
+					easy,
+				),
+				short: build("short", easy || checkin != null),
+			};
+		} else if (q.kind === "mobility") {
+			const plan = mobilitySession({
+				n: mobilityN,
+				filter: filterOf(p, mode === "pregnancy"),
+				balance: balanceTarget(p) > 0,
+			});
+			sessionsOut[q.id] = { full: plan, short: plan };
+		}
+	}
+	const adjust =
+		checkin && next ? adjustToday(next.kind, checkin, earlier) : null;
+	const activeDays = new Set<string>();
+	for (const a of db
+		.select({ date: activities.date })
+		.from(activities)
+		.where(mineAnd(activities, gte(activities.date, isoOf(todayN - 60))))
+		.all())
+		activeDays.add(a.date);
+	return {
+		profile: p,
+		mode,
+		today,
+		weekday: wd,
+		weekStart: row.weekStart,
+		targets: row.targets,
+		reasons: [...row.reasons, ...shuffled.reasons],
+		queue: queue.map((q) => ({
+			...q,
+			done: done.done.has(q.id),
+			date: isoOf(dayOf(row.weekStart) + q.day),
+		})),
+		nextUp: next?.id ?? null,
+		progress: {
+			movementMin: done.movementMin,
+			strength: done.strength,
+			mobility: done.mobility,
+			movedDays: done.movedDays.size,
+		},
+		activities: done.activities,
+		checkin,
+		checkins: earlier,
+		adjust,
+		flags: well.flags,
+		pattern: energyPattern(checkinsSince(isoOf(todayN - 90)), activeDays),
+		welcomeBack,
+		sessions: sessionsOut,
+	};
+}

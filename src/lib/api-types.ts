@@ -2,6 +2,24 @@
 
 import type { RunLap, RunPlanConfig, RunSeries } from "#/db/schema/running.ts";
 import type { DeloadCheck } from "#/engine/fatigue.ts";
+import type {
+	DailyCheckin,
+	DayAdjustment,
+	EnergyPattern,
+	WellnessFlag,
+} from "#/engine/health/checkin.ts";
+import type {
+	Goal as GoalProfile,
+	HealthMode,
+	HealthProfile,
+} from "#/engine/health/profile.ts";
+import type { SessionPlan } from "#/engine/health/session.ts";
+import type {
+	ActivityKind,
+	Intensity,
+	QueueItem,
+	Targets,
+} from "#/engine/health/week.ts";
 import type { PlateauFix } from "#/engine/plateau.ts";
 import type { LiftState } from "#/engine/progression.ts";
 import type { Checkin } from "#/engine/readiness.ts";
@@ -145,6 +163,59 @@ export type Bootstrap = {
 	liftStates: Record<string, LiftState>;
 	engine: EngineDto;
 	activeSession: ActiveSession | null;
+	/** The goal profile; `health` is set for the Health & energy goal. */
+	goal: GoalProfile | null;
+	health: HealthDto | null;
+};
+
+export type ActivityDto = {
+	id: string;
+	kind: ActivityKind;
+	date: string;
+	startedAt: number;
+	minutes: number;
+	intensity: Intensity;
+	planItem: string | null;
+};
+
+export type HealthQueueItem = QueueItem & {
+	done: boolean;
+	/** The day it is suggested for, as a date. */
+	date: string;
+};
+
+/** Today and this week for the Health & energy goal (research 05). */
+export type HealthDto = {
+	profile: HealthProfile;
+	mode: HealthMode;
+	/** Her local day, YYYY-MM-DD; Monday = 0. */
+	today: string;
+	weekday: number;
+	weekStart: string;
+	targets: Targets;
+	/** Engine reason codes for the week (plan and reshuffle). */
+	reasons: string[];
+	queue: HealthQueueItem[];
+	nextUp: string | null;
+	progress: {
+		movementMin: number;
+		strength: number;
+		mobility: number;
+		/** Days this week with any logged movement. */
+		movedDays: number;
+	};
+	activities: ActivityDto[];
+	checkin: DailyCheckin | null;
+	/** Last 28 days, oldest first (the personal baseline, also offline). */
+	checkins: DailyCheckin[];
+	/** What today's check-in means for Next up; null without a check-in. */
+	adjust: DayAdjustment | null;
+	flags: WellnessFlag[];
+	pattern: EnergyPattern | null;
+	/** Seven or more days since she last moved: a "welcome back", and the short version. */
+	welcomeBack: boolean;
+	/** Ready-made sessions for the open strength and mobility items. */
+	sessions: Record<string, { full: SessionPlan; short: SessionPlan }>;
 };
 
 export type CheckinDto = Checkin & { at: number };

@@ -2,13 +2,14 @@
 // module below reads the signed-in user from the request context and scopes by it.
 import { eq } from "drizzle-orm";
 import { db } from "#/db/index.ts";
-import { users } from "#/db/schema/index.ts";
+import { userProfiles, users } from "#/db/schema/index.ts";
 import { isLocale } from "#/i18n/locale.ts";
 import type { Bootstrap, MeDto } from "#/lib/api-types.ts";
-import { currentUser } from "./context.ts";
+import { currentUser, mine } from "./context.ts";
 import { engineState, liftStates } from "./engine.ts";
 import { env } from "./env.ts";
 import { listExercises } from "./exercises.ts";
+import { goalOf, healthToday } from "./health.ts";
 import { activeSession, performanceSummary } from "./history.ts";
 import { activeConfig, activeProgramme } from "./programme.ts";
 import { loadRoutines } from "./routines.ts";
@@ -53,5 +54,9 @@ export function bootstrap(): Bootstrap {
 		liftStates: states,
 		engine: engineState({ now, states, programme, config: activeConfig() }),
 		activeSession: active,
+		goal: db.select().from(userProfiles).where(mine(userProfiles)).get()
+			? goalOf().goal
+			: null,
+		health: healthToday(now),
 	};
 }

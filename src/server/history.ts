@@ -21,6 +21,7 @@ import type {
 } from "#/lib/api-types.ts";
 import type { EntryRow, SessionRow, SetRow, SetType } from "#/lib/sync-ops.ts";
 import { mineAnd, owned } from "./context.ts";
+import { localName } from "./exercises.ts";
 import { HttpError } from "./http.ts";
 import { countedSets } from "./records.ts";
 
@@ -120,7 +121,11 @@ export function sessionDetail(id: string): SessionDetail {
 	if (session.deletedAt) throw new HttpError(404, "not found");
 	const names = new Map(
 		db
-			.select({ id: exercises.id, name: exercises.name })
+			.select({
+				id: exercises.id,
+				name: exercises.name,
+				nameSv: exercises.nameSv,
+			})
 			.from(exercises)
 			.where(
 				inArray(
@@ -129,7 +134,7 @@ export function sessionDetail(id: string): SessionDetail {
 				),
 			)
 			.all()
-			.map((e) => [e.id, e.name]),
+			.map((e) => [e.id, localName(e)]),
 	);
 	const prs = db
 		.select({
@@ -178,6 +183,7 @@ export function listHistory(
 			exerciseId: sessionExercises.exerciseId,
 			position: sessionExercises.position,
 			name: exercises.name,
+			nameSv: exercises.nameSv,
 		})
 		.from(sessionExercises)
 		.innerJoin(exercises, eq(exercises.id, sessionExercises.exerciseId))
@@ -238,7 +244,7 @@ export function listHistory(
 					);
 					return {
 						exerciseId: e.exerciseId,
-						name: e.name,
+						name: localName(e),
 						sets: mine.length,
 						top: top ? fmtTop(top.weightKg, top.reps) : null,
 					};

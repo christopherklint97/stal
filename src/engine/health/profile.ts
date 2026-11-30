@@ -134,6 +134,8 @@ export type HealthProfile = {
 	}[];
 	/** Plain words by default; "detailed" lets the coach use training terms. */
 	detailed: boolean;
+	/** Her time zone (IANA), for "today" and the Monday week start. */
+	tz: string;
 	onboardedAt: number;
 };
 
@@ -291,6 +293,7 @@ export function defaultHealthProfile(now: number): HealthProfile {
 		checkinMode: "daily",
 		cues: [],
 		detailed: false,
+		tz: "UTC",
 		onboardedAt: now,
 	};
 }

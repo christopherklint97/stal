@@ -12,6 +12,7 @@ import {
 } from "#/db/schema/index.ts";
 import { MUSCLES } from "#/engine/muscles.ts";
 import type { LoadType } from "#/engine/settings.ts";
+import { currentLocale } from "#/i18n/locale.ts";
 import type { ExerciseDetail, ExerciseSummary } from "#/lib/api-types.ts";
 import type { SetType } from "#/lib/sync-ops.ts";
 import { mine, mineAnd, uid } from "./context.ts";
@@ -41,6 +42,10 @@ function hiddenIds(): Set<string> {
  * The library (or just `ids`) as the current user sees it, with muscles. `archived` means
  * hidden for this user (or removed from the shared library).
  */
+/** The exercise's name in the signed-in user's language (Swedish where the seed has one). */
+export const localName = (e: { name: string; nameSv: string | null }) =>
+	(currentLocale() === "sv" && e.nameSv) || e.name;
+
 export function listExercises(ids?: string[]): ExerciseSummary[] {
 	const muscles = new Map<string, { primary: string[]; secondary: string[] }>();
 	const muscleRows = ids
@@ -64,7 +69,7 @@ export function listExercises(ids?: string[]): ExerciseSummary[] {
 		.all()
 		.map((e) => ({
 			id: e.id,
-			name: e.name,
+			name: localName(e),
 			category: e.category,
 			equipment: e.equipment,
 			loadType: e.loadType as LoadType,
@@ -266,7 +271,10 @@ export function exerciseDetail(id: string): ExerciseDetail {
 	return {
 		exercise: {
 			...summary,
-			instructions: e.instructions,
+			instructions:
+				currentLocale() === "sv" && e.instructionsSv?.length
+					? e.instructionsSv
+					: e.instructions,
 			level: e.level,
 			source: e.source,
 		},

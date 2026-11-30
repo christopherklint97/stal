@@ -120,6 +120,14 @@ const round5 = (n: number) => Math.round(n / 5) * 5;
 
 function aerobicBase(i: PlanInput, reasons: string[]): number {
 	const { profile: p, last, before } = i;
+	if (i.maintenance) {
+		// Keep things light while energy is persistently low: no ramp (§6.4).
+		reasons.push("MAINTENANCE");
+		return Math.min(
+			last?.targets.aerobicMin ?? HEALTH.startBase[activityTier(p)],
+			90,
+		);
+	}
 	if (!last) {
 		const base = HEALTH.startBase[activityTier(p)];
 		reasons.push("START_BASE");
@@ -129,10 +137,6 @@ function aerobicBase(i: PlanInput, reasons: string[]): number {
 	if (i.daysOff != null && i.daysOff >= HEALTH.reentryDays) {
 		reasons.push("REENTRY");
 		return Math.max(round5((prev * 2) / 3), 30);
-	}
-	if (i.maintenance) {
-		reasons.push("MAINTENANCE");
-		return Math.min(prev, 90);
 	}
 	if (last.completion >= 0.7 && !i.energyLow) {
 		const ramp = last.completion >= 0.9 ? HEALTH.rampMax : HEALTH.rampMin;
