@@ -2,6 +2,7 @@
 // workout change goes to the outbox before the network is tried. One small store with
 // useSyncExternalStore keeps it dependency-free.
 import { useSyncExternalStore } from "react";
+import type { ReadinessLevel } from "#/engine/readiness.ts";
 import type { PrHit } from "#/engine/records.ts";
 import { ApiError, api } from "./api.ts";
 import type { ActiveSession, Bootstrap } from "./api-types.ts";
@@ -9,7 +10,7 @@ import { idbOutboxStore, kvGet, kvSet } from "./idb.ts";
 import { uuidv7 } from "./ids.ts";
 import { Outbox } from "./outbox.ts";
 import type { SyncOp, SyncResponse } from "./sync-ops.ts";
-import { type Ctx, foldSession, type Step } from "./workout.ts";
+import { type Ctx, ctxFor, foldSession, type Step } from "./workout.ts";
 
 export type RestTimer = {
 	id: string;
@@ -189,25 +190,18 @@ export async function updateBoot(fn: (b: Bootstrap) => Bootstrap) {
 
 // --- workout -------------------------------------------------------------------------
 
-/** Context for workout transitions; `routineId` picks the programme week's load factor. */
+/** Context for workout transitions; `routineId` picks the programme week's phase and load. */
 export function workoutCtx(
 	routineId = state.active?.session.routineId ?? null,
 	now = Date.now(),
+	readiness: ReadinessLevel | null = null,
 ): Ctx | null {
 	const boot = state.boot;
 	if (!boot) return null;
-	const planned = boot.programme?.sessions.find((p) => p.id === routineId);
-	const week = boot.programme?.weeks.find((w) => w.week === planned?.week);
-	return {
-		now,
+	return ctxFor(boot, routineId, now, {
 		tz: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
-		settings: boot.settings,
-		exercises: new Map(boot.exercises.map((e) => [e.id, e])),
-		lastPerformance: boot.lastPerformance,
-		recentE1rms: boot.recentE1rms,
-		baselineE1rm: boot.programme?.baselineE1rm ?? {},
-		loadMultiplier: week?.loadMultiplier ?? 1,
-	};
+		readiness,
+	});
 }
 
 /**

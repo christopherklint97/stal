@@ -1,9 +1,41 @@
 // The JSON API under /api, behind the auth gate (src/server/auth.ts). One small router keeps
 // every endpoint in one place and testable with plain Requests.
+
+import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { sqlite } from "#/db/index.ts";
+import { db, sqlite } from "#/db/index.ts";
+import { painFlags } from "#/db/schema/index.ts";
 import { syncRequest } from "#/lib/sync-ops.ts";
 import { bootstrap } from "./bootstrap.ts";
+import {
+	archiveConversation,
+	getConversation,
+	listConversations,
+	sendMessage,
+} from "./coach/agent.ts";
+import {
+	CoachUnavailable,
+	coachEnabled,
+	coachSettings,
+	monthSpend,
+	saveCoachSettings,
+} from "./coach/client.ts";
+import { createReview, latestReview } from "./coach/review.ts";
+import {
+	applyDraft,
+	createDraft,
+	draftPayload,
+	getDraft,
+	listDrafts,
+	rejectDraft,
+} from "./drafts.ts";
+import {
+	engineState,
+	groupSignals,
+	liftStates,
+	weeklyVolume,
+} from "./engine.ts";
+import { coachFixtures, env } from "./env.ts";
 import {
 	customExerciseInput,
 	exerciseDetail,
@@ -14,9 +46,14 @@ import { exportCsv, exportJson } from "./export.ts";
 import { listHistory, sessionDetail } from "./history.ts";
 import { HttpError, json } from "./http.ts";
 import {
+	activeConfig,
+	activeProgramme,
+	applyReactiveDeload,
 	archiveProgramme,
 	comebackInput,
 	createProgramme,
+	dismissDeload,
+	startNextBlock,
 } from "./programme.ts";
 import {
 	deletePushSubscription,
@@ -133,6 +170,174 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 			return { ok: true };
 		},
 	],
+	[
+		"GET",
+		"/api/engine",
+		() => {
+			const programme = activeProgramme();
+			return engineState({
+				states: liftStates(),
+				programme,
+				config: activeConfig(),
+			});
+		},
+	],
+	[
+		"GET",
+		"/api/volume",
+		({ url }) => {
+			const from = Number(url.searchParams.get("from"));
+			const to = Number(url.searchParams.get("to"));
+			if (
+				!Number.isFinite(from) ||
+				!Number.isFinite(to) ||
+				to <= from ||
+				to - from > 31 * 86_400_000
+			)
+				throw new HttpError(400, "from/to must span at most 31 days");
+			const now = Date.now();
+			const programme = activeProgramme();
+			// Targets are the current programme week's; past weeks show sets only.
+			const targets =
+				now >= from && now < to ? (programme?.targets ?? null) : null;
+			return { from, to, groups: weeklyVolume(from, to, targets) };
+		},
+	],
+	[
+		"POST",
+		"/api/programme/deload",
+		async ({ request }) => {
+			const { action } = await body(
+				request,
+				z.object({ action: z.enum(["apply", "dismiss"]) }),
+			);
+			if (action === "dismiss") dismissDeload();
+			else {
+				const e = engineState({
+					states: liftStates(),
+					programme: activeProgramme(),
+					config: activeConfig(),
+				});
+				if (!e.deload.recommend)
+					throw new HttpError(409, "no deload recommended");
+				applyReactiveDeload(
+					e.deload.signals.filter((x) => x.hit).map((x) => x.code),
+				);
+			}
+			return { ok: true };
+		},
+	],
+	[
+		"POST",
+		"/api/programme/next-block",
+		async ({ request }) => {
+			const { weeks } = await body(
+				request,
+				z.object({ weeks: z.number().int().min(4).max(6) }),
+			);
+			const programme = activeProgramme();
+			const since = programme
+				? Date.parse(`${programme.startDate}T00:00:00Z`)
+				: 0;
+			// Signals over the last block (at most 6 weeks back).
+			const from = Math.max(since, Date.now() - 6 * 7 * 86_400_000);
+			const states = liftStates();
+			return startNextBlock(weeks, groupSignals(from, states));
+		},
+	],
+	[
+		"GET",
+		"/api/drafts",
+		({ url }) =>
+			listDrafts(url.searchParams.get("status")?.split(",").filter(Boolean)),
+	],
+	[
+		"POST",
+		"/api/drafts",
+		async ({ request }) => {
+			const input = await body(
+				request,
+				z.object({
+					payload: draftPayload,
+					rationale: z.string().max(600).default(""),
+				}),
+			);
+			return createDraft({
+				source: "engine",
+				payload: input.payload,
+				rationale: input.rationale,
+			});
+		},
+	],
+	["GET", "/api/drafts/:id", ({ params }) => getDraft(params.id)],
+	["POST", "/api/drafts/:id/apply", ({ params }) => applyDraft(params.id)],
+	["POST", "/api/drafts/:id/reject", ({ params }) => rejectDraft(params.id)],
+	[
+		"POST",
+		"/api/pain-flags/:id/clear",
+		({ params }) => {
+			db.update(painFlags)
+				.set({ clearedAt: Date.now() })
+				.where(eq(painFlags.id, params.id))
+				.run();
+			return { ok: true };
+		},
+	],
+	[
+		"GET",
+		"/api/coach",
+		() => ({
+			enabled: coachEnabled(),
+			keyMissing: !env.OPENROUTER_API_KEY,
+			fixtures: coachFixtures,
+			settings: coachSettings(),
+			spend: monthSpend(),
+			conversations: listConversations(),
+		}),
+	],
+	[
+		"PUT",
+		"/api/coach/settings",
+		async ({ request }) =>
+			saveCoachSettings(
+				await body(
+					request,
+					z.object({
+						monthlyCapUsd: z.number().min(0).max(1000).optional(),
+						weeklyReviewAuto: z.boolean().optional(),
+					}),
+				),
+			),
+	],
+	[
+		"GET",
+		"/api/coach/conversations/:id",
+		({ params }) => getConversation(params.id),
+	],
+	[
+		"POST",
+		"/api/coach/conversations/:id/archive",
+		({ params }) => {
+			archiveConversation(params.id);
+			return { ok: true };
+		},
+	],
+	[
+		"POST",
+		"/api/coach/messages",
+		async ({ request }) => {
+			const input = await body(
+				request,
+				z.object({
+					conversationId: id.nullable().default(null),
+					text: z.string().min(1).max(4000),
+				}),
+			);
+			return sendMessage(input);
+		},
+	],
+	["GET", "/api/coach/review", () => latestReview()],
+	["POST", "/api/coach/review", () => createReview({ trigger: "manual" })],
 	[
 		"PUT",
 		"/api/settings",
@@ -257,6 +462,18 @@ export async function handleApi(request: Request): Promise<Response> {
 	} catch (err) {
 		if (err instanceof HttpError)
 			return json({ error: err.message }, { status: err.status });
+		if (err instanceof CoachUnavailable)
+			return json({ error: err.message, reason: err.reason }, { status: 503 });
+		if (url.pathname.startsWith("/api/coach/")) {
+			console.error("[coach]", err);
+			return json(
+				{
+					error: "The coach couldn't be reached. Try again in a moment.",
+					reason: "upstream",
+				},
+				{ status: 502 },
+			);
+		}
 		console.error("[api]", request.method, url.pathname, err);
 		return json({ error: "server error" }, { status: 500 });
 	}

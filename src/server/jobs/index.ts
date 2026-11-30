@@ -5,6 +5,7 @@ import { lt } from "drizzle-orm";
 import { db, sqlite } from "#/db/index.ts";
 import { restTimers } from "#/db/schema/index.ts";
 import { syncAssetArchive } from "../asset-archive.ts";
+import { maybeScheduledReview } from "../coach/review.ts";
 import { env, isProd } from "../env.ts";
 import { registerJob } from "../jobs.ts";
 
@@ -49,4 +50,13 @@ registerJob({
 	name: "asset-archive",
 	everyMs: 6 * 60 * 60_000,
 	run: () => (isProd ? syncAssetArchive() : undefined),
+});
+
+// Weekly review on Sunday evening, when enabled in Settings (src/server/coach/review.ts).
+registerJob({
+	name: "weekly-review",
+	everyMs: 60 * 60_000,
+	run: async () => {
+		await maybeScheduledReview();
+	},
 });

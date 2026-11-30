@@ -1,5 +1,10 @@
 // Response shapes shared by the server (src/server/*) and the app.
+import type { DeloadCheck } from "#/engine/fatigue.ts";
+import type { PlateauFix } from "#/engine/plateau.ts";
+import type { LiftState } from "#/engine/progression.ts";
+import type { Checkin } from "#/engine/readiness.ts";
 import type { Bests } from "#/engine/records.ts";
+import type { Region } from "#/engine/red-flags.ts";
 import type { GymSettings, LoadType } from "#/engine/settings.ts";
 import type { EntryRow, SessionRow, SetRow, SetType } from "./sync-ops.ts";
 
@@ -46,6 +51,16 @@ export type ProgrammeWeekMeta = {
 	week: number;
 	phase: "ramp_in" | "build" | "deload";
 	loadMultiplier: number;
+	/** A reactive deload was applied to this week (signals agreed). */
+	reactiveDeload?: boolean;
+};
+
+export type WeekProgress = {
+	week: number;
+	plannedSessions: number;
+	doneSessions: number;
+	plannedSets: number;
+	doneSets: number;
 };
 
 export type ProgrammeDto = {
@@ -57,6 +72,15 @@ export type ProgrammeDto = {
 	/** Estimated current e1RM per main-lift exercise id (from the setup baselines). */
 	baselineE1rm: Record<string, number>;
 	rationale: string[];
+	/** Week of the next session not done (null when every session is done). */
+	currentWeek: number | null;
+	/** Days the plan has slid behind its start date (missed days shift, never skip). */
+	shiftDays: number;
+	/** Weekly direct-set targets per group for the current week. */
+	targets: Record<string, number> | null;
+	progress: WeekProgress[];
+	/** The next block can be generated (last week under way or done). */
+	blockAvailable: boolean;
 	sessions: (RoutineDto & {
 		week: number;
 		day: number;
@@ -93,7 +117,40 @@ export type Bootstrap = {
 	/** Session-best e1RMs, last three sessions, oldest first. */
 	recentE1rms: Record<string, number[]>;
 	bests: Record<string, Bests>;
+	/** Per exercise: LP stalls and recent exposures, for offline prescriptions. */
+	liftStates: Record<string, LiftState>;
+	engine: EngineDto;
 	activeSession: ActiveSession | null;
+};
+
+export type CheckinDto = Checkin & { at: number };
+
+export type PlateauDto = {
+	exerciseId: string;
+	current: number | null;
+	slopePctWk: number;
+	spanWeeks: number;
+	fixes: PlateauFix[];
+};
+
+export type PainFlagDto = {
+	id: string;
+	region: Region;
+	level: "red" | "amber";
+	createdAt: number;
+	expiresAt: number;
+};
+
+export type EngineDto = {
+	deload: DeloadCheck & {
+		/** Recommendation hidden by the user this week. */
+		dismissed: boolean;
+	};
+	plateaus: PlateauDto[];
+	/** Readiness check-ins of the last 28 days (personal baseline), oldest first. */
+	checkins: CheckinDto[];
+	painFlags: PainFlagDto[];
+	coach: { enabled: boolean; pendingDrafts: number };
 };
 
 export type HistorySession = {

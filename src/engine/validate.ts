@@ -38,9 +38,16 @@ export type ExerciseInfo = {
 	mechanic: string | null;
 	archived: boolean;
 	loadType: LoadType;
+	/** Dataset category (strength, cardio, stretching, ...); only strength-type work is planned. */
+	category?: string;
 };
 
+/** Categories the programme can't plan yet (Phase 3 adds running). */
+const NOT_PLANNED = new Set(["cardio", "stretching"]);
+
 export type PlanItem = {
+	/** Routine-exercise row id (snapshots of the stored plan). */
+	id?: string;
 	exerciseId: string;
 	sets: number;
 	repMin: number;
@@ -339,7 +346,7 @@ export function validateDraft(
 		warnings,
 		changes,
 	});
-	const known = (id: string): ExerciseInfo | null => {
+	const known = (id: string, inPlan = false): ExerciseInfo | null => {
 		const ex = ctx.exercise(id);
 		if (!ex) {
 			violations.push({
@@ -349,7 +356,16 @@ export function validateDraft(
 			});
 			return null;
 		}
-		if (ex.archived) {
+		if (ex.category && NOT_PLANNED.has(ex.category)) {
+			violations.push({
+				code: "not_strength",
+				message: `${ex.name} is ${ex.category}; only strength training can be planned for now.`,
+				exerciseId: id,
+			});
+			return null;
+		}
+		// Archiving hides an exercise from new plans; what's already planned can still be edited.
+		if (ex.archived && !inPlan) {
 			violations.push({
 				code: "archived_exercise",
 				message: `${ex.name} is archived.`,
@@ -460,7 +476,7 @@ export function validateDraft(
 	}
 
 	if (payload.kind === "swap_exercise") {
-		const from = known(payload.fromExerciseId);
+		const from = known(payload.fromExerciseId, true);
 		const to = known(payload.toExerciseId);
 		if (!from || !to) return done();
 		if (from.id === to.id)
@@ -520,7 +536,7 @@ export function validateDraft(
 	}
 
 	// tweak_exercise
-	const ex = known(payload.exerciseId);
+	const ex = known(payload.exerciseId, true);
 	if (!ex) return done();
 	const c = payload.changes;
 	if (FIELDS.every((f) => c[f] === undefined))

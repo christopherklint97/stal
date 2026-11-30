@@ -34,10 +34,25 @@ const schema = z.object({
 	VAPID_PRIVATE_KEY: optional,
 	/** Contact for the push services, e.g. mailto:you@example.com. */
 	VAPID_SUBJECT: z.string().default("mailto:owner@localhost"),
+	/** AI coach (OpenRouter). Without a key the coach screens explain how to enable it. */
+	OPENROUTER_API_KEY: optional,
+	OPENROUTER_BASE_URL: z.string().url().default("https://openrouter.ai/api/v1"),
+	/** Chat model (tool use). */
+	COACH_MODEL_CHAT: z.string().default("anthropic/claude-sonnet-5.5"),
+	/** Cheap model for summaries (weekly review narrative). */
+	COACH_MODEL_LIGHT: z.string().default("anthropic/claude-haiku-5.5"),
+	/** Default monthly spend cap in USD (changeable in Settings). */
+	COACH_MONTHLY_CAP_USD: z.coerce.number().min(0).max(1000).default(5),
+	/**
+	 * Development only: a scripted model that answers without a key (screenshots, demos).
+	 * Ignored in production.
+	 */
+	COACH_FIXTURES: optional,
 });
 
 export const env = schema.parse(process.env);
 export const isProd = env.NODE_ENV === "production";
+export const coachFixtures = !isProd && env.COACH_FIXTURES === "1";
 
 if (isProd && !env.OWNER_LOGIN) {
 	throw new Error("OWNER_LOGIN must be set in production");
