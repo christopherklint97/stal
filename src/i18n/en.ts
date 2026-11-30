@@ -557,9 +557,20 @@ export const en = {
 			accessory: "Rest, isolation",
 		},
 		saved: "Saved",
+		gymHomeHint:
+			"Bar, plates and machine steps only matter at a gym. They show here once your answers say you train at one.",
+		show: "Show in the app",
+		showRunning: "Show running",
+		showRunningHint:
+			"The Run tab and runs on Today. Turning it off only hides them: runs and the run plan stay.",
+		showGym: "Show gym settings",
+		showGymHint:
+			"Bar, plates, weight steps and rest times. Hiding them changes nothing.",
 		notifications: "Rest notifications",
 		pushExplain:
 			"The rest timer runs on the phone and keeps the screen on. As a backup the server can send a notification when rest is over. Delivery is best effort: iOS may delay or drop it.",
+		pushHealth:
+			"Health & energy reminders (the yearly health check, the light plan, pregnancy updates) come here too.",
 		pushUnsupported:
 			"Notifications need the app installed on the Home Screen (iOS 16.4 or later).",
 		pushOn: "Turn on notifications",

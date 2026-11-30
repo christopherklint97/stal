@@ -49,8 +49,6 @@ import {
 	EFFORTS,
 	EQUIPMENT,
 	type EquipLevel,
-	GOALS,
-	type Goal,
 	HEALTH,
 	type HealthMode,
 	type HealthProfile,
@@ -95,6 +93,7 @@ import { dayOf, isoOf, localDay, weekday, weekOf } from "#/engine/run/days.ts";
 import type { ActivityDto, HealthDto } from "#/lib/api-types.ts";
 import { mine, mineAnd, owned, uid } from "./context.ts";
 import { activePainFlags } from "./engine.ts";
+import { goalOf } from "./goal.ts";
 import { HttpError } from "./http.ts";
 
 // --- profile ---
@@ -194,13 +193,7 @@ const validTz = (tz: string) => {
 	}
 };
 
-export function goalOf(): { goal: Goal; health: HealthProfile | null } {
-	const row = db.select().from(userProfiles).where(mine(userProfiles)).get();
-	const goal = (GOALS as readonly string[]).includes(row?.goal ?? "")
-		? (row?.goal as Goal)
-		: "strength";
-	return { goal, health: goal === "health" ? (row?.health ?? null) : null };
-}
+export { goalOf } from "./goal.ts";
 
 /** Save the goal and onboarding answers. A change mid-week re-plans this week. */
 export function saveGoal(input: z.infer<typeof goalInput>, now = Date.now()) {

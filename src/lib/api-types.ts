@@ -36,7 +36,7 @@ import type {
 } from "#/engine/run/plan.ts";
 import type { CalendarItem, Collision } from "#/engine/run/schedule.ts";
 import type { Exposure } from "#/engine/run/strength.ts";
-import type { GymSettings, LoadType } from "#/engine/settings.ts";
+import type { GymSettings, LoadType, UiPrefs } from "#/engine/settings.ts";
 import type { Locale } from "#/i18n/locale.ts";
 import type { EntryRow, SessionRow, SetRow, SetType } from "./sync-ops.ts";
 
@@ -152,6 +152,8 @@ export type Bootstrap = {
 	user: MeDto;
 	push: { publicKey: string | null };
 	settings: GymSettings;
+	/** Show/hide switches; a copy cached by an older build has none (all shown). */
+	ui?: UiPrefs;
 	exercises: ExerciseSummary[];
 	routines: RoutineDto[];
 	programme: ProgrammeDto | null;

@@ -42,7 +42,12 @@ import type {
 	RunningDto,
 } from "#/lib/api-types.ts";
 import { useApp } from "#/lib/app-store.ts";
-import { useExerciseMap, useFetch, useStartWorkout } from "#/lib/hooks.ts";
+import {
+	useExerciseMap,
+	useFetch,
+	useStartWorkout,
+	useUi,
+} from "#/lib/hooks.ts";
 import { ctxFor, prescriptionFor } from "#/lib/workout.ts";
 
 export const Route = createFileRoute("/")({ component: Today });
@@ -52,6 +57,7 @@ function Today() {
 	const ready = useApp((s) => s.ready);
 	const boot = useApp((s) => s.boot);
 	const active = useApp((s) => s.active);
+	const ui = useUi();
 	const start = useStartWorkout();
 	const now = useNow(30_000);
 	// Routine starts go through the readiness check-in first.
@@ -135,7 +141,7 @@ function Today() {
 								</EmptyState>
 							</Card>
 						)}
-						<RunToday />
+						{ui.running && <RunToday />}
 						{!active && (
 							<section aria-labelledby="quick-start" className="space-y-2">
 								<h2
@@ -190,13 +196,11 @@ function Today() {
 							<ChevronRight className="size-4" aria-hidden />
 						</Link>
 					)}
-					{boot.goal !== "health" && (
-						<Link to="/coach/review" className={rowLink}>
-							<Sparkles className="size-5 text-primary-ink" aria-hidden />
-							<span className="flex-1">{t.today.weeklyReview}</span>
-							<ChevronRight className="size-4" aria-hidden />
-						</Link>
-					)}
+					<Link to="/coach/review" className={rowLink}>
+						<Sparkles className="size-5 text-primary-ink" aria-hidden />
+						<span className="flex-1">{t.today.weeklyReview}</span>
+						<ChevronRight className="size-4" aria-hidden />
+					</Link>
 				</nav>
 			</div>
 			<ReadinessSheet

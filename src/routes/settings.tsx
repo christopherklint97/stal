@@ -15,7 +15,7 @@ import {
 	Stepper,
 } from "#/components/ui.tsx";
 import { URGENT_SCREEN } from "#/engine/health/profile.ts";
-import type { GymSettings } from "#/engine/settings.ts";
+import type { GymSettings, UiPrefs } from "#/engine/settings.ts";
 import { type ThemePref, useTheme } from "#/hooks/use-theme.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import type { Locale } from "#/i18n/locale.ts";
@@ -31,7 +31,7 @@ import {
 	updateBoot,
 	useApp,
 } from "#/lib/app-store.ts";
-import { useFetch } from "#/lib/hooks.ts";
+import { useFetch, useUi } from "#/lib/hooks.ts";
 
 export const Route = createFileRoute("/settings")({ component: SettingsPage });
 
@@ -61,6 +61,12 @@ function SettingsPage() {
 	const t = useT();
 	const { theme, setTheme } = useTheme();
 	const stored = useApp((s) => s.boot?.settings ?? null);
+	const ui = useUi();
+	const health = useApp((s) => s.boot?.goal === "health");
+	// Bar, plates and stack steps only matter at a gym (research 05 §2.3).
+	const atGym = useApp(
+		(s) => s.boot?.health?.profile.equipment.gym !== "never",
+	);
 	const sync = useApp((s) => s.sync);
 	const { push } = usePwa();
 	const [gym, setGym] = useState<GymSettings | null>(stored);
@@ -112,56 +118,67 @@ function SettingsPage() {
 					/>
 				</Section>
 
-				{gym && (
-					<Section title={t.settings.gym}>
-						<Labeled label={t.settings.bar}>
-							<Stepper
-								label={t.settings.bar}
-								value={gym.barKg}
-								step={2.5}
-								min={0}
-								max={50}
-								suffix="kg"
-								onChange={(barKg) => setGym({ ...gym, barKg })}
-							/>
-						</Labeled>
-						<fieldset>
-							<legend className="mb-2 font-medium text-sm">
-								{t.settings.plates}
-							</legend>
-							<p className="mb-2 text-muted-foreground text-xs">
-								{t.settings.platesHelp}
+				<ShowSettings />
+
+				{gym && ui.gym && (
+					<Section id="gym" title={t.settings.gym}>
+						{!atGym && (
+							<p className="text-muted-foreground text-sm">
+								{t.settings.gymHomeHint}
 							</p>
-							<div className="space-y-2">
-								{gym.plates.map((p, i) => (
-									<div key={p.kg} className="flex items-center gap-3">
-										<span className="tabular w-16 font-semibold">
-											{fmt.kg(p.kg)} kg
-										</span>
-										<div className="flex-1">
-											<Stepper
-												label={format(t.settings.platePairs, {
-													kg: fmt.kg(p.kg),
-												})}
-												value={p.pairs}
-												step={1}
-												min={0}
-												max={20}
-												decimals={0}
-												onChange={(pairs) =>
-													setGym({
-														...gym,
-														plates: gym.plates.map((x, j) =>
-															j === i ? { ...x, pairs } : x,
-														),
-													})
-												}
-											/>
-										</div>
+						)}
+						{atGym && (
+							<>
+								<Labeled label={t.settings.bar}>
+									<Stepper
+										label={t.settings.bar}
+										value={gym.barKg}
+										step={2.5}
+										min={0}
+										max={50}
+										suffix="kg"
+										onChange={(barKg) => setGym({ ...gym, barKg })}
+									/>
+								</Labeled>
+								<fieldset>
+									<legend className="mb-2 font-medium text-sm">
+										{t.settings.plates}
+									</legend>
+									<p className="mb-2 text-muted-foreground text-xs">
+										{t.settings.platesHelp}
+									</p>
+									<div className="space-y-2">
+										{gym.plates.map((p, i) => (
+											<div key={p.kg} className="flex items-center gap-3">
+												<span className="tabular w-16 font-semibold">
+													{fmt.kg(p.kg)} kg
+												</span>
+												<div className="flex-1">
+													<Stepper
+														label={format(t.settings.platePairs, {
+															kg: fmt.kg(p.kg),
+														})}
+														value={p.pairs}
+														step={1}
+														min={0}
+														max={20}
+														decimals={0}
+														onChange={(pairs) =>
+															setGym({
+																...gym,
+																plates: gym.plates.map((x, j) =>
+																	j === i ? { ...x, pairs } : x,
+																),
+															})
+														}
+													/>
+												</div>
+											</div>
+										))}
 									</div>
-								))}
-							</div>
-						</fieldset>
+								</fieldset>
+							</>
+						)}
 						<Labeled label={t.settings.dumbbellStep}>
 							<Stepper
 								label={t.settings.dumbbellStep}
@@ -173,28 +190,32 @@ function SettingsPage() {
 								onChange={(v) => setGym({ ...gym, dumbbellStepKg: v })}
 							/>
 						</Labeled>
-						<Labeled label={t.settings.machineStep}>
-							<Stepper
-								label={t.settings.machineStep}
-								value={gym.machineStepKg}
-								step={0.5}
-								min={0.5}
-								max={20}
-								suffix="kg"
-								onChange={(v) => setGym({ ...gym, machineStepKg: v })}
-							/>
-						</Labeled>
-						<Labeled label={t.settings.cableStep}>
-							<Stepper
-								label={t.settings.cableStep}
-								value={gym.cableStepKg}
-								step={0.5}
-								min={0.5}
-								max={20}
-								suffix="kg"
-								onChange={(v) => setGym({ ...gym, cableStepKg: v })}
-							/>
-						</Labeled>
+						{atGym && (
+							<>
+								<Labeled label={t.settings.machineStep}>
+									<Stepper
+										label={t.settings.machineStep}
+										value={gym.machineStepKg}
+										step={0.5}
+										min={0.5}
+										max={20}
+										suffix="kg"
+										onChange={(v) => setGym({ ...gym, machineStepKg: v })}
+									/>
+								</Labeled>
+								<Labeled label={t.settings.cableStep}>
+									<Stepper
+										label={t.settings.cableStep}
+										value={gym.cableStepKg}
+										step={0.5}
+										min={0.5}
+										max={20}
+										suffix="kg"
+										onChange={(v) => setGym({ ...gym, cableStepKg: v })}
+									/>
+								</Labeled>
+							</>
+						)}
 						{(["main", "secondary", "accessory"] as const).map((role) => (
 							<Labeled
 								key={role}
@@ -227,6 +248,7 @@ function SettingsPage() {
 
 				<Section title={t.settings.notifications}>
 					<p className="text-sm">{t.settings.pushExplain}</p>
+					{health && <p className="text-sm">{t.settings.pushHealth}</p>}
 					{!push.supported ? (
 						<p className="text-muted-foreground text-sm">
 							{t.settings.pushUnsupported}
@@ -326,6 +348,53 @@ function SettingsPage() {
 				</Section>
 			</div>
 		</>
+	);
+}
+
+/** Per-user switches that only hide parts of the app (nothing is deleted or re-planned). */
+function ShowSettings() {
+	const t = useT();
+	const ui = useUi();
+	const [busy, setBusy] = useState(false);
+	async function save(patch: Partial<UiPrefs>) {
+		setBusy(true);
+		try {
+			const saved = await api<UiPrefs>("/api/settings/ui", {
+				method: "PUT",
+				body: patch,
+			});
+			await updateBoot((b) => ({ ...b, ui: saved }));
+		} catch {
+			toast.error(t.common.needsConnection);
+		} finally {
+			setBusy(false);
+		}
+	}
+	const rows = [
+		["running", t.settings.showRunning, t.settings.showRunningHint],
+		["gym", t.settings.showGym, t.settings.showGymHint],
+	] as const;
+	return (
+		<Section id="show" title={t.settings.show}>
+			{rows.map(([key, label, hint]) => (
+				<label
+					key={key}
+					className="flex min-h-12 items-center justify-between gap-3 text-sm"
+				>
+					<span>
+						<span className="block font-medium">{label}</span>
+						<span className="block text-muted-foreground text-xs">{hint}</span>
+					</span>
+					<input
+						type="checkbox"
+						className="size-5 shrink-0 accent-primary"
+						checked={ui[key]}
+						disabled={busy}
+						onChange={(e) => void save({ [key]: e.target.checked })}
+					/>
+				</label>
+			))}
+		</Section>
 	);
 }
 

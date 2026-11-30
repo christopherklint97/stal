@@ -128,7 +128,7 @@ import {
 	updateRun,
 	uploadFiles,
 } from "./run/runs.ts";
-import { saveSettings } from "./settings.ts";
+import { saveSettings, saveUiPrefs, uiPrefsInput } from "./settings.ts";
 import { applyOps } from "./sync.ts";
 
 type Ctx = { request: Request; params: Record<string, string>; url: URL };
@@ -639,6 +639,11 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 		"/api/settings",
 		async ({ request }) =>
 			saveSettings(await body(request, z.record(z.string(), z.unknown()))),
+	],
+	[
+		"PUT",
+		"/api/settings/ui",
+		async ({ request }) => saveUiPrefs(await body(request, uiPrefsInput)),
 	],
 	[
 		"POST",

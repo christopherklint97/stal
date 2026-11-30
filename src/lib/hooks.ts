@@ -3,10 +3,16 @@ import { useEffect, useMemo, useState } from "react";
 import { asReadiness, type DailyCheckin } from "#/engine/health/checkin.ts";
 import type { SessionPlan } from "#/engine/health/session.ts";
 import type { Checkin } from "#/engine/readiness.ts";
+import { DEFAULT_UI, type UiPrefs } from "#/engine/settings.ts";
 import { api } from "./api.ts";
 import type { ExerciseSummary, RoutineDto } from "./api-types.ts";
 import { commit, flush, getState, useApp, workoutCtx } from "./app-store.ts";
 import { readinessOf, startPlanned, startSession } from "./workout.ts";
+
+/** The show/hide switches from Settings (all shown until the account says otherwise). */
+export function useUi(): UiPrefs {
+	return useApp((s) => s.boot?.ui) ?? DEFAULT_UI;
+}
 
 export function useExerciseMap(): Map<string, ExerciseSummary> {
 	const list = useApp((s) => s.boot?.exercises);
