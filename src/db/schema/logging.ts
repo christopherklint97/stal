@@ -9,7 +9,7 @@ import {
 	text,
 } from "drizzle-orm/sqlite-core";
 import { exercises } from "./catalogue.ts";
-import { createdAt, ms } from "./helpers.ts";
+import { createdAt, json, ms } from "./helpers.ts";
 import { programmes, routines } from "./planning.ts";
 
 export const sessions = sqliteTable(
@@ -34,6 +34,18 @@ export const sessions = sqliteTable(
 		notes: text("notes").notNull().default(""),
 		/** Session RPE (CR-10), optional. */
 		sessionRpe: real("session_rpe"),
+		/**
+		 * Pre-workout readiness check-in, 1–5 each (src/engine/readiness.ts): sleep quality
+		 * (5 = great), soreness (5 = very sore), stress (5 = very stressed). Null = skipped.
+		 */
+		readinessSleep: integer("readiness_sleep"),
+		readinessSoreness: integer("readiness_soreness"),
+		readinessStress: integer("readiness_stress"),
+		/** End-of-session check-in per volume group: soreness going in and pump, 0–3 each. */
+		muscleFeedback:
+			json<Record<string, { soreness?: number; pump?: number }>>(
+				"muscle_feedback",
+			),
 		updatedAt: ms("updated_at").notNull(),
 		deletedAt: ms("deleted_at"),
 		createdAt: createdAt(),
@@ -63,6 +75,10 @@ export const sessionExercises = sqliteTable(
 		targetRepMax: integer("target_rep_max"),
 		targetRir: real("target_rir"),
 		targetLoadKg: real("target_load_kg"),
+		/** How the engine progressed it: ramp | lp | rpe | double | deload | calibrate. */
+		progression: text("progression"),
+		/** Short reason shown with the prescription, e.g. "+2.5 kg: hit 3×8 at RIR 2". */
+		targetReason: text("target_reason"),
 		updatedAt: ms("updated_at").notNull(),
 		deletedAt: ms("deleted_at"),
 	},
