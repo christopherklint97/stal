@@ -127,9 +127,10 @@ Only the owner account gets Garmin sync (see below).
   rather than refused. At most two password checks run at once (scrypt takes 32 MiB each); more
   get an immediate 429. A tripped limit is logged once with the address and username. The client
   address is `CF-Connecting-IP` only when the connection comes from loopback (the Cloudflare
-  tunnel); otherwise the TCP peer, and without one sign-in is refused (503). The counters are in
-  memory: a restart clears them. Changing the password in Settings has its own limit (5 wrong
-  current passwords per 15 minutes).
+  tunnel); otherwise the TCP peer, and without one sign-in is refused (503). IPv6 addresses
+  are limited and remembered per /64. The counters are in memory: a restart clears them.
+  Changing the password in Settings has its own limit (5 wrong current passwords per 15
+  minutes).
 - **Default deny:** everything needs a session except the sign-in page, `GET /api/health` and
   static build files (JavaScript, CSS, icons; they contain no data). Pages redirect to the
   sign-in page, API calls get 401.

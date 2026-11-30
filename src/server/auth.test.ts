@@ -8,6 +8,7 @@ import { createTestUser, headersFor, ORIGIN } from "#/test/users.ts";
 import { handleApi } from "./api.ts";
 import {
 	APP_SECTIONS,
+	addressKey,
 	authenticate,
 	clientIp,
 	cookieName,
@@ -438,6 +439,50 @@ describe("client address", () => {
 		} finally {
 			errors.mockRestore();
 		}
+	});
+
+	test.each([
+		["203.0.113.7", "203.0.113.7"],
+		["::ffff:203.0.113.7", "203.0.113.7"],
+		["2001:db8:1:2:aaaa:bbbb:cccc:dddd", "2001:db8:1:2::/64"],
+		["2001:0DB8:0001:0002::1", "2001:db8:1:2::/64"],
+		["2001:db8::1", "2001:db8:0:0::/64"],
+		["fe80::1%eth0", "fe80:0:0:0::/64"],
+		["2001:db8:1:2:3:4:1.2.3.4", "2001:db8:1:2::/64"],
+		["1:2:3", "1:2:3"],
+	])("address key %p → %p", (ip, key) => {
+		expect(addressKey(ip)).toBe(key);
+	});
+
+	test("IPv6: rotating addresses inside one /64 shares one limit; another /64 doesn't", async () => {
+		const u = await makeUser();
+		const limiter = new LoginLimiter();
+		for (let i = 0; i < 10; i++)
+			await handleLogin(
+				loginReq(`v6-${i}`, "wrong password!", {
+					ip: "127.0.0.1",
+					cf: `2001:db8:aa:bb:${(i + 1).toString(16)}::${i + 1}`,
+				}),
+				limiter,
+			);
+		const sameNet = await handleLogin(
+			loginReq(u.username, PASSWORD, {
+				ip: "127.0.0.1",
+				cf: "2001:db8:aa:bb:ffff::99",
+			}),
+			limiter,
+		);
+		expect(sameNet.status).toBe(429);
+		const otherNet = await handleLogin(
+			loginReq(u.username, PASSWORD, {
+				ip: "127.0.0.1",
+				cf: "2001:db8:aa:cc::1",
+			}),
+			limiter,
+		);
+		expect(otherNet.status).toBe(303);
+		// A known address is remembered per /64 too: a new privacy address at home still counts.
+		expect(isKnownLogin(u.username, "2001:db8:aa:cc:1234::5")).toBe(true);
 	});
 
 	test("rotating a spoofed header from a non-loopback peer cannot dodge the IP limit", async () => {
