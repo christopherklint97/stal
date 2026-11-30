@@ -9,6 +9,8 @@ import type { GymSettings, LoadType } from "./settings.ts";
 /** Largest jump over last session's top working weight (design choice: strength returns
  * quickly after a layoff, but big jumps are what makes the first weeks sore). */
 export const MAX_JUMP = 0.1;
+/** Reps in reserve the engine plans when a plan row leaves it empty. */
+export const DEFAULT_RIR = 2;
 
 export type SuggestInput = {
 	repMax: number;
@@ -39,7 +41,7 @@ export function suggestLoad(
 	let load = loadFromE1rm(
 		base,
 		input.repMax,
-		input.targetRir ?? 2,
+		input.targetRir ?? DEFAULT_RIR,
 		input.loadType,
 		settings,
 		input.loadMultiplier ?? 1,

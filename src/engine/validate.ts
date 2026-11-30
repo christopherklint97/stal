@@ -6,21 +6,26 @@
 // - sets 1–5 per exercise per session (MAX_SETS_PER_SLOT), reps 1–30, rep min ≤ max.
 // - RIR ≥ 1 on compounds, ≥ 2 on spine-loading lifts (02 §1.5; §8.3 constraints).
 // - Weekly direct sets per group stay within 8–20 for major groups (≤ 12 for minor) in build
-//   weeks; a change may move toward the band but not further out (02 §1.2, §8.3).
+//   weeks; a change may move toward the band but not further out (02 §1.2, §8.3). The current
+//   week counts the sets already logged in it, so a mid-week change sees the whole week.
+// - Ramp-in weeks may not exceed their own planned volume per group: the ramp-in is the gentle
+//   re-entry (02 §2.4 format), so no draft makes it harder than planned.
 // - ≤ 10 direct sets per group in one session (Schoenfeld 2017 / Pelland 2026 per-session
 //   ceiling, 02 §1.2 [M]; the exact number is a design choice).
 // - A fixed load may not exceed the last logged top set by more than 10 % (MAX_JUMP, the same
 //   cap progression uses) and needs logged history to compare against.
 // - Deloads are not overridden: deload weeks keep their reduced plan, and nothing may add work
-//   while a reactive deload is recommended (02 §2.3).
+//   while a reactive deload is recommended (02 §2.3): no increases, no new routines, no swaps to a
+//   more demanding exercise.
 // - Pain flags: a red region blocks added load and swapping in exercises that train it; an amber
-//   region blocks increases (02 §7).
+//   region blocks increases, new routines that train it and swaps to a more demanding exercise
+//   that trains it (02 §7).
 // - Swaps stay within the same muscle group.
 import { type Group, MAX_SETS_PER_SLOT, type Phase } from "./comeback.ts";
 import { groupWeights } from "./groups.ts";
-import { type Region, regionCovers } from "./red-flags.ts";
+import { loadsSpine, type Region, regionCovers } from "./red-flags.ts";
 import type { LoadType } from "./settings.ts";
-import { MAX_JUMP } from "./suggest.ts";
+import { DEFAULT_RIR, MAX_JUMP } from "./suggest.ts";
 import { BOUNDS, MAJOR, type MuscleMap } from "./volume.ts";
 
 export const MAX_REPS = 30;
@@ -79,9 +84,13 @@ export type PlanSnapshot = {
 	currentWeek: number;
 	lastWeek: number;
 	weeks: PlanWeek[];
+	/** Working sets already logged in the current week's finished sessions, per exercise. */
+	doneThisWeek: readonly DoneSets[];
 	/** A reactive deload the engine recommends but the user hasn't taken. */
 	deloadRecommended: boolean;
 };
+
+export type DoneSets = { exerciseId: string; sets: number };
 
 export type ExerciseChanges = {
 	sets?: number;
@@ -151,7 +160,7 @@ function directGroups(ex: ExerciseInfo): Group[] {
 }
 
 function directByGroup(
-	items: readonly PlanItem[],
+	items: readonly DoneSets[],
 	exercise: ValidateCtx["exercise"],
 ): Partial<Record<Group, number>> {
 	const out: Partial<Record<Group, number>> = {};
@@ -163,13 +172,15 @@ function directByGroup(
 	return out;
 }
 
-/** More work than before: sets up, fewer reps in reserve, heavier fixed load or lower reps. */
+/**
+ * More work than before: sets up, fewer reps in reserve, heavier fixed load or lower reps. An
+ * empty RIR is what the engine plans for it (DEFAULT_RIR), so clearing or setting one compares
+ * against that.
+ */
 export function isIncrease(before: PlanItem, after: PlanItem): boolean {
 	return (
 		after.sets > before.sets ||
-		(after.targetRir != null &&
-			before.targetRir != null &&
-			after.targetRir < before.targetRir) ||
+		(after.targetRir ?? DEFAULT_RIR) < (before.targetRir ?? DEFAULT_RIR) ||
 		(after.targetLoadKg != null &&
 			(before.targetLoadKg == null ||
 				after.targetLoadKg > before.targetLoadKg)) ||
@@ -225,6 +236,10 @@ function flagsCovering(ex: ExerciseInfo, ctx: ValidateCtx) {
 	return ctx.painFlags.filter((f) => regionCovers(f.region, ex));
 }
 
+/** How demanding an exercise is: isolation < compound < spine-loading. */
+const demand = (ex: ExerciseInfo) =>
+	loadsSpine(ex.id) ? 2 : isCompound(ex) ? 1 : 0;
+
 /** Volume limits over a whole plan, before vs after. */
 function checkVolume(
 	before: PlanSnapshot,
@@ -240,13 +255,15 @@ function checkVolume(
 	};
 	for (const wa of after.weeks) {
 		const wb = before.weeks.find((w) => w.week === wa.week);
-		if (wa.phase === "build" && !wa.deload) {
+		if ((wa.phase === "build" || wa.phase === "ramp_in") && !wa.deload) {
+			// The current week's total includes what is already logged, before and after alike.
+			const done = wa.week === after.currentWeek ? after.doneThisWeek : [];
 			const a = directByGroup(
-				wa.sessions.flatMap((s) => s.exercises),
+				[...done, ...wa.sessions.flatMap((s) => s.exercises)],
 				ctx.exercise,
 			);
 			const b = directByGroup(
-				wb?.sessions.flatMap((s) => s.exercises) ?? [],
+				[...done, ...(wb?.sessions.flatMap((s) => s.exercises) ?? [])],
 				ctx.exercise,
 			);
 			for (const g of new Set([
@@ -255,6 +272,14 @@ function checkVolume(
 			]) as Set<Group>) {
 				const na = a[g] ?? 0;
 				const nb = b[g] ?? 0;
+				if (wa.phase === "ramp_in") {
+					if (na > nb)
+						push(
+							"volume_ramp_in",
+							`${g}: ${na} direct sets in ramp-in week ${wa.week} is more than its planned ${nb}; the ramp-in stays as planned.`,
+						);
+					continue;
+				}
 				const [lo, hi] = MAJOR.includes(g)
 					? BOUNDS.major
 					: [0, BOUNDS.minor[1]];
@@ -395,17 +420,16 @@ export function validateDraft(
 			const ex = known(it.exerciseId);
 			if (!ex) continue;
 			checkItem(it, ex, ctx, violations);
+			// A new routine is added work: any pain flag on what it trains blocks it.
 			for (const f of flagsCovering(ex, ctx))
-				if (f.level === "red")
-					violations.push({
-						code: "pain_red",
-						message: `${ex.name} trains your ${f.region}, which has an active pain flag. Get it checked first.`,
-						exerciseId: ex.id,
-					});
-				else
-					warnings.push(
-						`${ex.name} trains your ${f.region}; you mentioned pain there recently.`,
-					);
+				violations.push({
+					code: f.level === "red" ? "pain_red" : "pain_amber",
+					message:
+						f.level === "red"
+							? `${ex.name} trains your ${f.region}, which has an active pain flag. Get it checked first.`
+							: `${ex.name} trains your ${f.region}, which has an active pain flag; no added work there until it's cleared.`,
+					exerciseId: ex.id,
+				});
 			changes.push({
 				exerciseId: ex.id,
 				field: "add",
@@ -421,10 +445,17 @@ export function validateDraft(
 					code: "session_volume",
 					message: `${g}: ${n} direct sets in one session is over ${MAX_SESSION_GROUP_SETS}.`,
 				});
-		const cw = ctx.plan?.weeks.find((w) => w.week === ctx.plan?.currentWeek);
-		if (cw?.deload || ctx.plan?.deloadRecommended)
+		if (ctx.plan?.deloadRecommended)
+			violations.push({
+				code: "deload_pending",
+				message:
+					"A deload is recommended right now; nothing adds work until it's done.",
+			});
+		else if (
+			ctx.plan?.weeks.find((w) => w.week === ctx.plan?.currentWeek)?.deload
+		)
 			warnings.push(
-				"You're in (or due) a deload: save this for after it, it isn't scheduled.",
+				"You're in a deload week: save this for after it, it isn't scheduled.",
 			);
 		return done();
 	}
@@ -493,11 +524,25 @@ export function validateDraft(
 				message: `${to.name} doesn't train the same muscle group as ${from.name}.`,
 				exerciseId: to.id,
 			});
+		// More demanding: isolation → compound, or anything → spine-loading.
+		const harder = demand(to) > demand(from);
+		if (harder && plan.deloadRecommended)
+			violations.push({
+				code: "deload_pending",
+				message: `A deload is recommended right now; ${to.name} is more demanding than ${from.name}, so it waits until the deload is done.`,
+				exerciseId: to.id,
+			});
 		for (const f of flagsCovering(to, ctx))
 			if (f.level === "red")
 				violations.push({
 					code: "pain_red",
 					message: `${to.name} trains your ${f.region}, which has an active pain flag.`,
+					exerciseId: to.id,
+				});
+			else if (harder)
+				violations.push({
+					code: "pain_amber",
+					message: `${to.name} trains your ${f.region}, which has an active pain flag, and is more demanding than ${from.name}; not until it's cleared.`,
 					exerciseId: to.id,
 				});
 			else

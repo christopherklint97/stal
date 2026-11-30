@@ -1,9 +1,11 @@
 // Weekly review facts: what improved, what stalled, next week's focus. Every number here comes
 // from the engine (trends, projections, volume, deload check); the coach model only rephrases
 // them (03 §2: "the LLM explains, the engine computes"). Without a model these lines are the
-// review.
+// review. Active pain flags shape the focus: nothing suggests more work for a flagged area
+// (02 §7), and the flag itself is the first focus line.
 import type { Group, Phase } from "./comeback.ts";
 import { type DeloadCheck, SIGNAL_TEXT } from "./fatigue.ts";
+import { type Region, regionCoversGroup } from "./red-flags.ts";
 
 export type ReviewLift = {
 	exerciseId: string;
@@ -31,6 +33,8 @@ export type ReviewInput = {
 	deload: DeloadCheck | null;
 	nextWeek: { week: number; phase: Phase } | null;
 	readinessAvg: number | null;
+	/** Active pain flags (red: a week, amber: a few days). */
+	painFlags: { region: Region; level: "red" | "amber" }[];
 };
 
 export type ReviewFacts = ReviewInput & {
@@ -44,7 +48,14 @@ const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 const kg = (n: number) => `${Math.round(n * 10) / 10} kg`;
 
-export function reviewFacts(input: ReviewInput): ReviewFacts {
+/**
+ * `covers(exerciseId, region)`: does a flag on `region` cover this lift (red-flags.ts
+ * regionCovers)? Without it, any flag holds back every lift's plateau fix.
+ */
+export function reviewFacts(
+	input: ReviewInput,
+	covers: (exerciseId: string, region: Region) => boolean = () => true,
+): ReviewFacts {
 	const improved: string[] = [];
 	const stalled: string[] = [];
 	const focus: string[] = [];
@@ -84,6 +95,14 @@ export function reviewFacts(input: ReviewInput): ReviewFacts {
 			`Under target volume: ${under.map((v) => `${v.group} ${Math.round(v.done)}/${v.target}`).join(", ")}.`,
 		);
 
+	const flags = input.painFlags;
+	const flaggedGroup = (g: Group) =>
+		flags.some((f) => regionCoversGroup(f.region, g));
+	const flaggedLift = (id: string) => flags.some((f) => covers(id, f.region));
+	if (flags.length)
+		focus.push(
+			`Pain flag on your ${[...new Set(flags.map((f) => f.region.replace("_", " ")))].join(", ")}: no added work there until it's cleared${flags.some((f) => f.level === "red") ? "; get it checked by a doctor or physiotherapist" : ""}.`,
+		);
 	if (input.deload?.recommend)
 		focus.push(
 			`Take a deload week: ${input.deload.signals
@@ -99,14 +118,17 @@ export function reviewFacts(input: ReviewInput): ReviewFacts {
 		focus.push(
 			`Week ${input.nextWeek.week} (${input.nextWeek.phase.replace("_", "-")}): hit every planned session.`,
 		);
-	const plateaued = input.lifts.filter((l) => l.plateau);
+	const plateaued = input.lifts.filter(
+		(l) => l.plateau && !flaggedLift(l.exerciseId),
+	);
 	if (plateaued.length && !input.deload?.recommend)
 		focus.push(
 			`Try a fix for ${plateaued.map((l) => l.name).join(", ")}: a rep-range change, a close variation or a volume change.`,
 		);
-	if (under.length)
+	const bringUp = under.filter((v) => !flaggedGroup(v.group));
+	if (bringUp.length)
 		focus.push(
-			`Bring ${under.map((v) => v.group).join(", ")} up toward target.`,
+			`Bring ${bringUp.map((v) => v.group).join(", ")} up toward target.`,
 		);
 	if (input.readinessAvg != null && input.readinessAvg < 3)
 		focus.push("Readiness has been low: prioritise sleep before adding work.");

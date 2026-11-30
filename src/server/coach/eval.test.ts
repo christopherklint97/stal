@@ -4,28 +4,41 @@
 // test is the harness around it, never the network.
 import { beforeAll, describe, expect, test } from "bun:test";
 import { eq, isNull } from "drizzle-orm";
-import { db } from "#/db/index.ts";
+import { db, sqlite } from "#/db/index.ts";
 import {
 	aiCalls,
 	coachDrafts,
 	painFlags,
+	routines,
 	sessionExercises,
 	sessions,
 	setLogs,
 } from "#/db/schema/index.ts";
 import type { Validation } from "#/engine/validate.ts";
 import { handleApi } from "../api.ts";
+import { applyDraft, createDraft } from "../drafts.ts";
+import { env } from "../env.ts";
 import { ensureExercises } from "../exercise-seed.ts";
-import { activeProgramme, createProgramme } from "../programme.ts";
+import {
+	activeProgramme,
+	createProgramme,
+	dismissDeload,
+} from "../programme.ts";
 import { sendMessage } from "./agent.ts";
 import {
+	APP_REFERER,
 	type ChatFn,
 	type ChatRequest,
 	type ChatResponse,
 	CoachUnavailable,
+	chat,
+	estimateCost,
+	monthSpend,
+	openRouterChat,
+	requestCostEstimate,
 	saveCoachSettings,
 } from "./client.ts";
-import { createReview } from "./review.ts";
+import { createReview, reviewNeedsNoModel } from "./review.ts";
 import { TOOL_SPECS } from "./tools.ts";
 
 const DAY = 86_400_000;
@@ -536,5 +549,234 @@ describe("coach plumbing", () => {
 		});
 		expect(withModel.narrative?.summary).toBe("Steady week.");
 		expect(withModel.narrative?.ungrounded).toEqual([]);
+	});
+});
+
+describe("review fixes", () => {
+	const lastCall = () =>
+		db
+			.select()
+			.from(aiCalls)
+			.all()
+			.sort((a, b) => a.createdAt - b.createdAt)
+			.at(-1);
+	const req: ChatRequest = {
+		task: "test",
+		model: "anthropic/claude-sonnet-5.5",
+		messages: [{ role: "user", content: "hello" }],
+	};
+
+	test("applying a draft is atomic: a failed plan write keeps it pending, and it applies once", () => {
+		freshProgramme(Date.now());
+		dismissDeload();
+		const draft = createDraft({
+			source: "engine",
+			payload: {
+				kind: "new_routine",
+				name: "Atomic arms",
+				exercises: [
+					{
+						exerciseId: "Dumbbell_Bicep_Curl",
+						sets: 3,
+						repMin: 8,
+						repMax: 12,
+						targetRir: 2,
+						targetLoadKg: null,
+					},
+				],
+			},
+			rationale: "Test.",
+		});
+		expect(draft.status).toBe("pending");
+		const routinesNamed = () =>
+			db.select().from(routines).where(eq(routines.name, "Atomic arms")).all()
+				.length;
+		sqlite.run(
+			"CREATE TEMP TRIGGER fail_plan BEFORE INSERT ON routine_exercise BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+		);
+		try {
+			expect(() => applyDraft(draft.id)).toThrow("disk full");
+		} finally {
+			sqlite.run("DROP TRIGGER fail_plan");
+		}
+		const after = db
+			.select()
+			.from(coachDrafts)
+			.where(eq(coachDrafts.id, draft.id))
+			.get();
+		expect(after?.status).toBe("pending");
+		expect(routinesNamed()).toBe(0);
+		// The other way round: the status update fails, so the plan write must not stay either.
+		sqlite.run(
+			"CREATE TEMP TRIGGER fail_status BEFORE UPDATE ON coach_draft WHEN NEW.status = 'applied' BEGIN SELECT RAISE(ABORT, 'locked'); END",
+		);
+		try {
+			expect(() => applyDraft(draft.id)).toThrow("locked");
+		} finally {
+			sqlite.run("DROP TRIGGER fail_status");
+		}
+		expect(routinesNamed()).toBe(0);
+		expect(applyDraft(draft.id).status).toBe("applied");
+		expect(routinesNamed()).toBe(1);
+		expect(() => applyDraft(draft.id)).toThrow();
+		expect(routinesNamed()).toBe(1);
+	});
+
+	test("a missing usage.cost is estimated from tokens and the model price", async () => {
+		await chat(req, async () => ({
+			message: { content: "hi" },
+			usage: { prompt_tokens: 1000, completion_tokens: 100 },
+		}));
+		const row = lastCall();
+		expect(row?.ok).toBe(true);
+		expect(row?.costUsd).toBeCloseTo(estimateCost(req.model, 1000, 100), 10);
+		expect(row?.costUsd).toBeGreaterThan(0);
+	});
+
+	test("a timeout after sending keeps a conservative charge; a refused request costs nothing", async () => {
+		await expect(
+			chat(req, async () => {
+				throw new DOMException("timed out", "TimeoutError");
+			}),
+		).rejects.toThrow("timed out");
+		const timedOut = lastCall();
+		expect(timedOut?.ok).toBe(false);
+		expect(timedOut?.costUsd).toBeCloseTo(requestCostEstimate(req), 10);
+		expect(timedOut?.costUsd).toBeGreaterThan(0);
+		await expect(
+			chat(req, async () => {
+				throw new Error("OpenRouter 429: rate limited");
+			}),
+		).rejects.toThrow("429");
+		expect(lastCall()?.costUsd).toBe(0);
+	});
+
+	test("concurrent calls can't both pass the cap: the first reserves its cost", async () => {
+		const estimate = requestCostEstimate(req);
+		saveCoachSettings({ monthlyCapUsd: monthSpend().costUsd + estimate * 1.5 });
+		let release: () => void = () => {};
+		const gate = new Promise<void>((r) => {
+			release = r;
+		});
+		const slow: ChatFn = async () => {
+			await gate;
+			return {
+				message: { content: "ok" },
+				usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.0001 },
+			};
+		};
+		try {
+			const first = chat(req, slow);
+			const second = chat(req, slow);
+			await expect(second).rejects.toBeInstanceOf(CoachUnavailable);
+			release();
+			await expect(first).resolves.toMatchObject({
+				message: { content: "ok" },
+			});
+			// Settled to the real cost, so the budget frees up again.
+			expect(lastCall()?.costUsd).toBe(0.0001);
+		} finally {
+			release();
+			saveCoachSettings({ monthlyCapUsd: 100 });
+		}
+	});
+
+	test("OpenRouter gets a fixed public referer, never the app's own address", async () => {
+		const real = globalThis.fetch;
+		const key = env.OPENROUTER_API_KEY;
+		let sent: { url: string; init: RequestInit } | null = null;
+		globalThis.fetch = (async (url: string, init: RequestInit) => {
+			sent = { url, init };
+			return new Response(
+				JSON.stringify({ choices: [{ message: { content: "hi" } }] }),
+			);
+		}) as typeof fetch;
+		(env as { OPENROUTER_API_KEY?: string }).OPENROUTER_API_KEY = "test-key";
+		try {
+			await openRouterChat(req);
+		} finally {
+			globalThis.fetch = real;
+			(env as { OPENROUTER_API_KEY?: string }).OPENROUTER_API_KEY = key;
+		}
+		const headers = (sent as { init: RequestInit } | null)?.init
+			.headers as Record<string, string>;
+		expect(headers["HTTP-Referer"]).toBe(APP_REFERER);
+		expect(APP_REFERER).toBe("https://github.com/christopherklint97/stal");
+		expect(headers["X-Title"]).toBe("Stål");
+		expect(JSON.stringify(sent)).not.toContain(env.PUBLIC_URL);
+	});
+
+	test("weekly review: a red flag keeps the model out, amber leads the focus", async () => {
+		const now = Date.UTC(2027, 10, 3, 18);
+		freshProgramme(now);
+		const flag = (level: "red" | "amber") =>
+			db
+				.insert(painFlags)
+				.values({
+					id: crypto.randomUUID(),
+					region: "knee",
+					level,
+					rule: "test",
+					note: "test",
+					createdAt: now - 3_600_000,
+					expiresAt: now + 2 * DAY,
+				})
+				.run();
+		flag("red");
+		const red = await createReview({
+			trigger: "manual",
+			now,
+			transport: never,
+		});
+		expect(red.narrative).toBeNull();
+		expect(red.facts.focus[0]).toContain("Pain flag on your knee");
+		expect(red.facts.focus[0]).toContain("physiotherapist");
+		db.update(painFlags)
+			.set({ clearedAt: now })
+			.where(isNull(painFlags.clearedAt))
+			.run();
+		flag("amber");
+		const model = scripted(
+			answer((r) => {
+				const facts = JSON.parse(
+					String(r.messages[1].content).replace(/^Facts: /, ""),
+				);
+				return JSON.stringify({
+					summary: "Easy on the knee.",
+					improved: [],
+					stalled: [],
+					focus: facts.focus.slice(0, 3),
+				});
+			}),
+		);
+		const amber = await createReview({
+			trigger: "manual",
+			now,
+			transport: model,
+		});
+		expect(model.requests).toHaveLength(1);
+		expect(amber.narrative?.focus[0]).toContain("Pain flag on your knee");
+		expect(
+			amber.facts.focus.some((f) =>
+				/Bring .*(quads|hamstrings|calves)/.test(f),
+			),
+		).toBe(false);
+		db.update(painFlags)
+			.set({ clearedAt: now })
+			.where(isNull(painFlags.clearedAt))
+			.run();
+	});
+
+	test("weekly review: user-typed names get the red-flag pre-check", () => {
+		const facts = (name: string) =>
+			({
+				painFlags: [],
+				lifts: [{ name }],
+				prs: [],
+			}) as unknown as Parameters<typeof reviewNeedsNoModel>[0];
+		expect(reviewNeedsNoModel(facts("Bench press"))).toBe(false);
+		expect(
+			reviewNeedsNoModel(facts("Squat (sharp pain in my knee, 8/10)")),
+		).toBe(true);
 	});
 });

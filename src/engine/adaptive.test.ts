@@ -282,44 +282,67 @@ describe("plateau fixes", () => {
 });
 
 describe("weekly review facts", () => {
+	const input = (
+		painFlags: Parameters<typeof reviewFacts>[0]["painFlags"] = [],
+	): Parameters<typeof reviewFacts>[0] => ({
+		weekStart: "2026-11-23",
+		sessionsDone: 3,
+		sessionsPlanned: 4,
+		setsDone: 50,
+		setsPlanned: 60,
+		volume: [{ group: "chest", done: 5, target: 12 }],
+		lifts: [
+			{
+				exerciseId: "a",
+				name: "Bench",
+				current: 101,
+				weekChange: 1.5,
+				slopePctWk: 1,
+				projected4w: 105,
+				plateau: false,
+			},
+			{
+				exerciseId: "b",
+				name: "Squat",
+				current: 140,
+				weekChange: 0,
+				slopePctWk: 0,
+				projected4w: 140,
+				plateau: true,
+			},
+		],
+		prs: [],
+		deload: null,
+		nextWeek: { week: 6, phase: "build" },
+		readinessAvg: 4,
+		painFlags,
+	});
 	test("lines come from engine numbers", () => {
-		const r = reviewFacts({
-			weekStart: "2026-11-23",
-			sessionsDone: 3,
-			sessionsPlanned: 4,
-			setsDone: 50,
-			setsPlanned: 60,
-			volume: [{ group: "chest", done: 5, target: 12 }],
-			lifts: [
-				{
-					exerciseId: "a",
-					name: "Bench",
-					current: 101,
-					weekChange: 1.5,
-					slopePctWk: 1,
-					projected4w: 105,
-					plateau: false,
-				},
-				{
-					exerciseId: "b",
-					name: "Squat",
-					current: 140,
-					weekChange: 0,
-					slopePctWk: 0,
-					projected4w: 140,
-					plateau: true,
-				},
-			],
-			prs: [],
-			deload: null,
-			nextWeek: { week: 6, phase: "build" },
-			readinessAvg: 4,
-		});
+		const r = reviewFacts(input());
 		expect(r.improved[0]).toBe(
 			"Bench: e1RM up 1.5 kg to 101 kg, on track for about 105 kg in 4 weeks.",
 		);
 		expect(r.stalled).toContain("Squat: e1RM flat around 140 kg for 4+ weeks.");
 		expect(r.stalled).toContain("3 of 4 planned sessions done.");
 		expect(r.focus.some((f) => f.includes("Squat"))).toBe(true);
+		expect(r.focus.some((f) => f.includes("Bring chest"))).toBe(true);
+	});
+	test("pain flags lead the focus and drop added work for the flagged area", () => {
+		// Knee flag: the squat (b) is covered, bench (a) is not; chest volume is not a knee group.
+		const knee = reviewFacts(
+			input([{ region: "knee", level: "amber" }]),
+			(id) => id === "b",
+		);
+		expect(knee.focus[0]).toContain("Pain flag on your knee");
+		expect(knee.focus.some((f) => f.includes("Try a fix"))).toBe(false);
+		expect(knee.focus.some((f) => f.includes("Bring chest"))).toBe(true);
+		// Shoulder flag: chest volume is held back, the squat fix stays.
+		const shoulder = reviewFacts(
+			input([{ region: "shoulder", level: "red" }]),
+			() => false,
+		);
+		expect(shoulder.focus[0]).toContain("physiotherapist");
+		expect(shoulder.focus.some((f) => f.includes("Bring chest"))).toBe(false);
+		expect(shoulder.focus.some((f) => f.includes("Squat"))).toBe(true);
 	});
 });

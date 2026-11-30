@@ -1,10 +1,13 @@
-// Red-flag pre-check, run before every coach model call (02 §7). Deterministic keyword rules,
-// deliberately over-inclusive: a false positive costs one canned message, a false negative could
-// cost an injury. On a red hit the model is not called; the user sees a fixed, non-diagnostic
-// "see a doctor / physio" message and the region gets a red pain flag that blocks added load.
-// Milder pain mentions (amber) still reach the model, with a note, and block load increases for
-// the region. Wording follows 02 §7: never diagnose, never say "train through it", never give
-// rehab protocols.
+// Red-flag pre-check on the user's own words (02 §7). It runs on every chat message before the
+// model sees it, and on any user-written text (exercise names) before the weekly review prompt.
+// Deterministic keyword rules, deliberately over-inclusive: a false positive costs one canned
+// message, a false negative could cost an injury. On a red hit the model is not called; the user
+// sees a fixed, non-diagnostic "see a doctor / physio" message and the region gets a red pain
+// flag that blocks added load. Milder pain mentions (amber) still reach the model, with a note,
+// and block load increases for the region. Wording follows 02 §7: never diagnose, never say
+// "train through it", never give rehab protocols.
+import type { Group } from "./comeback.ts";
+import { GROUP_OF } from "./groups.ts";
 
 export type Region =
 	| "knee"
@@ -213,6 +216,10 @@ export const REGION_MUSCLES: Record<Region, readonly string[]> = {
 const SPINAL_LOADING =
 	/squat|deadlift|good_?morning|bent[_ ]over|clean|snatch|lunge/i;
 
+/** Squats, hinges, bent-over rows, Olympic lifts and lunges load the spine. */
+export const loadsSpine = (exerciseId: string) =>
+	SPINAL_LOADING.test(exerciseId);
+
 /** Does a flag on `region` cover this exercise? whole_body covers everything. */
 export function regionCovers(
 	region: Region,
@@ -221,7 +228,13 @@ export function regionCovers(
 	if (region === "whole_body") return true;
 	const ms = REGION_MUSCLES[region];
 	if ([...ex.primary, ...ex.secondary].some((m) => ms.includes(m))) return true;
-	return region === "back" && SPINAL_LOADING.test(ex.id);
+	return region === "back" && loadsSpine(ex.id);
+}
+
+/** Does a flag on `region` cover a volume group (any of the group's muscles)? */
+export function regionCoversGroup(region: Region, group: Group): boolean {
+	if (region === "whole_body") return true;
+	return REGION_MUSCLES[region].some((m) => GROUP_OF[m] === group);
 }
 
 /** Red flags last a week unless cleared; amber a few days (design choice). */

@@ -1,6 +1,11 @@
 // OpenRouter access for the coach (OpenAI-compatible chat completions over fetch). Every model
 // call goes through `chat()` so the key check, the monthly spend cap and token accounting are
 // enforced in one place. The key never leaves the server.
+//
+// Spend: before a call, its worst-case cost is reserved as an `ai_call` row inside a write
+// transaction, so concurrent calls see each other and can't both slip under the cap. After the
+// call the row is settled to OpenRouter's reported cost, or an estimate from tokens and list
+// prices when the cost is missing; a timeout or abort after sending keeps the reservation.
 import { and, eq, gte, sql } from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import { aiCalls, appSettings } from "#/db/schema/index.ts";
@@ -139,29 +144,93 @@ export function monthSpend(now = new Date()): Spend {
 	};
 }
 
-function logCall(
-	task: string,
+// --- cost estimates -----------------------------------------------------------------------
+
+/** Output cap per call; also the output side of the worst-case reservation. */
+export const MAX_TOKENS = 1500;
+
+/**
+ * USD per million tokens: Anthropic list prices, which OpenRouter passes through (Haiku at its
+ * long-prompt rate). Only used when OpenRouter's `usage.cost` is missing and for reservations;
+ * cache discounts are ignored, so estimates err high.
+ */
+const PRICES: Record<string, { input: number; output: number }> = {
+	"anthropic/claude-sonnet-5.5": { input: 2, output: 10 },
+	"anthropic/claude-haiku-5.5": { input: 0.5, output: 2.5 },
+};
+/** A model without a listed price is priced at the top Claude tier, so it can't dodge the cap. */
+const UNKNOWN_PRICE = { input: 10, output: 50 };
+
+export function estimateCost(
 	model: string,
+	promptTokens: number,
+	completionTokens: number,
+): number {
+	const p = PRICES[model] ?? UNKNOWN_PRICE;
+	return (promptTokens * p.input + completionTokens * p.output) / 1e6;
+}
+
+/** Worst case for one request: ~3 characters a token (English runs nearer 4) plus a full reply. */
+export function requestCostEstimate(req: ChatRequest): number {
+	const chars =
+		JSON.stringify(req.messages).length +
+		(req.tools ? JSON.stringify(req.tools).length : 0);
+	return estimateCost(req.model, Math.ceil(chars / 3), MAX_TOKENS);
+}
+
+/** Reserve a call's worst-case cost, or refuse it if that would pass the monthly cap. */
+function reserveCall(req: ChatRequest, reserveUsd: number): string {
+	return db.transaction(
+		(tx) => {
+			const spend = monthSpend();
+			if (spend.costUsd + reserveUsd > spend.capUsd)
+				throw new CoachUnavailable(
+					"cap_reached",
+					`This month's coach budget ($${spend.capUsd.toFixed(2)}) is used up. Raise it in Settings or wait for next month.`,
+				);
+			const id = crypto.randomUUID();
+			tx.insert(aiCalls)
+				.values({
+					id,
+					task: req.task,
+					model: req.model,
+					costUsd: reserveUsd,
+					ok: false,
+					error: "in progress",
+				})
+				.run();
+			return id;
+		},
+		{ behavior: "immediate" },
+	);
+}
+
+function settleCall(
+	id: string,
 	started: number,
-	usage: Usage | undefined,
-	error?: unknown,
+	result: { usage?: Usage; costUsd: number; error?: unknown },
 ) {
-	db.insert(aiCalls)
-		.values({
-			task,
-			model,
+	const { usage, error } = result;
+	db.update(aiCalls)
+		.set({
 			promptTokens: usage?.prompt_tokens,
 			cachedTokens: usage?.prompt_tokens_details?.cached_tokens,
 			completionTokens: usage?.completion_tokens,
-			costUsd: usage?.cost,
+			costUsd: result.costUsd,
 			durationMs: Date.now() - started,
 			ok: !error,
 			error: error
 				? String((error as Error).message ?? error).slice(0, 500)
 				: null,
 		})
+		.where(eq(aiCalls.id, id))
 		.run();
 }
+
+/** A timeout or abort may land after the provider started billing. */
+const mayHaveBilled = (err: unknown) =>
+	err instanceof Error &&
+	(err.name === "TimeoutError" || err.name === "AbortError");
 
 // --- prompt caching -----------------------------------------------------------------------
 
@@ -208,6 +277,8 @@ const routing = {
 	usage: { include: true },
 };
 
+export const APP_REFERER = "https://github.com/christopherklint97/stal";
+
 export const openRouterChat: ChatFn = async (req) => {
 	if (!env.OPENROUTER_API_KEY)
 		throw new CoachUnavailable(
@@ -219,15 +290,16 @@ export const openRouterChat: ChatFn = async (req) => {
 		headers: {
 			authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
 			"content-type": "application/json",
-			"HTTP-Referer": env.PUBLIC_URL,
-			"X-Title": "Stal",
+			// Fixed public attribution; the app's own address stays private.
+			"HTTP-Referer": APP_REFERER,
+			"X-Title": "Stål",
 		},
 		body: JSON.stringify({
 			model: req.model,
 			messages: withPromptCache(req.model, req.messages),
 			...(req.tools?.length ? { tools: req.tools } : {}),
 			...(req.json ? { response_format: { type: "json_object" } } : {}),
-			max_tokens: 1500,
+			max_tokens: MAX_TOKENS,
 			...routing,
 		}),
 		signal: AbortSignal.timeout(90_000),
@@ -245,25 +317,38 @@ export const openRouterChat: ChatFn = async (req) => {
 	return { message, usage: data.usage };
 };
 
-/** One model call: key and cap checks, then the transport, then accounting. */
+/** One model call: reserve against the cap, then the transport, then settle the cost. */
 export async function chat(
 	req: ChatRequest,
 	transport: ChatFn,
 ): Promise<ChatResponse> {
-	const spend = monthSpend();
-	if (spend.costUsd >= spend.capUsd)
-		throw new CoachUnavailable(
-			"cap_reached",
-			`This month's coach budget ($${spend.capUsd.toFixed(2)}) is used up. Raise it in Settings or wait for next month.`,
-		);
+	const reserve = requestCostEstimate(req);
+	const id = reserveCall(req, reserve);
 	const started = Date.now();
 	try {
 		const res = await transport(req);
-		logCall(req.task, req.model, started, res.usage);
+		const u = res.usage;
+		settleCall(id, started, {
+			usage: u,
+			costUsd:
+				u?.cost ??
+				(u?.prompt_tokens != null || u?.completion_tokens != null
+					? estimateCost(
+							req.model,
+							u.prompt_tokens ?? 0,
+							u.completion_tokens ?? 0,
+						)
+					: reserve),
+		});
 		return res;
 	} catch (err) {
-		if (!(err instanceof CoachUnavailable))
-			logCall(req.task, req.model, started, undefined, err);
+		if (err instanceof CoachUnavailable)
+			db.delete(aiCalls).where(eq(aiCalls.id, id)).run();
+		else
+			settleCall(id, started, {
+				error: err,
+				costUsd: mayHaveBilled(err) ? reserve : 0,
+			});
 		throw err;
 	}
 }

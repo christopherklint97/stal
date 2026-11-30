@@ -7,9 +7,10 @@ import { coachReviews, personalRecords, sessions } from "#/db/schema/index.ts";
 import type { Group } from "#/engine/comeback.ts";
 import { e1rmPoints } from "#/engine/progression.ts";
 import { readinessScore } from "#/engine/readiness.ts";
+import { checkRedFlags, regionCovers } from "#/engine/red-flags.ts";
 import { type ReviewFacts, reviewFacts } from "#/engine/review.ts";
 import { liftTrend, plateauCheck, projectE1rm } from "#/engine/trend.ts";
-import { weeklyVolume } from "../engine.ts";
+import { activePainFlags, weeklyVolume } from "../engine.ts";
 import { coachFixtures } from "../env.ts";
 import { ungroundedNumbers } from "./agent.ts";
 import {
@@ -136,33 +137,58 @@ export function weekFacts(start: number, now = Date.now()): ReviewFacts {
 			w.week ===
 			(p.currentWeek ?? 0) + (planned.every((s) => s.doneSessionId) ? 1 : 0),
 	);
-	return reviewFacts({
-		weekStart: new Date(start).toISOString().slice(0, 10),
-		// Planned-vs-done comes from the programme week (the same numbers the programme page
-		// shows); without a programme, every finished session this week counts.
-		sessionsDone: prog ? prog.doneSessions : done.length,
-		sessionsPlanned: prog ? prog.plannedSessions : planned.length,
-		setsDone: prog?.doneSets ?? 0,
-		setsPlanned: prog?.plannedSets ?? 0,
-		volume: volume
-			.filter((v) => v.target > 0 || v.done > 0)
-			.map((v) => ({
-				group: v.group as Group,
-				done: v.done,
-				target: v.target,
+	return reviewFacts(
+		{
+			weekStart: new Date(start).toISOString().slice(0, 10),
+			// Planned-vs-done comes from the programme week (the same numbers the programme page
+			// shows); without a programme, every finished session this week counts.
+			sessionsDone: prog ? prog.doneSessions : done.length,
+			sessionsPlanned: prog ? prog.plannedSessions : planned.length,
+			setsDone: prog?.doneSets ?? 0,
+			setsPlanned: prog?.plannedSets ?? 0,
+			volume: volume
+				.filter((v) => v.target > 0 || v.done > 0)
+				.map((v) => ({
+					group: v.group as Group,
+					done: v.done,
+					target: v.target,
+				})),
+			lifts,
+			prs,
+			deload: data.engine.deload.dismissed ? null : data.engine.deload,
+			nextWeek: next ? { week: next.week, phase: next.phase } : null,
+			readinessAvg: checkins.length
+				? Math.round(
+						(checkins.reduce((n, c) => n + readinessScore(c), 0) /
+							checkins.length) *
+							10,
+					) / 10
+				: null,
+			painFlags: activePainFlags(now).map((f) => ({
+				region: f.region,
+				level: f.level,
 			})),
-		lifts,
-		prs,
-		deload: data.engine.deload.dismissed ? null : data.engine.deload,
-		nextWeek: next ? { week: next.week, phase: next.phase } : null,
-		readinessAvg: checkins.length
-			? Math.round(
-					(checkins.reduce((n, c) => n + readinessScore(c), 0) /
-						checkins.length) *
-						10,
-				) / 10
-			: null,
-	});
+		},
+		(id, region) => {
+			const info = data.infos.get(id);
+			return info ? regionCovers(region, info) : true;
+		},
+	);
+}
+
+/**
+ * The review prompt carries no chat text, but it does carry names the user can type (custom
+ * exercises). Those get the chat's red-flag pre-check, and an active red flag keeps the model
+ * out entirely, as in chat: the engine's facts (with the flag first in focus) are the review.
+ */
+export function reviewNeedsNoModel(facts: ReviewFacts): boolean {
+	if (facts.painFlags.some((f) => f.level === "red")) return true;
+	const userText = [
+		...facts.lifts.map((l) => l.name),
+		...facts.prs.map((p) => p.name),
+	].join("\n");
+	const level = checkRedFlags(userText).level;
+	return level === "urgent" || level === "stop";
 }
 
 function toDto(r: typeof coachReviews.$inferSelect): ReviewDto {
@@ -198,7 +224,7 @@ export async function createReview(opts: {
 	let narrative: ReviewDto["narrative"] = null;
 	let model: string | null = null;
 	let error: string | undefined;
-	if (opts.transport || coachEnabled()) {
+	if ((opts.transport || coachEnabled()) && !reviewNeedsNoModel(facts)) {
 		model = models().light;
 		try {
 			const factsJson = JSON.stringify({
@@ -221,7 +247,7 @@ export async function createReview(opts: {
 						{
 							role: "system",
 							content:
-								'You write a strength athlete\'s weekly review from engine facts. Rephrase the facts in plain, encouraging, specific English. Use only numbers present in the facts; add none. Never give medical advice. Reply with JSON only: {"summary": string (1–2 sentences), "improved": string[], "stalled": string[], "focus": string[] (max 3)}.',
+								'You write a strength athlete\'s weekly review from engine facts. Rephrase the facts in plain, encouraging, specific English. Use only numbers present in the facts; add none. Never give medical advice. If a focus item is a pain flag, keep it as written and suggest nothing for that area. Reply with JSON only: {"summary": string (1–2 sentences), "improved": string[], "stalled": string[], "focus": string[] (max 3)}.',
 						},
 						{ role: "user", content: `Facts: ${factsJson}` },
 					],

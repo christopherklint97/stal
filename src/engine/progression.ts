@@ -25,7 +25,7 @@ import {
 	type ReadinessLevel,
 } from "./readiness.ts";
 import type { GymSettings, LoadType } from "./settings.ts";
-import { MAX_JUMP, suggestLoad } from "./suggest.ts";
+import { DEFAULT_RIR, MAX_JUMP, suggestLoad } from "./suggest.ts";
 import type { Point } from "./trend.ts";
 
 export type Progression =
@@ -330,7 +330,7 @@ function e1rmBased(
 
 export function prescribe(input: PrescribeInput): Prescription {
 	const { plan, settings, loadType } = input;
-	const rir = plan.targetRir ?? 2;
+	const rir = plan.targetRir ?? DEFAULT_RIR;
 	const deload =
 		input.phase === "deload"
 			? "planned"

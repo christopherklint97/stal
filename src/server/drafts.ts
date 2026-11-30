@@ -1,13 +1,25 @@
 // Plan drafts: proposed by the coach (or by a plateau fix), validated by the engine, applied or
 // rejected by the user. Nothing here runs without the user pressing Apply, and Apply validates
-// again against the plan as it is at that moment.
-import { and, desc, eq, inArray, lt } from "drizzle-orm";
+// again against the plan as it is at that moment, then writes the plan and marks the draft
+// applied in one transaction.
+import {
+	and,
+	desc,
+	eq,
+	inArray,
+	isNotNull,
+	isNull,
+	lt,
+	ne,
+	sql,
+} from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db/index.ts";
-import { coachDrafts, routineExercises } from "#/db/schema/index.ts";
+import { coachDrafts, routineExercises, setLogs } from "#/db/schema/index.ts";
 import { working } from "#/engine/progression.ts";
 import {
 	applyToPlan,
+	type DoneSets,
 	type DraftPayload,
 	type PlanSnapshot,
 	type ValidateCtx,
@@ -82,6 +94,24 @@ export type DraftDto = {
 	decidedAt: number | null;
 };
 
+/** Working sets logged in the given finished sessions, per exercise (warm-ups excluded). */
+function loggedSets(sessionIds: string[]): DoneSets[] {
+	if (sessionIds.length === 0) return [];
+	return db
+		.select({ exerciseId: setLogs.exerciseId, sets: sql<number>`count(*)` })
+		.from(setLogs)
+		.where(
+			and(
+				inArray(setLogs.sessionId, sessionIds),
+				isNotNull(setLogs.completedAt),
+				isNull(setLogs.deletedAt),
+				ne(setLogs.setType, "warmup"),
+			),
+		)
+		.groupBy(setLogs.exerciseId)
+		.all();
+}
+
 /** The remaining plan as the validator sees it. */
 export function planSnapshot(
 	programme: ProgrammeDto | null = activeProgramme(),
@@ -129,6 +159,11 @@ export function planSnapshot(
 		currentWeek: current,
 		lastWeek: programme.weeks.at(-1)?.week ?? current,
 		weeks,
+		doneThisWeek: loggedSets(
+			programme.sessions
+				.filter((s) => s.week === current && s.doneSessionId)
+				.map((s) => s.doneSessionId as string),
+		),
 		deloadRecommended: recommended,
 	};
 }
@@ -280,11 +315,19 @@ export function applyDraft(id: string): DraftDto & { routineId?: string } {
 		);
 	}
 	let routineId: string | undefined;
-	if (payload.kind === "tweak_exercise" || payload.kind === "swap_exercise") {
-		if (!ctx.plan) throw new HttpError(409, "no programme");
-		const { edits } = applyToPlan(ctx.plan, payload, ctx);
-		db.transaction((tx) => {
-			for (const e of edits) {
+	// Claim the draft and write the plan together: if the draft stopped being pending, or any
+	// plan write fails, nothing is kept (nested transactions in the helpers become savepoints).
+	const row = db.transaction((tx) => {
+		const claimed = tx
+			.update(coachDrafts)
+			.set({ status: "applied", decidedAt: Date.now(), validation })
+			.where(and(eq(coachDrafts.id, id), eq(coachDrafts.status, "pending")))
+			.returning()
+			.get();
+		if (!claimed) throw new HttpError(409, "draft is no longer pending");
+		if (payload.kind === "tweak_exercise" || payload.kind === "swap_exercise") {
+			if (!ctx.plan) throw new HttpError(409, "no programme");
+			for (const e of applyToPlan(ctx.plan, payload, ctx).edits) {
 				if (!e.before.id) continue;
 				tx.update(routineExercises)
 					.set({
@@ -298,37 +341,32 @@ export function applyDraft(id: string): DraftDto & { routineId?: string } {
 					.where(eq(routineExercises.id, e.before.id))
 					.run();
 			}
-		});
-	} else if (payload.kind === "days_per_week") {
-		changeDaysPerWeek(payload.days);
-	} else {
-		routineId = saveRoutine({
-			name: payload.name.trim(),
-			notes: r.rationale.slice(0, 2000),
-			exercises: payload.exercises.map((e) => {
-				const info = ctx.exercise(e.exerciseId);
-				const isolation = info?.mechanic === "isolation";
-				return {
-					exerciseId: e.exerciseId,
-					supersetGroup: null,
-					sets: e.sets,
-					repMin: e.repMin,
-					repMax: e.repMax,
-					targetRir: e.targetRir,
-					targetLoadKg: e.targetLoadKg,
-					restSeconds: isolation ? 90 : 150,
-					warmup: !isolation,
-					role: isolation ? "accessory" : "secondary",
-					notes: "",
-				};
-			}),
-		});
-	}
-	const row = db
-		.update(coachDrafts)
-		.set({ status: "applied", decidedAt: Date.now(), validation })
-		.where(eq(coachDrafts.id, id))
-		.returning()
-		.get();
+		} else if (payload.kind === "days_per_week") {
+			changeDaysPerWeek(payload.days);
+		} else {
+			routineId = saveRoutine({
+				name: payload.name.trim(),
+				notes: r.rationale.slice(0, 2000),
+				exercises: payload.exercises.map((e) => {
+					const info = ctx.exercise(e.exerciseId);
+					const isolation = info?.mechanic === "isolation";
+					return {
+						exerciseId: e.exerciseId,
+						supersetGroup: null,
+						sets: e.sets,
+						repMin: e.repMin,
+						repMax: e.repMax,
+						targetRir: e.targetRir,
+						targetLoadKg: e.targetLoadKg,
+						restSeconds: isolation ? 90 : 150,
+						warmup: !isolation,
+						role: isolation ? "accessory" : "secondary",
+						notes: "",
+					};
+				}),
+			});
+		}
+		return claimed;
+	});
 	return { ...toDto(row), routineId };
 }
