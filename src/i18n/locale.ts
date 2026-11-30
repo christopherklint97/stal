@@ -22,13 +22,14 @@ export function tr(text: Record<Locale, string>): string {
 
 /** "sv-SE,sv;q=0.9,en;q=0.8" or navigator.languages → the first supported language. */
 export function pickLocale(
-	preferred: readonly string[] | string | null | undefined,
+	preferred: readonly (string | undefined)[] | string | null | undefined,
 ): Locale {
 	const list =
 		typeof preferred === "string"
 			? preferred.split(",").map((p) => p.split(";")[0]?.trim() ?? "")
 			: (preferred ?? []);
 	for (const tag of list) {
+		if (typeof tag !== "string") continue;
 		const base = tag.toLowerCase().split("-")[0];
 		if (isLocale(base)) return base;
 	}
