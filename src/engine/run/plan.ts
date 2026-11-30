@@ -289,7 +289,7 @@ export function ceilingFor(
 	for (const g of GOAL_ORDER) {
 		const spec = GOALS[g];
 		const halfDone =
-			s.longestEverMin >= HALF_DONE_MIN || s.longestEverKm >= GOALS.half.km;
+			s.longestEverMin >= HALF_DONE_MIN || s.longestEverKm >= 21.1;
 		if (weeks >= spec.unlockWeek && (g !== "marathon" || halfDone))
 			cap = Math.max(cap, spec.peakWeekMin);
 		if (g === plan.goal) break;

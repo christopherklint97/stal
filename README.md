@@ -141,9 +141,10 @@ over `data/stal.db` (remove any `stal.db-wal` and `stal.db-shm`), start it again
 
 Stål is free software under the GNU Affero General Public License v3.0 (see `LICENSE`).
 
-FIT files are read and written with Garmin's [FIT SDK](https://developer.garmin.com/fit/)
-(`@garmin/fitsdk`), used under the FIT Protocol License; it is a dependency, not part of this
-repository. Garmin and the Garmin logo are trademarks of Garmin Ltd. or its subsidiaries.
+FIT files are decoded with [fit-file-parser](https://github.com/jimmykane/fit-parser) (MIT),
+a dependency. Workout files for the watch are written by a small encoder in this repository
+(`src/server/run/fit-writer.ts`), based on the public FIT protocol description. No Garmin SDK
+code is used. Garmin is a trademark of Garmin Ltd. or its subsidiaries.
 
 Exercise data: [free-exercise-db](https://github.com/yuhonas/free-exercise-db), released into
 the public domain under the Unlicense; see `vendor/free-exercise-db/NOTICE.md`.

@@ -21,12 +21,24 @@ import {
 	regionOfArea,
 } from "#/engine/run/pain-gate.ts";
 import type { RunCheckinDto, RunDetailDto, RunDto } from "#/lib/api-types.ts";
-import { HttpError } from "../http.ts";
-import { isZip, type ParsedRun, parseFit, unzip } from "./fit.ts";
+import { HttpError, json } from "../http.ts";
+import {
+	isZip,
+	type ParsedRun,
+	parseFit,
+	unzip,
+	ZIP_LIMITS,
+	ZipError,
+	type ZipErrorCode,
+} from "./fit.ts";
 
 const DAY = 86_400_000;
+/** Whole multipart request, as sent (compressed zips count at their compressed size). */
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+/** Files in one request; .fit entries per zip are capped by ZIP_LIMITS.maxFits. */
 export const MAX_FILES = 50;
+/** Uncompressed FIT bytes accepted from one request, across all files and zips. */
+export const MAX_UNPACKED_BYTES = ZIP_LIMITS.maxTotal;
 
 /** The owner's time zone: the latest logged session's or run's, else UTC. */
 export function ownerTz(): string {
@@ -391,6 +403,14 @@ export function ingestFit(
 			reason: "This file was uploaded before.",
 		};
 	const parsed = parseFit(bytes);
+	// Unreadable files aren't kept; there is nothing to re-parse later.
+	if (!parsed.ok && (parsed.error === "not_fit" || parsed.error === "corrupt"))
+		return {
+			file: name,
+			status: "error",
+			runId: null,
+			reason: PARSE_REASON[parsed.error],
+		};
 	const fileId = crypto.randomUUID();
 	return db.transaction((tx) => {
 		tx.insert(fitFiles)
@@ -431,14 +451,62 @@ export function ingestFit(
 	});
 }
 
-/** Multipart upload: any number of .fit files or zips of them. */
-export async function uploadFiles(request: Request): Promise<IngestResult[]> {
-	const length = Number(request.headers.get("content-length") ?? 0);
-	if (length > MAX_UPLOAD_BYTES)
-		throw new HttpError(413, "upload too large (25 MB max)");
+const ZIP_REASON: Record<ZipErrorCode, string> = {
+	not_zip: "Couldn't read the zip file.",
+	corrupt: "The zip file is damaged.",
+	unsafe_name: "The zip contains an unsafe file path.",
+	too_many: `The zip has too many files (at most ${ZIP_LIMITS.maxFits} FIT files).`,
+	too_large: "The zip unpacks to more data than allowed.",
+	unsupported: "This kind of zip isn't supported (encrypted or ZIP64).",
+};
+
+/** Read the body without trusting Content-Length: stop at `max` bytes. */
+async function readCapped(
+	request: Request,
+	max: number,
+): Promise<Uint8Array<ArrayBuffer>> {
+	const declared = Number(request.headers.get("content-length") ?? 0);
+	if (declared > max) throw new HttpError(413, "upload too large (25 MB max)");
+	if (!request.body) return new Uint8Array();
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	const reader = request.body.getReader();
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		size += value.byteLength;
+		if (size > max) {
+			await reader.cancel().catch(() => {});
+			throw new HttpError(413, "upload too large (25 MB max)");
+		}
+		chunks.push(value);
+	}
+	const out = new Uint8Array(size);
+	let p = 0;
+	for (const c of chunks) {
+		out.set(c, p);
+		p += c.byteLength;
+	}
+	return out;
+}
+
+const accepted = (r: IngestResult) =>
+	r.status === "created" || r.status === "enriched" || r.status === "duplicate";
+
+/**
+ * Multipart upload: any number of .fit files or zips of them. Request size, file count, zip
+ * entries and unpacked bytes are all capped. Per-file problems come back per file; if nothing
+ * in the request could be read at all, the answer is a 422 that still lists every file.
+ */
+export async function uploadFiles(request: Request): Promise<Response> {
+	const raw = await readCapped(request, MAX_UPLOAD_BYTES);
 	let form: FormData;
 	try {
-		form = await request.formData();
+		form = await new Response(raw, {
+			headers: {
+				"content-type": request.headers.get("content-type") ?? "",
+			},
+		}).formData();
 	} catch {
 		throw new HttpError(400, "expected multipart form data");
 	}
@@ -448,38 +516,57 @@ export async function uploadFiles(request: Request): Promise<IngestResult[]> {
 	if (files.length > MAX_FILES)
 		throw new HttpError(400, `at most ${MAX_FILES} files at once`);
 	const out: IngestResult[] = [];
-	let total = 0;
+	let budget = MAX_UNPACKED_BYTES;
 	for (const f of files) {
-		total += f.size;
-		if (total > MAX_UPLOAD_BYTES)
-			throw new HttpError(413, "upload too large (25 MB max)");
 		const bytes = new Uint8Array(await f.arrayBuffer());
-		if (isZip(bytes)) {
-			let entries: { name: string; data: Uint8Array }[];
-			try {
-				entries = unzip(bytes, MAX_UPLOAD_BYTES);
-			} catch {
-				out.push({
-					file: f.name,
-					status: "error",
-					runId: null,
-					reason: "Couldn't read the zip file.",
-				});
-				continue;
-			}
-			const fits = entries.filter((e) => /\.fit$/i.test(e.name));
-			if (fits.length === 0)
-				out.push({
-					file: f.name,
-					status: "skipped",
-					runId: null,
-					reason: "No FIT files in the zip.",
-				});
-			for (const e of fits.slice(0, MAX_FILES))
-				out.push(ingestFit(e.name, e.data, tz));
-		} else out.push(ingestFit(f.name, bytes, tz));
+		const name = f.name.slice(0, 200);
+		if (!isZip(bytes)) {
+			budget -= bytes.byteLength;
+			out.push(
+				budget < 0
+					? {
+							file: name,
+							status: "error",
+							runId: null,
+							reason: ZIP_REASON.too_large,
+						}
+					: ingestFit(name, bytes, tz),
+			);
+			continue;
+		}
+		let entries: { name: string; data: Uint8Array }[];
+		try {
+			entries = unzip(bytes, { maxTotal: Math.max(0, budget) });
+		} catch (e) {
+			out.push({
+				file: name,
+				status: "error",
+				runId: null,
+				reason: e instanceof ZipError ? ZIP_REASON[e.code] : ZIP_REASON.corrupt,
+			});
+			continue;
+		}
+		for (const e of entries) budget -= e.data.byteLength;
+		if (entries.length === 0)
+			out.push({
+				file: name,
+				status: "skipped",
+				runId: null,
+				reason: "No FIT files in the zip.",
+			});
+		for (const e of entries)
+			out.push(ingestFit(e.name.split(/[\\/]/).pop() ?? e.name, e.data, tz));
 	}
-	return out;
+	const ok = out.some(accepted) || out.some((r) => r.status === "skipped");
+	return json(
+		ok
+			? out
+			: {
+					error: out[0]?.reason ?? "Nothing in the upload could be read.",
+					results: out,
+				},
+		{ status: ok ? 200 : 422 },
+	);
 }
 
 /** The original file of a run, for download or re-parsing. */

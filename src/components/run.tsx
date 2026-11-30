@@ -926,13 +926,14 @@ export function UploadSheet({
 			});
 			const data = (await res.json().catch(() => null)) as
 				| IngestResult[]
-				| { error?: string }
+				| { error?: string; results?: IngestResult[] }
 				| null;
-			if (!res.ok || !Array.isArray(data))
-				throw new ApiError(
-					res.status,
-					(data as { error?: string } | null)?.error ?? res.statusText,
-				);
+			if (!res.ok || !Array.isArray(data)) {
+				// A 422 still lists each file and why it couldn't be read.
+				const failed = data && !Array.isArray(data) ? data : null;
+				if (failed?.results) setResults(failed.results);
+				throw new ApiError(res.status, failed?.error ?? res.statusText);
+			}
 			setResults(data);
 			const added = data.filter(
 				(r) => r.status === "created" || r.status === "enriched",

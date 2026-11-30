@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { eq } from "drizzle-orm";
+import FitParser from "fit-file-parser";
 import { db } from "#/db/index.ts";
 import { healthMetrics, painFlags, runs } from "#/db/schema/index.ts";
 import { localDay } from "#/engine/run/days.ts";
@@ -18,7 +19,9 @@ import {
 	encodeWorkout,
 	parseFit,
 	unzip,
+	ZipError,
 } from "./fit.ts";
+import { fitCrc } from "./fit-writer.ts";
 import {
 	jwtExpiry,
 	readDailySummaries,
@@ -51,7 +54,9 @@ const fixture = new Uint8Array(
 );
 
 /** A minimal stored-or-deflated zip, for upload tests. */
-function zip(files: { name: string; data: Uint8Array }[]): Uint8Array {
+function zip(
+	files: { name: string; data: Uint8Array; declared?: number }[],
+): Uint8Array {
 	const parts: Uint8Array[] = [];
 	const central: Uint8Array[] = [];
 	let offset = 0;
@@ -63,7 +68,7 @@ function zip(files: { name: string; data: Uint8Array }[]): Uint8Array {
 		lv.setUint32(0, 0x04034b50, true);
 		lv.setUint16(8, 8, true);
 		lv.setUint32(18, comp.length, true);
-		lv.setUint32(22, f.data.length, true);
+		lv.setUint32(22, f.declared ?? f.data.length, true);
 		lv.setUint16(26, name.length, true);
 		local.set(name, 30);
 		const cd = new Uint8Array(46 + name.length);
@@ -71,7 +76,7 @@ function zip(files: { name: string; data: Uint8Array }[]): Uint8Array {
 		cv.setUint32(0, 0x02014b50, true);
 		cv.setUint16(10, 8, true);
 		cv.setUint32(20, comp.length, true);
-		cv.setUint32(24, f.data.length, true);
+		cv.setUint32(24, f.declared ?? f.data.length, true);
 		cv.setUint16(28, name.length, true);
 		cv.setUint32(42, offset, true);
 		cd.set(name, 46);
@@ -97,6 +102,13 @@ function zip(files: { name: string; data: Uint8Array }[]): Uint8Array {
 	return out;
 }
 
+type UploadResult = {
+	file: string;
+	status: string;
+	runId: string | null;
+	reason?: string;
+};
+
 async function upload(files: { name: string; data: Uint8Array }[]) {
 	const form = new FormData();
 	form.set("tz", "Europe/Stockholm");
@@ -109,13 +121,11 @@ async function upload(files: { name: string; data: Uint8Array }[]) {
 			body: form,
 		}),
 	);
+	const body = await res.json();
 	return {
 		status: res.status,
-		data: (await res.json()) as {
-			status: string;
-			runId: string | null;
-			reason?: string;
-		}[],
+		data: body as UploadResult[],
+		body: body as { error?: string; results?: UploadResult[] },
 	};
 }
 
@@ -177,10 +187,11 @@ describe("FIT files", () => {
 		expect(w.fileType).toBe("workout");
 		expect(w.workout).toMatchObject({
 			sport: "running",
-			wktName: "Walk-run 3",
-			numValidSteps: 6,
+			wkt_name: "Walk-run 3",
+			num_valid_steps: 6,
 		});
 		const s = w.steps;
+		expect(s.map((x) => x.message_index)).toEqual([0, 1, 2, 3, 4, 5]);
 		expect(s.map((x) => x.intensity ?? null)).toEqual([
 			"warmup",
 			"active",
@@ -190,28 +201,64 @@ describe("FIT files", () => {
 			"cooldown",
 		]);
 		expect(s[1]).toMatchObject({
-			durationType: "time",
-			durationValue: 180_000,
-			targetType: "heartRate",
-			customTargetValueLow: 214,
-			customTargetValueHigh: 246,
+			duration_type: "time",
+			duration_value: 180_000,
+			target_type: "heart_rate",
+			custom_target_value_low: 214,
+			custom_target_value_high: 246,
 		});
 		expect(s[3]).toMatchObject({
-			durationType: "repeatUntilStepsCmplt",
-			durationValue: 1,
-			targetValue: 4,
+			duration_type: "repeat_until_steps_cmplt",
+			duration_value: 1,
+			target_value: 4,
 		});
 	});
 
-	test("zip archives unpack (Garmin exports)", () => {
+	test("the workout file is valid FIT for an independent decoder (header, CRCs)", () => {
+		const bytes = encodeWorkout({
+			name: "A long workout name that is cut",
+			steps: [{ kind: "run", seconds: 600 }],
+			easyTarget: { kind: "open" },
+		});
+		const view = new DataView(bytes.buffer, bytes.byteOffset);
+		expect(bytes[0]).toBe(14);
+		expect(new TextDecoder().decode(bytes.subarray(8, 12))).toBe(".FIT");
+		expect(view.getUint32(4, true)).toBe(bytes.length - 16);
+		expect(view.getUint16(12, true)).toBe(fitCrc(bytes.subarray(0, 12)));
+		// A file followed by its own CRC checks to zero.
+		expect(fitCrc(bytes)).toBe(0);
+		// CRC-16/ARC check value.
+		expect(fitCrc(new TextEncoder().encode("123456789"))).toBe(0xbb3d);
+		let decoded: Record<string, unknown[]> | null = null;
+		new FitParser({ force: false, mode: "list" }).parse(
+			Buffer.from(bytes),
+			(err, data) => {
+				expect(err).toBeFalsy();
+				decoded = (data as unknown as { messages: Record<string, unknown[]> })
+					.messages;
+			},
+		);
+		const m = decoded as unknown as Record<string, Record<string, unknown>[]>;
+		expect(m.file_id[0]).toMatchObject({ type: "workout" });
+		expect(m.workout[0].wkt_name).toBe("A long workout ");
+		expect(m.workout_step).toHaveLength(1);
+		expect(m.workout_step[0]).toMatchObject({
+			duration_type: "time",
+			duration_value: 600_000,
+			target_type: "open",
+		});
+	});
+
+	test("zip archives unpack (Garmin exports); only .fit entries come out", () => {
 		const z = zip([
 			{ name: "123_ACTIVITY.fit", data: fixture },
 			{ name: "readme.txt", data: new Uint8Array([1, 2]) },
+			{ name: "sub/456_ACTIVITY.FIT", data: fixture },
 		]);
 		const entries = unzip(z);
 		expect(entries.map((e) => e.name)).toEqual([
 			"123_ACTIVITY.fit",
-			"readme.txt",
+			"sub/456_ACTIVITY.FIT",
 		]);
 		expect(entries[0].data).toEqual(fixture);
 	});
@@ -252,6 +299,205 @@ describe("dedupe", () => {
 		});
 		expect(matchRun({ ...base, day: 101 }, existing)).toBeNull();
 		expect(matchRun({ ...base, distanceM: 6000 }, existing)).toBeNull();
+	});
+});
+
+describe("upload hardening", () => {
+	const zipCode = (z: Uint8Array, limits?: Parameters<typeof unzip>[1]) => {
+		try {
+			unzip(z, limits);
+			return null;
+		} catch (e) {
+			return e instanceof ZipError ? e.code : "other";
+		}
+	};
+	const post = (body: BodyInit, headers: Record<string, string> = {}) =>
+		handleApi(
+			new Request("http://127.0.0.1:3290/api/runs/upload", {
+				method: "POST",
+				headers: { origin: ORIGIN, ...headers },
+				body,
+			}),
+		);
+
+	test("zip entry names can't escape: traversal, absolute and drive paths", () => {
+		for (const name of [
+			"../x.fit",
+			"a/../../x.fit",
+			"..\\x.fit",
+			"/abs.fit",
+			"\\abs.fit",
+			"C:\\x.fit",
+			"c:x.fit",
+			"bad\0.fit",
+		])
+			expect(zipCode(zip([{ name, data: fixture }]))).toBe("unsafe_name");
+		// "..name" is a plain file name, not a parent reference.
+		expect(zipCode(zip([{ name: "..run.fit", data: fixture }]))).toBeNull();
+	});
+
+	test("zip limits: entries, FIT files, declared and actual unpacked size", () => {
+		const tiny = new Uint8Array([1]);
+		expect(
+			zipCode(
+				zip(
+					Array.from({ length: 1001 }, (_, i) => ({
+						name: `${i}.txt`,
+						data: tiny,
+					})),
+				),
+			),
+		).toBe("too_many");
+		expect(
+			zipCode(
+				zip(
+					Array.from({ length: 101 }, (_, i) => ({
+						name: `${i}.fit`,
+						data: tiny,
+					})),
+				),
+			),
+		).toBe("too_many");
+		// Declared sizes over the total are refused before anything is inflated.
+		expect(
+			zipCode(zip([{ name: "a.fit", data: tiny, declared: 65 * 1024 * 1024 }])),
+		).toBe("too_large");
+		expect(
+			zipCode(
+				zip([
+					{ name: "a.fit", data: fixture },
+					{ name: "b.fit", data: fixture },
+				]),
+				{ maxTotal: fixture.length + 10 },
+			),
+		).toBe("too_large");
+		// A bomb that lies about its size: inflation stops just past the declared size.
+		const bomb = zip([
+			{
+				name: "bomb.fit",
+				data: new Uint8Array(32 * 1024 * 1024),
+				declared: 1000,
+			},
+		]);
+		expect(bomb.length).toBeLessThan(100_000);
+		expect(zipCode(bomb)).toBe("too_large");
+		// Shorter than declared is damage, not a bomb.
+		expect(
+			zipCode(
+				zip([{ name: "a.fit", data: fixture, declared: fixture.length + 5 }]),
+			),
+		).toBe("corrupt");
+	});
+
+	test("damaged zips fail cleanly", () => {
+		const z = zip([{ name: "a.fit", data: fixture }]);
+		expect(zipCode(z.slice(0, 40))).toBe("not_zip");
+		const badOffset = z.slice();
+		const eocd = badOffset.length - 22;
+		new DataView(badOffset.buffer).setUint32(eocd + 16, 0x7fff_ffff, true);
+		expect(zipCode(badOffset)).toBe("corrupt");
+		const garbled = z.slice();
+		for (let i = 40; i < 200; i++) garbled[i] ^= 0x5a;
+		expect(["corrupt", "too_large"]).toContain(zipCode(garbled) ?? "");
+	});
+
+	test("requests over 25 MB are refused, with or without an honest Content-Length", async () => {
+		const declared = await post("x", {
+			"content-length": String(26 * 1024 * 1024),
+		});
+		expect(declared.status).toBe(413);
+		const chunk = new Uint8Array(1024 * 1024);
+		let sent = 0;
+		const stream = new ReadableStream<Uint8Array>({
+			pull(c) {
+				if (sent++ >= 30) c.close();
+				else c.enqueue(chunk);
+			},
+		});
+		const streamed = await handleApi(
+			new Request("http://127.0.0.1:3290/api/runs/upload", {
+				method: "POST",
+				headers: {
+					origin: ORIGIN,
+					"content-type": "multipart/form-data; boundary=x",
+				},
+				body: stream,
+				duplex: "half",
+			} as RequestInit),
+		);
+		expect(streamed.status).toBe(413);
+		expect(sent).toBeLessThan(30);
+	});
+
+	test("bad requests are 4xx: not multipart, no files, too many files", async () => {
+		expect(
+			(await post("{}", { "content-type": "application/json" })).status,
+		).toBe(400);
+		const empty = new FormData();
+		empty.set("tz", "UTC");
+		expect((await post(empty)).status).toBe(400);
+		const many = new FormData();
+		many.set("tz", "UTC");
+		for (let i = 0; i < 51; i++)
+			many.append("file", new File([fixture], `${i}.fit`));
+		expect((await post(many)).status).toBe(400);
+	});
+
+	test("unreadable uploads are a 422 listing every file; the server carries on", async () => {
+		const broken = fixture.slice();
+		broken[200] ^= 0xff;
+		const bad = await upload([
+			{ name: "notes.fit", data: new TextEncoder().encode("hello") },
+			{ name: "broken.fit", data: broken },
+			{
+				name: "evil.zip",
+				data: zip([{ name: "../../etc/x.fit", data: fixture }]),
+			},
+			{
+				name: "bomb.zip",
+				data: zip([
+					{
+						name: "b.fit",
+						data: new Uint8Array(8 * 1024 * 1024),
+						declared: 100,
+					},
+				]),
+			},
+			{
+				name: "cut.zip",
+				data: zip([{ name: "a.fit", data: fixture }]).slice(0, 60),
+			},
+		]);
+		expect(bad.status).toBe(422);
+		expect(bad.body.error).toBeTruthy();
+		const reasons = bad.body.results?.map((r) => [r.file, r.status, r.reason]);
+		expect(reasons).toHaveLength(5);
+		expect(bad.body.results?.every((r) => r.status === "error")).toBe(true);
+		expect(reasons?.[2][2]).toMatch(/unsafe file path/);
+		expect(reasons?.[3][2]).toMatch(/more data than allowed/);
+		// A mixed batch is fine: the good file counts, the bad one is listed.
+		const mixed = await upload([
+			{ name: "notes.fit", data: new TextEncoder().encode("hello") },
+			{
+				name: "good.fit",
+				data: encodeActivity({
+					start: new Date("2025-06-01T06:00:00Z"),
+					minutes: 20,
+					speed: 2.6,
+				}),
+			},
+		]);
+		expect(mixed.status).toBe(200);
+		expect(mixed.data.map((r) => r.status)).toEqual(["error", "created"]);
+		// A zip with no FIT files is skipped, not an error.
+		const none = await upload([
+			{
+				name: "x.zip",
+				data: zip([{ name: "readme.txt", data: new Uint8Array([1]) }]),
+			},
+		]);
+		expect(none.status).toBe(200);
+		expect(none.data[0].status).toBe("skipped");
 	});
 });
 
