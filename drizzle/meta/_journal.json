@@ -15,6 +15,13 @@
       "when": 1796021347842,
       "tag": "0001_phase2_engine_coach",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796027532510,
+      "tag": "0002_phase3_running",
+      "breakpoints": true
     }
   ]
 }
