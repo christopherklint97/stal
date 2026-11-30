@@ -343,7 +343,26 @@ export function wantsLoginRedirect(request: Request, pathname: string) {
 	return !dest || dest === "document";
 }
 
-/** A same-site path to go back to after login; anything else becomes "/". */
+/**
+ * First path segments of the app's pages (src/routes), the only places "next" may point to.
+ * auth.test.ts checks this list against the route files.
+ */
+export const APP_SECTIONS = new Set([
+	"coach",
+	"exercises",
+	"history",
+	"programme",
+	"routines",
+	"run",
+	"settings",
+	"workout",
+]);
+
+/**
+ * A page of this app to go back to after login; anything else becomes "/". The raw value and
+ * the URL-normalised path are both checked: `/.//x` and `/..//x` normalise to `//x`, which a
+ * browser reads as another host.
+ */
 export function safeRedirect(target: string | null | undefined): string {
 	if (!target || target.length > 2000) return "/";
 	if (!target.startsWith("/") || target.startsWith("//")) return "/";
@@ -354,8 +373,14 @@ export function safeRedirect(target: string | null | undefined): string {
 	try {
 		const base = "http://same.invalid";
 		const u = new URL(target, base);
-		if (u.origin !== base || u.pathname === "/login") return "/";
-		return u.pathname + u.search + u.hash;
+		if (u.origin !== base) return "/";
+		const path = u.pathname;
+		if (path.includes("//") || path.includes("\\") || /%(2f|5c)/i.test(path))
+			return "/";
+		const section = path.split("/")[1] ?? "";
+		if (section !== "" && !APP_SECTIONS.has(section)) return "/";
+		const out = path + u.search + u.hash;
+		return out.startsWith("/") && !out.startsWith("//") ? out : "/";
 	} catch {
 		return "/";
 	}

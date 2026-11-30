@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { readdirSync } from "node:fs";
 import { eq } from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import { authSessions, users } from "#/db/schema/index.ts";
 import { createTestUser, headersFor, ORIGIN } from "#/test/users.ts";
 import { handleApi } from "./api.ts";
 import {
+	APP_SECTIONS,
 	authenticate,
 	clientIp,
 	cookieName,
@@ -88,11 +90,11 @@ describe("login", () => {
 	test("success: 303 to the safe next path with a HttpOnly, Secure, Lax session cookie", async () => {
 		const u = await makeUser();
 		const res = await handleLogin(
-			loginReq(u.username, PASSWORD, { next: "/log?x=1" }),
+			loginReq(u.username, PASSWORD, { next: "/history?x=1" }),
 			new LoginLimiter(),
 		);
 		expect(res.status).toBe(303);
-		expect(res.headers.get("location")).toBe("/log?x=1");
+		expect(res.headers.get("location")).toBe("/history?x=1");
 		const cookie = res.headers.get("set-cookie") ?? "";
 		expect(cookie).toStartWith("__Host-stal_session=");
 		for (const attr of ["HttpOnly", "Secure", "SameSite=Lax", "Path=/"])
@@ -365,12 +367,14 @@ describe("gate", () => {
 		])
 			expect(gate(req(p)).kind).toBe("public");
 		const page = gate(
-			req("/log", { headers: { "sec-fetch-dest": "document" } }),
+			req("/history", { headers: { "sec-fetch-dest": "document" } }),
 		);
 		expect(page.kind).toBe("deny");
 		if (page.kind === "deny") {
 			expect(page.response.status).toBe(303);
-			expect(page.response.headers.get("location")).toBe("/login?next=%2Flog");
+			expect(page.response.headers.get("location")).toBe(
+				"/login?next=%2Fhistory",
+			);
 		}
 		const api = gate(req("/api/bootstrap"));
 		expect(api.kind === "deny" && api.response.status).toBe(401);
@@ -412,16 +416,70 @@ describe("gate", () => {
 
 describe("safeRedirect", () => {
 	test.each([
-		["/log", "/log"],
+		["/", "/"],
+		["/run", "/run"],
 		["/run?tab=plan#x", "/run?tab=plan#x"],
+		["/history/abc-123", "/history/abc-123"],
+		["/coach/drafts/d1?x=1", "/coach/drafts/d1?x=1"],
+		// other hosts, absolute and protocol-relative
 		["//evil.example", "/"],
 		["https://evil.example/", "/"],
-		["/\\evil.example", "/"],
-		["/login", "/"],
+		["http:evil.example", "/"],
 		["javascript:alert(1)", "/"],
+		// dot segments that normalise to "//host"
+		["/.//evil.example", "/"],
+		["/..//evil.example", "/"],
+		["/./..//evil.example/run", "/"],
+		["/run/..//evil.example", "/"],
+		["/run/../..//evil.example", "/"],
+		// backslashes and encoded slashes / backslashes
+		["/\\evil.example", "/"],
+		["/run\\..\\x", "/"],
+		["/%2F%2Fevil.example", "/"],
+		["/%2f/evil.example", "/"],
+		["/%5Cevil.example", "/"],
+		["/%5c%5cevil.example", "/"],
+		["/run/%2F%2Fevil.example", "/"],
+		// not a page of the app
+		["/login", "/"],
+		["/login?next=/run", "/"],
+		["/api/health", "/"],
+		["/log", "/"],
+		["/evil.example", "/"],
 		["/a\nb", "/"],
+		["/run\tx", "/"],
+		["", "/"],
 		[null, "/"],
+		[undefined, "/"],
 	])("%p → %p", (input, out) => {
 		expect(safeRedirect(input)).toBe(out);
+	});
+
+	test("every page section of src/routes is allowed, nothing else", () => {
+		const sections = new Set(
+			readdirSync(new URL("../routes", import.meta.url))
+				.filter((f) => f.endsWith(".tsx") && !f.startsWith("__"))
+				.map((f) => f.split(".")[0] as string)
+				.filter((s) => s !== "index"),
+		);
+		expect([...APP_SECTIONS].sort()).toEqual([...sections].sort());
+	});
+
+	test("the login redirect keeps a safe next and drops the rest", async () => {
+		const u = await makeUser();
+		for (const [next, location] of [
+			["/run?tab=plan", "/run?tab=plan"],
+			["/.//evil.example", "/"],
+			["/..//evil.example", "/"],
+			["/%5Cevil.example", "/"],
+			["https://evil.example/", "/"],
+		] as const) {
+			const res = await handleLogin(
+				loginReq(u.username, PASSWORD, { next, ip: "198.51.100.77" }),
+				new LoginLimiter(),
+			);
+			expect(res.status).toBe(303);
+			expect(res.headers.get("location")).toBe(location);
+		}
 	});
 });
