@@ -1,15 +1,81 @@
-// UI strings live in message files (en.ts); components read them with useT(). Adding a
-// language = another file of the same shape plus a locale switch here.
+// UI strings live in message files (en.ts, sv.ts); components read them with useT(). The
+// language is per user: the stored choice from the server, else the browser's. Engine and
+// server text follows the same language through src/i18n/locale.ts.
+import { useSyncExternalStore } from "react";
 import { en } from "./en.ts";
+import {
+	currentLocale,
+	intlLocale,
+	isLocale,
+	type Locale,
+	pickLocale,
+	setLocaleResolver,
+} from "./locale.ts";
+import { sv } from "./sv.ts";
 
 export type Messages = typeof en;
 
-const MESSAGES: Record<string, Messages> = { en };
-const LOCALE = "en";
-const INTL_LOCALE = "en-GB";
+const MESSAGES: Record<Locale, Messages> = { en, sv };
+const KEY = "stal-locale";
+
+let locale: Locale = initialLocale();
+const listeners = new Set<() => void>();
+setLocaleResolver(() => locale);
+
+function browserLocale(): Locale {
+	if (typeof navigator === "undefined") return "en";
+	return pickLocale(
+		navigator.languages?.length ? navigator.languages : [navigator.language],
+	);
+}
+
+function initialLocale(): Locale {
+	try {
+		const v =
+			typeof localStorage === "undefined" ? null : localStorage.getItem(KEY);
+		if (isLocale(v)) return v;
+	} catch {}
+	return browserLocale();
+}
+
+/**
+ * Switch the UI language. `stored` is the user's saved choice (null = follow the browser);
+ * the last effective language is remembered on the device so the next start doesn't flash.
+ */
+export function applyLocale(stored: Locale | null): void {
+	const next = stored ?? browserLocale();
+	try {
+		localStorage.setItem(KEY, next);
+	} catch {}
+	if (typeof document !== "undefined") document.documentElement.lang = next;
+	if (next === locale) return;
+	locale = next;
+	nf.clear();
+	for (const l of listeners) l();
+}
+
+export function getLocale(): Locale {
+	return locale;
+}
+
+export function useLocale(): Locale {
+	return useSyncExternalStore(
+		(cb) => {
+			listeners.add(cb);
+			return () => listeners.delete(cb);
+		},
+		() => locale,
+		() => "en",
+	);
+}
 
 export function useT(): Messages {
-	return MESSAGES[LOCALE];
+	return MESSAGES[useLocale()];
+}
+
+/** Messages outside React (toasts from plain functions). */
+export function messages(): Messages {
+	return MESSAGES[currentLocale()];
 }
 
 /** Replace `{name}` placeholders; `{n|one|other}` picks a plural form ("#" = the number). */
@@ -31,10 +97,10 @@ export function format(
 
 const nf = new Map<string, Intl.NumberFormat>();
 function numberFormat(maxFraction: number) {
-	const key = String(maxFraction);
+	const key = `${locale}:${maxFraction}`;
 	let f = nf.get(key);
 	if (!f) {
-		f = new Intl.NumberFormat(INTL_LOCALE, {
+		f = new Intl.NumberFormat(intlLocale(locale), {
 			maximumFractionDigits: maxFraction,
 		});
 		nf.set(key, f);
@@ -54,9 +120,9 @@ export const fmt = {
 			day: "numeric",
 			month: "short",
 		},
-	) => new Intl.DateTimeFormat(INTL_LOCALE, o).format(ms),
+	) => new Intl.DateTimeFormat(intlLocale(locale), o).format(ms),
 	time: (ms: number) =>
-		new Intl.DateTimeFormat(INTL_LOCALE, {
+		new Intl.DateTimeFormat(intlLocale(locale), {
 			hour: "2-digit",
 			minute: "2-digit",
 		}).format(ms),
