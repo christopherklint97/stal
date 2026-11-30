@@ -1,0 +1,36 @@
+// Calendar days for the run engine. The engine works on local calendar days ("day numbers":
+// days since 1970-01-01 of the owner's local date), so week boundaries and "the next morning"
+// follow the owner's clock, not UTC. The server converts timestamps at the edge.
+
+export const DAY_MS = 86_400_000;
+
+/** Monday = 0 … Sunday = 6 (day 0, 1970-01-01, was a Thursday). */
+export const weekday = (day: number) => (((day + 3) % 7) + 7) % 7;
+
+/** The Monday of the week containing `day`. */
+export const weekOf = (day: number) => day - weekday(day);
+
+/** "YYYY-MM-DD" → day number. */
+export function dayOf(iso: string): number {
+	return Math.floor(Date.parse(`${iso.slice(0, 10)}T00:00:00Z`) / DAY_MS);
+}
+
+/** Day number → "YYYY-MM-DD". */
+export function isoOf(day: number): string {
+	return new Date(day * DAY_MS).toISOString().slice(0, 10);
+}
+
+/** The local day number of a timestamp in a time zone (falls back to UTC). */
+export function localDay(ms: number, tz = "UTC"): number {
+	try {
+		const parts = new Intl.DateTimeFormat("en-CA", {
+			timeZone: tz,
+			year: "numeric",
+			month: "2-digit",
+			day: "2-digit",
+		}).format(new Date(ms));
+		return dayOf(parts);
+	} catch {
+		return Math.floor(ms / DAY_MS);
+	}
+}
