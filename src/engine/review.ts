@@ -35,6 +35,22 @@ export type ReviewInput = {
 	readinessAvg: number | null;
 	/** Active pain flags (red: a week, amber: a few days). */
 	painFlags: { region: Region; level: "red" | "amber" }[];
+	/** Running in the reviewed week and the plan's state now; null without runs or a plan. */
+	running?: ReviewRunning | null;
+};
+
+export type ReviewRunning = {
+	/** Where the plan stands, e.g. "walk-run step 3 of 9" (null without a plan). */
+	level: string | null;
+	runsDone: number;
+	/** Planned runs, when the reviewed week is the plan's current week. */
+	runsPlanned: number | null;
+	minutes: number;
+	km: number;
+	gates: { green: number; amber: number; red: number; unchecked: number };
+	gate: "green" | "amber" | "red" | null;
+	restUntil: string | null;
+	physio: boolean;
 };
 
 export type ReviewFacts = ReviewInput & {
@@ -130,6 +146,44 @@ export function reviewFacts(
 		focus.push(
 			`Bring ${bringUp.map((v) => v.group).join(", ")} up toward target.`,
 		);
+	const run = input.running;
+	if (run) {
+		const { gates } = run;
+		const amount = `${run.runsDone} run${run.runsDone === 1 ? "" : "s"}, ${run.minutes} min${run.km > 0 ? `, ${run.km} km` : ""}`;
+		if (
+			run.runsDone > 0 &&
+			gates.amber + gates.red === 0 &&
+			gates.unchecked === 0
+		)
+			improved.push(`Running: ${amount}, every pain check green.`);
+		else if (run.runsDone > 0) improved.push(`Running: ${amount}.`);
+		if (run.runsPlanned != null && run.runsDone < run.runsPlanned)
+			stalled.push(
+				`${run.runsDone} of ${run.runsPlanned} planned runs done; missed runs are skipped, not made up.`,
+			);
+		if (gates.amber + gates.red > 0)
+			stalled.push(
+				`Pain checks after runs: ${gates.amber} amber, ${gates.red} red.`,
+			);
+		if (run.gate === "red")
+			focus.push(
+				`Running is paused${run.restUntil ? ` until ${run.restUntil}` : ""} after a red pain check, then restarts two levels back.`,
+			);
+		else if (run.gate === "amber")
+			focus.push(
+				"After the amber check the run plan holds and the next run is 30 % shorter.",
+			);
+		else if (run.level)
+			focus.push(`Running: ${run.level}; two green checks move you on.`);
+		if (run.physio)
+			focus.push(
+				"Two red pain checks in four weeks: book a physiotherapist before running more.",
+			);
+		if (gates.unchecked > 0)
+			focus.push(
+				"Log a pain check after each run and the next morning: the plan only moves up on green checks.",
+			);
+	}
 	if (input.readinessAvg != null && input.readinessAvg < 3)
 		focus.push("Readiness has been low: prioritise sleep before adding work.");
 

@@ -26,6 +26,7 @@ import { activeConfig, activeProgramme } from "../programme.ts";
 import { countedSets } from "../records.ts";
 import { getSettings } from "../settings.ts";
 import type { ToolSpec } from "./client.ts";
+import { RUN_READ_TOOLS } from "./run-tools.ts";
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
@@ -568,6 +569,104 @@ export const TOOLS: Record<string, Tool> = {
 					fromExerciseId: a.fromExerciseId,
 					toExerciseId: a.toExerciseId,
 				},
+				a.rationale,
+				ctx,
+			),
+	},
+	get_run_plan: {
+		spec: fn(
+			"get_run_plan",
+			"The run plan: goal, walk-run step or weekly running time, this week's runs (key, type, date, minutes, status and why), lifting days on the same calendar, calendar warnings, the pain gate (green/amber/red, rest days, physio prompt), easy heart rate and the realistic timeline.",
+		),
+		run: () => RUN_READ_TOOLS.runPlanSummary(),
+	},
+	get_run_history: {
+		spec: fn(
+			"get_run_history",
+			"Logged runs and weekly running load next to lifting sets: per week minutes, km and leg sets; per run distance, time, pace, heart rate, cadence, RPE and pain gate.",
+			{ weeks: { type: "integer", minimum: 1, maximum: 12 } },
+		),
+		run: (a) => RUN_READ_TOOLS.runHistory(a as { weeks?: number }),
+	},
+	get_pain_trend: {
+		spec: fn(
+			"get_pain_trend",
+			"Pain check-ins after runs and the next morning (0–10, area, limp, swelling) with the gate counts and the usual baseline.",
+			{ days: { type: "integer", minimum: 1, maximum: 56 } },
+		),
+		run: (a) => RUN_READ_TOOLS.painTrend(a as { days?: number }),
+	},
+	get_health_metrics: {
+		spec: fn(
+			"get_health_metrics",
+			"Daily metrics from the Garmin watch (resting HR, HRV, sleep, Body Battery, VO2max): latest and average. Empty without a Garmin connection.",
+			{ days: { type: "integer", minimum: 1, maximum: 28 } },
+		),
+		run: (a) => RUN_READ_TOOLS.health(a as { days?: number }),
+	},
+	propose_move_run: {
+		write: true,
+		spec: fn(
+			"propose_move_run",
+			"Draft moving one of this week's planned runs (key from get_run_plan) to another day this week. The engine blocks moves that break the calendar rules.",
+			{
+				key: { type: "string" },
+				toDate: { type: "string", description: "YYYY-MM-DD" },
+				rationale,
+			},
+			["key", "toDate", "rationale"],
+		),
+		run: (a, ctx) =>
+			propose(
+				{ kind: "move_run", key: a.key, toDate: a.toDate },
+				a.rationale,
+				ctx,
+			),
+	},
+	propose_run_goal: {
+		write: true,
+		spec: fn(
+			"propose_run_goal",
+			"Draft changing the running goal (run30, 5k, 10k, half, marathon) and optionally the race date. The engine blocks race dates earlier than the plan can safely reach.",
+			{
+				goal: {
+					type: "string",
+					enum: ["run30", "5k", "10k", "half", "marathon"],
+				},
+				raceDate: {
+					type: ["string", "null"],
+					description: "YYYY-MM-DD or null",
+				},
+				rationale,
+			},
+			["goal", "rationale"],
+		),
+		run: (a, ctx) =>
+			propose(
+				{ kind: "run_goal", goal: a.goal, raceDate: a.raceDate ?? null },
+				a.rationale,
+				ctx,
+			),
+	},
+	propose_run_type: {
+		write: true,
+		spec: fn(
+			"propose_run_type",
+			"Draft changing one of this week's planned runs to another type (walk_run, easy, strides, quality, long), optionally shorter (minutes). Never longer than the plan or the single-run cap; harder types need green pain checks and the unlock.",
+			{
+				key: { type: "string" },
+				type: {
+					type: "string",
+					enum: ["walk_run", "easy", "strides", "quality", "long"],
+				},
+				minutes: { type: "integer", minimum: 10, maximum: 180 },
+				rationale,
+			},
+			["key", "type", "rationale"],
+		),
+		run: (a, ctx) =>
+			propose(
+				{ kind: "run_type", key: a.key, type: a.type, minutes: a.minutes },
 				a.rationale,
 				ctx,
 			),

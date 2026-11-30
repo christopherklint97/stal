@@ -12,6 +12,7 @@ import {
 	sessions,
 } from "#/db/schema/index.ts";
 import { readinessLevel } from "#/engine/readiness.ts";
+import type { ReviewRunning } from "#/engine/review.ts";
 import { spikeOf } from "#/engine/run/caps.ts";
 import { dayOf, isoOf, localDay, weekday, weekOf } from "#/engine/run/days.ts";
 import { type Gate, gateOf, type PainArea } from "#/engine/run/pain-gate.ts";
@@ -747,6 +748,43 @@ export function runningState(now = Date.now()): RunningDto {
 			connected: garmin.configured,
 			attribution: c.runs.some((r) => r.source === "garmin_api"),
 		},
+	};
+}
+
+/** Running facts for the weekly review of the week starting `weekStart` (YYYY-MM-DD). */
+export function runReview(
+	weekStart: string,
+	now = Date.now(),
+): ReviewRunning | null {
+	const plan = activeRunPlan();
+	const start = dayOf(weekStart);
+	const { runs } = eventsOf(allRuns(), plan?.config.painBaseline ?? 0);
+	const week = runs.filter((r) => r.day >= start && r.day < start + 7);
+	if (!plan && week.length === 0) return null;
+	const s = plan ? runningState(now) : null;
+	const count = (g: Gate) => week.filter((r) => r.gate?.gate === g).length;
+	const level = !s
+		? null
+		: s.phase === "walk_run"
+			? `walk-run step ${s.step + 1} of ${s.steps}`
+			: `${s.weeklyMinutes} min of running this week`;
+	return {
+		level,
+		runsDone: week.length,
+		runsPlanned: s?.week?.start === start ? s.week.runs.length : null,
+		minutes: Math.round(week.reduce((n, r) => n + r.durationS / 60, 0)),
+		km:
+			Math.round(week.reduce((n, r) => n + (r.distanceM ?? 0) / 1000, 0) * 10) /
+			10,
+		gates: {
+			green: count("green"),
+			amber: count("amber"),
+			red: count("red"),
+			unchecked: week.filter((r) => !r.gate).length,
+		},
+		gate: s?.gate.state ?? null,
+		restUntil: s?.gate.blockedUntil == null ? null : isoOf(s.gate.blockedUntil),
+		physio: s?.gate.physio ?? false,
 	};
 }
 
