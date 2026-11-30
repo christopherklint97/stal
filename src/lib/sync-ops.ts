@@ -4,6 +4,11 @@
 // last-writer-wins; deletes are upserts with `deletedAt` set.
 import { z } from "zod";
 
+// zod probes `new Function` for compiled validators when a schema is built. The page's CSP has
+// no 'unsafe-eval', so in the browser that probe is a CSP violation on every load. This is the
+// app's only zod module on the client: turn the compiler off before the first schema.
+z.config({ jitless: true });
+
 export const SET_TYPES = [
 	"warmup",
 	"working",

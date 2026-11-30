@@ -7,7 +7,7 @@ import { ensureExercises } from "./server/exercise-seed.ts";
 import { startJobs } from "./server/jobs.ts";
 import { handleLogin } from "./server/login.ts";
 import { rearmTimers } from "./server/rest-timers.ts";
-import { withDocumentCsp } from "./server/security-headers.ts";
+import { cspNonce, withDocumentCsp } from "./server/security-headers.ts";
 import "./server/jobs/index.ts";
 
 await ensureExercises(db);
@@ -35,11 +35,14 @@ export default createServerEntry({
 		// Nitro has already served every /assets file of the running build: this one is
 		// from another build, or does not exist.
 		if (pathname.startsWith("/assets/")) return archivedAsset(pathname);
-		if (g.kind === "public")
-			return withDocumentCsp(await handler.fetch(request));
+		// The router puts this nonce on its inline scripts (src/router.tsx); the page's CSP
+		// allows only those.
+		const nonce = cspNonce();
+		const render = () => handler.fetch(request, { context: { nonce } });
+		if (g.kind === "public") return withDocumentCsp(await render(), nonce);
 		const { user, refresh } = g.auth;
 		return withHeaders(
-			await withDocumentCsp(await runAs(user, () => handler.fetch(request))),
+			withDocumentCsp(await runAs(user, render), nonce),
 			refresh,
 		);
 	},

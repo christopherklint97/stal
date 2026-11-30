@@ -1,13 +1,13 @@
 // Security headers for every response (set by the Nitro plugin in ./nitro/cache-headers.ts, so
 // static files, the login page and API errors get them too).
 
-import { createHash } from "node:crypto";
+import { randomBytes } from "node:crypto";
 
 /**
- * - Scripts only from this origin (the build's hashed files and the service worker), plus the
- *   exact inline scripts of the page being served: the app shell has a few (theme boot,
- *   stale-asset recovery, the router's per-route bootstrap), so `withDocumentCsp` hashes them
- *   per response. Nothing else inline can run.
+ * - Scripts only from this origin (the build's hashed files and the service worker). A page
+ *   also allows inline scripts that carry its per-response nonce (`withDocumentCsp`): the router
+ *   adds it to its own bootstrap scripts and the shell adds it to its two boot scripts. Any
+ *   other inline script, injected or not, can't run.
  * - Styles allow inline: the toast library injects a <style> element.
  * - Nothing may frame the app (clickjacking), and forms only post to this origin.
  */
@@ -45,35 +45,23 @@ export function securityHeaders(opts: {
 	};
 }
 
-const INLINE_SCRIPT = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
-
-/** `'sha256-…'` sources for every inline script in an HTML document. */
-export function inlineScriptHashes(html: string): string[] {
-	const hashes = new Set<string>();
-	for (const m of html.matchAll(INLINE_SCRIPT)) {
-		const body = m[1] ?? "";
-		if (!body) continue;
-		hashes.add(
-			`'sha256-${createHash("sha256").update(body).digest("base64")}'`,
-		);
-	}
-	return [...hashes];
-}
+/** A fresh nonce for one page's inline scripts (128 bits). */
+export const cspNonce = () => randomBytes(16).toString("base64");
 
 /**
- * An HTML response with a CSP that allows exactly its own inline scripts. Other responses
- * pass through; the Nitro plugin gives them the default policy (scripts from 'self' only).
+ * An HTML response gets a CSP that allows only the inline scripts carrying `nonce`; the body
+ * streams through untouched. Other responses pass through; the Nitro plugin gives them the
+ * default policy (scripts from 'self' only).
  */
-export async function withDocumentCsp(response: Response): Promise<Response> {
+export function withDocumentCsp(response: Response, nonce: string): Response {
 	if (!response.headers.get("content-type")?.startsWith("text/html"))
 		return response;
-	const html = await response.text();
 	const headers = new Headers(response.headers);
 	headers.set(
 		"content-security-policy",
-		contentSecurityPolicy(["'self'", ...inlineScriptHashes(html)]),
+		contentSecurityPolicy(["'self'", `'nonce-${nonce}'`]),
 	);
-	return new Response(html, {
+	return new Response(response.body, {
 		status: response.status,
 		statusText: response.statusText,
 		headers,

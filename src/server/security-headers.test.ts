@@ -1,14 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import {
 	contentSecurityPolicy,
-	inlineScriptHashes,
+	cspNonce,
 	securityHeaders,
 	withDocumentCsp,
 } from "./security-headers.ts";
-
-const sha = (s: string) =>
-	`'sha256-${createHash("sha256").update(s).digest("base64")}'`;
 
 describe("security headers", () => {
 	test("frames, sniffing, referrer; HSTS only over https", () => {
@@ -22,28 +18,34 @@ describe("security headers", () => {
 		).toBeUndefined();
 	});
 
-	test("hashes inline scripts only", () => {
-		const html = `<script>a()</script><script type="module" src="/assets/x.js"></script><script data-x="">b()</script><script></script>`;
-		expect(inlineScriptHashes(html)).toEqual([sha("a()"), sha("b()")]);
-	});
-
-	test("an HTML response gets a CSP naming its own inline scripts", async () => {
-		const res = await withDocumentCsp(
-			new Response("<html><script>boot()</script></html>", {
+	test("an HTML response allows only inline scripts with its nonce", async () => {
+		const res = withDocumentCsp(
+			new Response('<html><script nonce="n0nce">boot()</script></html>', {
 				status: 200,
 				headers: { "content-type": "text/html; charset=utf-8" },
 			}),
+			"n0nce",
 		);
-		expect(res.headers.get("content-security-policy")).toBe(
-			contentSecurityPolicy(["'self'", sha("boot()")]),
-		);
+		const csp = res.headers.get("content-security-policy") ?? "";
+		expect(csp).toBe(contentSecurityPolicy(["'self'", "'nonce-n0nce'"]));
+		const scriptSrc = csp.split("; ").find((d) => d.startsWith("script-src"));
+		// No blanket inline allowance and no hashes: an injected <script> can't run.
+		expect(scriptSrc).toBe("script-src 'self' 'nonce-n0nce'");
+		expect(scriptSrc).not.toContain("unsafe");
+		expect(scriptSrc).not.toContain("sha256-");
 		expect(await res.text()).toContain("boot()");
 	});
 
-	test("other responses pass through untouched", async () => {
+	test("nonces are fresh and unguessable", () => {
+		const seen = new Set(Array.from({ length: 50 }, () => cspNonce()));
+		expect(seen.size).toBe(50);
+		for (const n of seen) expect(Buffer.from(n, "base64")).toHaveLength(16);
+	});
+
+	test("other responses pass through untouched", () => {
 		const res = new Response("{}", {
 			headers: { "content-type": "application/json" },
 		});
-		expect(await withDocumentCsp(res)).toBe(res);
+		expect(withDocumentCsp(res, "n")).toBe(res);
 	});
 });

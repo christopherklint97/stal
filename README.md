@@ -136,7 +136,8 @@ Only the owner account gets Garmin sync (see below).
 - **Cross-site requests:** every write must carry an `Origin` equal to `PUBLIC_URL` (and
   `Sec-Fetch-Site: same-origin` when sent), the sign-in form included.
 - **Headers:** a Content-Security-Policy that allows scripts only from the app itself plus the
-  exact inline scripts of each page (by hash), `frame-ancestors 'none'`, HSTS (with https),
+  inline scripts carrying the page's per-response nonce (the router's own and the shell's two
+  boot scripts; anything injected lacks it), no `eval`, `frame-ancestors 'none'`, HSTS (with https),
   `Referrer-Policy: same-origin`, `X-Content-Type-Options: nosniff`.
 - **Data isolation:** every personal table carries `user_id`, and every query goes through a
   per-request user context (`src/server/context.ts`); background jobs run as each user in turn.
