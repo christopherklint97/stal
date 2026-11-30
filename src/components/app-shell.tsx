@@ -10,6 +10,7 @@ import {
 import type { ReactNode } from "react";
 import { useT } from "#/i18n/index.ts";
 import { useApp } from "#/lib/app-store.ts";
+import { useUi } from "#/lib/hooks.ts";
 import { cn } from "#/lib/utils.ts";
 import { PrAlertBanner } from "./pr-alert.tsx";
 import { RestTimerBar } from "./rest-timer.tsx";
@@ -18,7 +19,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 	const t = useT();
 	const path = useRouterState({ select: (s) => s.location.pathname });
 	const hasTimer = useApp((s) => Boolean(s.timer));
-	const tabs = [
+	const ui = useUi();
+	const all = [
 		{
 			to: "/",
 			label: t.nav.today,
@@ -58,6 +60,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 			match: (p: string) => p.startsWith("/settings"),
 		},
 	] as const;
+	// "Show running" off hides the tab only; the run pages and data stay.
+	const tabs = all.filter((tab) => tab.to !== "/run" || ui.running);
 	return (
 		<div className="pt-safe mx-auto min-h-dvh max-w-lg">
 			<PrAlertBanner />
@@ -70,7 +74,12 @@ export function AppShell({ children }: { children: ReactNode }) {
 					aria-label={t.nav.label}
 					className="pb-safe pointer-events-auto border-t bg-card/95 backdrop-blur"
 				>
-					<ul className="grid grid-cols-6">
+					<ul
+						className={cn(
+							"grid",
+							tabs.length === 6 ? "grid-cols-6" : "grid-cols-5",
+						)}
+					>
 						{tabs.map((tab) => {
 							const active = tab.match(path);
 							const Icon = tab.icon;

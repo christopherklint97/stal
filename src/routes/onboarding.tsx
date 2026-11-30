@@ -105,6 +105,9 @@ function OnboardingForm() {
 		Math.min((search.step ?? 1) - 1, STEPS.length - 1),
 	);
 	const [saving, setSaving] = useState(false);
+	// Steps she has seen on this visit: a reviewed screen or pregnancy answer resets its
+	// reminder clock on the server.
+	const [seen] = useState(() => new Set<string>());
 	const [error, setError] = useState(false);
 
 	const patch = (x: Partial<HealthProfile>) =>
@@ -116,6 +119,12 @@ function OnboardingForm() {
 		(q) => yes(q) && !URGENT_SCREEN.includes(q),
 	);
 	const screenNow = packScreen(answers, p.screen);
+	// The 5K offer (§3.3) for a new opt-in; one she already made stays (held while her mode
+	// pauses running) and can be turned off here, unless she now dislikes running.
+	const runPathOffered =
+		!p.prefs.dislikes.includes("running") &&
+		(runPathAllowed({ ...p, screen: { ...p.screen, ...screenNow } }, now) ||
+			existing?.runPath === true);
 
 	type ProfileInput = Omit<HealthProfile, "onboardedAt" | "screen"> & {
 		screen: Omit<HealthProfile["screen"], "at">;
@@ -138,7 +147,7 @@ function OnboardingForm() {
 				p.equipment.gym === "never"
 					? []
 					: p.gymDays.filter((d) => p.days.includes(d)),
-			runPath: p.runPath && runPathAllowed(p, now),
+			runPath: p.runPath && runPathOffered,
 			prefs: {
 				...p.prefs,
 				jumpOk: p.prefs.jumpOk && !isPregnant(p),
@@ -155,7 +164,16 @@ function OnboardingForm() {
 		try {
 			await api("/api/goal", {
 				method: "PUT",
-				body: goal === "health" ? { goal, health: profile() } : { goal },
+				body:
+					goal === "health"
+						? {
+								goal,
+								health: profile(),
+								reviewed: (["screen", "pregnancy"] as const).filter((k) =>
+									seen.has(k),
+								),
+							}
+						: { goal },
 			});
 			await refresh();
 			await navigate({
@@ -170,6 +188,7 @@ function OnboardingForm() {
 
 	const last = goal === "strength" ? 0 : STEPS.length - 1;
 	const kind = STEPS[step];
+	seen.add(kind);
 	const days = WEEKDAYS.map((d) => ({ d, label: t.health.weekday[d] }));
 	const cue = (label: "A" | "B") =>
 		p.cues.find((c) => c.label === label) ?? {
@@ -657,10 +676,7 @@ function OnboardingForm() {
 							}))}
 						/>
 					</Question>
-					{runPathAllowed(
-						{ ...p, screen: { ...p.screen, ...screenNow } },
-						now,
-					) && (
+					{runPathOffered && (
 						<Question label={o.prefs.runPathQ} hint={o.prefs.runPathNote}>
 							<YesNo
 								label={o.prefs.runPathQ}

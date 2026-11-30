@@ -13,7 +13,7 @@ import { goalOf, healthToday } from "./health.ts";
 import { activeSession, performanceSummary } from "./history.ts";
 import { activeConfig, activeProgramme } from "./programme.ts";
 import { loadRoutines } from "./routines.ts";
-import { getSettings } from "./settings.ts";
+import { getSettings, getUiPrefs } from "./settings.ts";
 
 /** The signed-in account, with the stored language choice (null = follow the browser). */
 export function me(): MeDto {
@@ -47,6 +47,7 @@ export function bootstrap(): Bootstrap {
 					: null,
 		},
 		settings: getSettings(),
+		ui: getUiPrefs(),
 		exercises: listExercises(),
 		routines: loadRoutines({ programmeId: null }),
 		programme,

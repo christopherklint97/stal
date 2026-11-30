@@ -7,6 +7,7 @@
 # THEMES="light" limits the run to one theme.
 # SHOTS_SCRIPT=scripts/shots-engine.ts captures the engine and coach screens instead
 # (scripts/shots-multiuser.ts: login, account settings and the Swedish UI);
+# The scripts get SHOTS_DB, the throwaway database (shots-health-followups.ts backdates answers).
 # COACH_FIXTURES=1 gives the dev server a scripted coach (no key, no network).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -53,7 +54,7 @@ for theme in ${THEMES:-dark light}; do
 	fi
 	# The first page load compiles the app; warm it up so screenshots don't race it.
 	curl -sf -m 120 "$BASE/" >/dev/null || true
-	BASE=$BASE THEME=$theme OUT="$OUT" bun "${SHOTS_SCRIPT:-scripts/shots.ts}"
+	BASE=$BASE THEME=$theme OUT="$OUT" SHOTS_DB="$tmp/shots.db" bun "${SHOTS_SCRIPT:-scripts/shots.ts}"
 	kill -- -$pid 2>/dev/null || true
 	wait $pid 2>/dev/null || true
 	rm -rf "$tmp"

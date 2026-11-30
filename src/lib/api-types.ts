@@ -13,6 +13,7 @@ import type {
 	HealthMode,
 	HealthProfile,
 } from "#/engine/health/profile.ts";
+import type { Reminder } from "#/engine/health/reminders.ts";
 import type { SessionPlan } from "#/engine/health/session.ts";
 import type {
 	ActivityKind,
@@ -32,11 +33,12 @@ import type {
 	LogEntry,
 	Phase,
 	PlannedRun,
+	RunType,
 	Timeline,
 } from "#/engine/run/plan.ts";
 import type { CalendarItem, Collision } from "#/engine/run/schedule.ts";
 import type { Exposure } from "#/engine/run/strength.ts";
-import type { GymSettings, LoadType } from "#/engine/settings.ts";
+import type { GymSettings, LoadType, UiPrefs } from "#/engine/settings.ts";
 import type { Locale } from "#/i18n/locale.ts";
 import type { EntryRow, SessionRow, SetRow, SetType } from "./sync-ops.ts";
 
@@ -152,6 +154,8 @@ export type Bootstrap = {
 	user: MeDto;
 	push: { publicKey: string | null };
 	settings: GymSettings;
+	/** Show/hide switches; a copy cached by an older build has none (all shown). */
+	ui?: UiPrefs;
 	exercises: ExerciseSummary[];
 	routines: RoutineDto[];
 	programme: ProgrammeDto | null;
@@ -182,6 +186,17 @@ export type HealthQueueItem = QueueItem & {
 	done: boolean;
 	/** The day it is suggested for, as a date. */
 	date: string;
+	/**
+	 * A session from the run plan (walk-to-run path): its key, run type and the logged run once
+	 * done. `held` when her mode pauses running: the item is then a walk of the same minutes.
+	 */
+	run?: {
+		key: string;
+		type: RunType;
+		runId: string | null;
+		held: boolean;
+		note: string | null;
+	};
 };
 
 /** Today and this week for the Health & energy goal (research 05). */
@@ -216,6 +231,13 @@ export type HealthDto = {
 	welcomeBack: boolean;
 	/** Ready-made sessions for the open strength and mobility items. */
 	sessions: Record<string, { full: SessionPlan; short: SessionPlan }>;
+	/**
+	 * The walk-to-run path (§3.3): off, "setup" (chosen, run plan not started yet), "active"
+	 * (runs in the queue) or "held" (her mode pauses running; those runs are walks for now).
+	 */
+	runPath: "off" | "setup" | "active" | "held";
+	/** Re-screen, light-plan and pregnancy reminders due and not dismissed (§5.3–5.4). */
+	reminders: Reminder[];
 };
 
 export type CheckinDto = Checkin & { at: number };

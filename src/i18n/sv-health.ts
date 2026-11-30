@@ -225,8 +225,37 @@ export const health: Messages["health"] = {
 			"Graviditetsplan: måttlig ansträngning, inga hopp och inget ryggliggande. Stäm av med din barnmorska.",
 		postpartumNote:
 			"De första veckorna efter förlossningen: promenader, lätt styrka och bäckenbotten. Ingen löpning eller hopp än.",
+		runSetupTitle: "Redo för gång–löpning?",
+		runSetupBody:
+			"Fyra snabba tester startar planen för gång–löpning. Tills dess består veckan av promenader.",
+		runOpen: "Öppna löpplanen",
+		runCheckinDue: "Smärtkontroll väntar",
+		walkInstead: "Promenera i stället",
 		onboard: "Skapa din plan för Hälsa & energi",
 		onboardBody: "Svara på några frågor och få din första vecka.",
+	},
+	reminders: {
+		rescreen: {
+			title: "Årlig hälsokoll",
+			body: "Det har gått ett år sedan du svarade på hälsofrågorna. Gå igenom dem igen så att planen fortsätter passa dig.",
+			action: "Gå igenom frågorna",
+		},
+		light: {
+			title: "Två veckor i den lätta planen",
+			body: "Om en läkare eller annan vårdpersonal har sagt att träning är okej: uppdatera dina svar så öppnas hela planen. Eller gå igenom hälsofrågorna igen.",
+			action: "Uppdatera mina svar",
+		},
+		pregnancy: {
+			title: "Graviditetsuppdatering",
+			body: "Stämmer ditt svar om graviditeten fortfarande? En koll var fjärde vecka gör att planen fortsätter passa dig.",
+			action: "Kolla mitt svar",
+		},
+		birth: {
+			title: "Ditt beräknade datum har passerat",
+			body: "Planen följer graviditeten tills du uppdaterar den. Har bebisen kommit? Lägg in födelsedatumet så går planen över till de första veckorna efter förlossningen.",
+			action: "Lägg in födelsedatumet",
+		},
+		dismiss: "Inte nu",
 	},
 	week: {
 		title: "Den här veckan",
@@ -280,6 +309,7 @@ export const health: Messages["health"] = {
 			easy_walk: "Lugn promenad, 10–20 min",
 			easy_pace: "Samma tid, lugnt tempo",
 			half_minutes: "Halva tiden",
+			walk_only: "Bara promenad, samma tid",
 			rest: "Vila i dag",
 		},
 		rested: "Vila blir det. Vi ses i morgon.",
@@ -339,6 +369,10 @@ export const health: Messages["health"] = {
 		MOBILITY_IN_COOLDOWN: "Rörligheten passar efter ett styrkepass.",
 		RUN_PATH_AFTER_WALKING:
 			"Gång–löpning börjar när 30 minuters rask promenad känns lätt.",
+		RUN_PATH_RUNS:
+			"Pass med gång–löpning från din löpplan ersätter några promenader.",
+		RUN_PATH_HELD:
+			"Gång–löpningen är pausad just nu; passen blir promenader lika långa.",
 		DROP_MOBILITY: "Rörligheten ströks för att få plats den här veckan.",
 		SHORTEN_AEROBIC: "Promenaderna kortades för att passa dagarna som är kvar.",
 		STRENGTH_TO_SHORT: "Styrkan blev 10-minutersversionen för att få plats.",

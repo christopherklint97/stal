@@ -248,6 +248,8 @@ export function healthMode(
 	const a = p.screen.answers;
 	if (screenYes(a, URGENT_SCREEN) && !p.screen.assessed) return "blocked";
 	if (screenYes(a) && p.screen.cleared !== "yes") return "light";
+	// While she says she is pregnant the pregnancy plan holds, whatever the date: past the due
+	// date the birth reminder asks for the birth date, and early postpartum counts from that.
 	if (p.pregnancy.status === "pregnant") return "pregnancy";
 	if (p.pregnancy.status === "postpartum") {
 		const w = weeksSince(p.pregnancy.since, now);

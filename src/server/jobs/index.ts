@@ -9,6 +9,7 @@ import { maybeScheduledReview } from "../coach/review.ts";
 import { allUserIds, ownerUserId, runAsUserId } from "../context.ts";
 import { env, isProd } from "../env.ts";
 import { registerJob } from "../jobs.ts";
+import { pushReminders } from "../reminders.ts";
 import { garminDue, syncGarmin } from "../run/garmin.ts";
 
 const KEEP_BACKUPS = 14;
@@ -81,5 +82,21 @@ registerJob({
 		await runAsUserId(owner, async () => {
 			if (garminDue()) await syncGarmin();
 		});
+	},
+});
+
+// Health & energy reminders as web push (src/server/reminders.ts): each new occurrence once, in
+// the day her time, to the devices she subscribed. Today shows them either way.
+registerJob({
+	name: "health-reminders",
+	everyMs: 60 * 60_000,
+	run: async () => {
+		for (const id of allUserIds()) {
+			try {
+				await runAsUserId(id, () => pushReminders());
+			} catch (err) {
+				console.error("[health-reminders] a user's push failed:", err);
+			}
+		}
 	},
 });

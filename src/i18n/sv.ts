@@ -561,9 +561,20 @@ export const sv: Messages = {
 			accessory: "Vila, isolering",
 		},
 		saved: "Sparat",
+		gymHomeHint:
+			"Stång, viktskivor och maskinsteg spelar bara roll på gym. De visas här när dina svar säger att du tränar på ett.",
+		show: "Visa i appen",
+		showRunning: "Visa löpning",
+		showRunningHint:
+			"Fliken Löpning och löppass under I dag. Av döljer dem bara: löppass och löpplanen finns kvar.",
+		showGym: "Visa gyminställningar",
+		showGymHint:
+			"Stång, viktskivor, viktsteg och vilotider. Att dölja dem ändrar ingenting.",
 		notifications: "Vilonotiser",
 		pushExplain:
 			"Vilotimern körs i telefonen och håller skärmen tänd. Som reserv kan servern skicka en notis när vilan är slut. Leveransen är inte garanterad: iOS kan fördröja eller tappa den.",
+		pushHealth:
+			"Påminnelser för Hälsa & energi (den årliga hälsokollen, den lätta planen, graviditetsuppdateringar) kommer också hit.",
 		pushUnsupported:
 			"Notiser kräver att appen är installerad på hemskärmen (iOS 16.4 eller senare).",
 		pushOn: "Slå på notiser",

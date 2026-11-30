@@ -115,6 +115,12 @@ export type PlanInput = {
 	maintenance: boolean;
 	/** Days since she last moved (null: never); 14+ is a re-entry. */
 	daysOff: number | null;
+	/**
+	 * The walk-to-run path (§3.3): "setup" while the run plan isn't started, "active" with
+	 * runs from it, "held" while her mode pauses them (they become walks). `runMinutes` is the
+	 * run plan's minutes this week; walks fill the rest of the aerobic target.
+	 */
+	run?: { path: "setup" | "active" | "held"; runMinutes: number } | null;
 };
 
 const round5 = (n: number) => Math.round(n / 5) * 5;
@@ -252,7 +258,9 @@ export function planWeek(i: PlanInput): WeekPlan {
 	const kinds = modalities(p);
 	const order = [...free, ...sDays];
 	const walkMax = p.activity.walk30 === "no" ? 15 : cap;
-	let left = base;
+	// Walk–run sessions replace walks (§3.3); they come from the run plan, not this queue.
+	const runMin = i.run && i.run.path !== "setup" ? i.run.runMinutes : 0;
+	let left = Math.max(0, base - runMin);
 	let w = 0;
 	for (const d of order) {
 		if (left < 10) break;
@@ -278,7 +286,9 @@ export function planWeek(i: PlanInput): WeekPlan {
 	if (placed < mobilityN) reasons.push("MOBILITY_IN_COOLDOWN");
 	for (const m of modeNotes(p, Date.parse(`${i.weekStart}T12:00:00Z`)))
 		reasons.push(`MODE_${m.toUpperCase()}`);
-	if (p.runPath) reasons.push("RUN_PATH_AFTER_WALKING");
+	if (i.run?.path === "setup") reasons.push("RUN_PATH_AFTER_WALKING");
+	if (i.run?.path === "active") reasons.push("RUN_PATH_RUNS");
+	if (i.run?.path === "held") reasons.push("RUN_PATH_HELD");
 
 	return {
 		weekStart: i.weekStart,
@@ -288,10 +298,12 @@ export function planWeek(i: PlanInput): WeekPlan {
 	};
 }
 
+// Lift before run on a shared day (02 §8.6), then walks, then mobility.
 const KIND_ORDER: Record<SessionKind, number> = {
 	strength: 0,
-	aerobic: 1,
-	mobility: 2,
+	run: 1,
+	aerobic: 2,
+	mobility: 3,
 };
 
 export const sortQueue = (q: QueueItem[]) =>
@@ -431,14 +443,23 @@ function dropLast(list: QueueItem[], kind: SessionKind): QueueItem[] {
 	return list.filter((_, j) => j !== i);
 }
 
-/** "Next up": the first session not done, skipped or dropped, never a second strength today. */
+/**
+ * "Next up": the first session not done, skipped or dropped, never a second strength today.
+ * Runs keep the day the run plan gave them (never on consecutive days), so a run is only next
+ * up on its own day.
+ */
 export function nextUp(
 	queue: readonly QueueItem[],
 	done: ReadonlySet<string>,
 	strengthDoneToday: boolean,
+	today?: Weekday,
 ): QueueItem | null {
 	const open = queue.filter(
-		(q) => !done.has(q.id) && q.status === "planned" && !q.dropped,
+		(q) =>
+			!done.has(q.id) &&
+			q.status === "planned" &&
+			!q.dropped &&
+			(q.kind !== "run" || q.day === today),
 	);
 	return (
 		open.find((q) => !(strengthDoneToday && q.kind === "strength")) ??

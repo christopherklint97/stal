@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, sqlite } from "#/db/index.ts";
 import { painFlags, users } from "#/db/schema/index.ts";
+import { REMINDER_KINDS } from "#/engine/health/reminders.ts";
 import { workoutName } from "#/engine/run/workout.ts";
 import { LOCALES } from "#/i18n/locale.ts";
 import { syncRequest } from "#/lib/sync-ops.ts";
@@ -94,6 +95,7 @@ import {
 	pushToUser,
 	savePushSubscription,
 } from "./push.ts";
+import { dismissReminder } from "./reminders.ts";
 import { cancelTimer, upsertTimer } from "./rest-timers.ts";
 import { archiveRoutine, routineInput, saveRoutine } from "./routines.ts";
 import { encodeWorkout } from "./run/fit.ts";
@@ -128,7 +130,7 @@ import {
 	updateRun,
 	uploadFiles,
 } from "./run/runs.ts";
-import { saveSettings } from "./settings.ts";
+import { saveSettings, saveUiPrefs, uiPrefsInput } from "./settings.ts";
 import { applyOps } from "./sync.ts";
 
 type Ctx = { request: Request; params: Record<string, string>; url: URL };
@@ -501,6 +503,15 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 	// --- goal profile (Health & energy, research 05) ---
 	["GET", "/api/goal", () => goalOf()],
 	[
+		"POST",
+		"/api/reminders/:kind/dismiss",
+		({ params }) => {
+			const kind = REMINDER_KINDS.find((k) => k === params.kind);
+			if (!kind) throw new HttpError(400, "unknown reminder");
+			return dismissReminder(kind);
+		},
+	],
+	[
 		"PUT",
 		"/api/goal",
 		async ({ request }) => saveGoal(await body(request, goalInput)),
@@ -639,6 +650,11 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 		"/api/settings",
 		async ({ request }) =>
 			saveSettings(await body(request, z.record(z.string(), z.unknown()))),
+	],
+	[
+		"PUT",
+		"/api/settings/ui",
+		async ({ request }) => saveUiPrefs(await body(request, uiPrefsInput)),
 	],
 	[
 		"POST",

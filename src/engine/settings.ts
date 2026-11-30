@@ -38,8 +38,11 @@ export const DEFAULT_SETTINGS: GymSettings = {
 	warmups: true,
 };
 
-/** Merge stored settings over the defaults (tolerates missing or older fields). */
-export function withDefaults(stored: unknown): GymSettings {
+/** Merge stored settings over `base` (tolerates missing or older fields). */
+export function withDefaults(
+	stored: unknown,
+	base: GymSettings = DEFAULT_SETTINGS,
+): GymSettings {
 	const s = (stored ?? {}) as Partial<GymSettings>;
 	const num = (v: unknown, d: number) =>
 		typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : d;
@@ -49,25 +52,44 @@ export function withDefaults(stored: unknown): GymSettings {
 					.filter((p) => p && num(p.kg, 0) > 0)
 					.map((p) => ({ kg: p.kg, pairs: Math.floor(num(p.pairs, 0)) }))
 					.sort((a, b) => b.kg - a.kg)
-			: DEFAULT_SETTINGS.plates;
+			: base.plates;
 	return {
-		barKg: num(s.barKg, DEFAULT_SETTINGS.barKg),
+		barKg: num(s.barKg, base.barKg),
 		plates,
 		dumbbellStepKg:
-			num(s.dumbbellStepKg, DEFAULT_SETTINGS.dumbbellStepKg) ||
-			DEFAULT_SETTINGS.dumbbellStepKg,
+			num(s.dumbbellStepKg, base.dumbbellStepKg) || base.dumbbellStepKg,
 		machineStepKg:
-			num(s.machineStepKg, DEFAULT_SETTINGS.machineStepKg) ||
-			DEFAULT_SETTINGS.machineStepKg,
-		cableStepKg:
-			num(s.cableStepKg, DEFAULT_SETTINGS.cableStepKg) ||
-			DEFAULT_SETTINGS.cableStepKg,
+			num(s.machineStepKg, base.machineStepKg) || base.machineStepKg,
+		cableStepKg: num(s.cableStepKg, base.cableStepKg) || base.cableStepKg,
 		rest: {
-			main: num(s.rest?.main, DEFAULT_SETTINGS.rest.main),
-			secondary: num(s.rest?.secondary, DEFAULT_SETTINGS.rest.secondary),
-			accessory: num(s.rest?.accessory, DEFAULT_SETTINGS.rest.accessory),
+			main: num(s.rest?.main, base.rest.main),
+			secondary: num(s.rest?.secondary, base.rest.secondary),
+			accessory: num(s.rest?.accessory, base.rest.accessory),
 		},
-		warmups: typeof s.warmups === "boolean" ? s.warmups : true,
+		warmups: typeof s.warmups === "boolean" ? s.warmups : base.warmups,
+	};
+}
+
+/**
+ * Health & energy users with nothing stored: shorter rests between sets and no warm-up sets,
+ * since her own sessions are bodyweight, band and light dumbbell circuits.
+ */
+export const HEALTH_GYM_DEFAULTS: GymSettings = {
+	...DEFAULT_SETTINGS,
+	rest: { main: 90, secondary: 75, accessory: 60 },
+	warmups: false,
+};
+
+/** Per-user switches that only hide parts of the app; nothing is deleted or re-planned. */
+export type UiPrefs = { running: boolean; gym: boolean };
+
+export const DEFAULT_UI: UiPrefs = { running: true, gym: true };
+
+export function uiWithDefaults(stored: unknown): UiPrefs {
+	const s = (stored ?? {}) as Partial<UiPrefs>;
+	return {
+		running: typeof s.running === "boolean" ? s.running : DEFAULT_UI.running,
+		gym: typeof s.gym === "boolean" ? s.gym : DEFAULT_UI.gym,
 	};
 }
 
