@@ -276,7 +276,8 @@ export const run = {
 		lastSync: "Last sync {when}",
 		never: "Not synced yet",
 		lastError: "Last error: {error}",
-		counts: "{a|1 activity|# activities} and {m|1 health value|# health values} so far",
+		counts:
+			"{a|1 activity|# activities} and {m|1 health value|# health values} so far",
 		sync: "Sync Garmin now",
 		synced: "Synced",
 		health: "Health (last 14 days)",
