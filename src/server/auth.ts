@@ -191,6 +191,32 @@ export async function setPassword(
 
 // ------------------------------------------------------------- rate limiting
 
+/**
+ * The unit an address is limited (and remembered) by. IPv4: the address. IPv6: its /64, since
+ * one subscriber or host normally gets a whole /64 and can rotate through it at will (privacy
+ * addresses do so daily). IPv4-mapped IPv6 counts as the IPv4 address.
+ */
+export function addressKey(ip: string): string {
+	const addr = ip.split("%")[0]?.toLowerCase() ?? "";
+	if (!addr.includes(":")) return addr;
+	const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(addr);
+	if (mapped) return mapped[1] as string;
+	const halves = addr.split("::");
+	if (halves.length > 2) return addr;
+	const part = (s: string | undefined) => (s ? s.split(":") : []);
+	const head = part(halves[0]);
+	const tail = part(halves[1]);
+	// An embedded IPv4 tail (a.b.c.d) takes two groups; it never reaches the /64 prefix.
+	const count = (gs: string[]) =>
+		gs.reduce((n, g) => n + (g.includes(".") ? 2 : 1), 0);
+	const missing = 8 - count(head) - count(tail);
+	if (missing < 0 || (halves.length === 1 && missing !== 0)) return addr;
+	const groups = [...head, ...Array(missing).fill("0"), ...tail];
+	const prefix = groups.slice(0, 4);
+	if (!prefix.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return addr;
+	return `${prefix.map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`;
+}
+
 export type Attempt =
 	| {
 			ok: true;
@@ -270,7 +296,7 @@ export class LoginLimiter {
 		untilMs: number,
 		now: number,
 	) {
-		const key = `${kind}\n${kind === "ip" ? ip : kind === "user" ? user : ""}`;
+		const key = `${kind}\n${kind === "ip" ? addressKey(ip) : kind === "user" ? user : ""}`;
 		if (this.tripped.has(key)) return;
 		this.tripped.set(key, now + untilMs);
 		console.warn(
@@ -293,7 +319,8 @@ export class LoginLimiter {
 		const now = o.now ?? Date.now();
 		this.prune(now);
 		const user = normalizeUsername(username);
-		const ipWait = LoginLimiter.wait(this.byIp.get(ip), this.opts.ip, now);
+		const key = addressKey(ip);
+		const ipWait = LoginLimiter.wait(this.byIp.get(key), this.opts.ip, now);
 		const userWait = o.knownIp
 			? 0
 			: LoginLimiter.wait(this.byUser.get(user), this.opts.user, now);
@@ -306,7 +333,7 @@ export class LoginLimiter {
 		if (globalWait > 0) this.trip("global", ip, user, globalWait, now);
 		// Distinct stamps, so `succeed`/`cancel` take back exactly this attempt.
 		const at = now + (this.seq++ % 1000) / 1000;
-		this.byIp.set(ip, [...(this.byIp.get(ip) ?? []), at]);
+		this.byIp.set(key, [...(this.byIp.get(key) ?? []), at]);
 		this.byUser.set(user, [...(this.byUser.get(user) ?? []), at]);
 		this.all.push(at);
 		return { ok: true, at, delayMs: globalWait > 0 ? this.opts.slowMs : 0 };
@@ -314,9 +341,10 @@ export class LoginLimiter {
 
 	private takeBack(ip: string, user: string, at: number) {
 		const drop = (ts: number[] | undefined) => ts?.filter((t) => t !== at);
-		const ipTs = drop(this.byIp.get(ip));
-		if (ipTs?.length) this.byIp.set(ip, ipTs);
-		else this.byIp.delete(ip);
+		const key = addressKey(ip);
+		const ipTs = drop(this.byIp.get(key));
+		if (ipTs?.length) this.byIp.set(key, ipTs);
+		else this.byIp.delete(key);
 		const userTs = drop(this.byUser.get(user));
 		if (userTs?.length) this.byUser.set(user, userTs);
 		else this.byUser.delete(user);
@@ -380,7 +408,8 @@ export const sleep = (ms: number) =>
 // ------------------------------------------------------------ known addresses
 
 export const KNOWN_IP_TTL_MS = 90 * 86_400_000;
-const knownIpHash = (userId: string, ip: string) => sha256(`${userId}\n${ip}`);
+const knownIpHash = (userId: string, ip: string) =>
+	sha256(`${userId}\n${addressKey(ip)}`);
 
 /** Has this username signed in from this address within the last 90 days? */
 export function isKnownLogin(
@@ -517,6 +546,7 @@ export const APP_SECTIONS = new Set([
 	"coach",
 	"exercises",
 	"history",
+	"onboarding",
 	"programme",
 	"routines",
 	"run",

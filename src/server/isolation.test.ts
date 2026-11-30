@@ -117,6 +117,7 @@ type Ids = {
 	plannedKey: string;
 	timer: string;
 	endpoint: string;
+	activity: string;
 };
 let ids: Ids;
 let before: Record<string, unknown[]>;
@@ -228,6 +229,54 @@ beforeAll(async () => {
 	await ok(b, "PUT", "/api/settings", { gym: { barKg: 15 } }).catch(() => null);
 	await ok(b, "PUT", "/api/coach/settings", { monthlyCapUsd: 3.21 });
 	await ok(b, "PUT", "/api/me", { displayName: MARK, locale: "sv" });
+	// The Health & energy goal: profile, a check-in, an activity and the week (made on read).
+	await ok(b, "PUT", "/api/goal", {
+		goal: "health",
+		health: {
+			ageBand: "30-49",
+			activity: { days: 2, minutes: 30, strengthDays: 1, walk30: "yes" },
+			equipment: {
+				items: ["bands", "dumbbells", "mat"],
+				bands: ["light", "heavy"],
+				dumbbellsKg: [4, 6],
+				kettlebellsKg: [],
+				gym: "occasionally",
+			},
+			days: [0, 2, 4],
+			minutes: 30,
+			gymDays: [2],
+			tenMinute: true,
+			prefs: {
+				likes: ["walking"],
+				dislikes: ["running"],
+				floorOk: true,
+				jumpOk: false,
+				outdoor: "both",
+			},
+			runPath: false,
+			screen: { answers: null, cleared: null, assessed: false, regions: [] },
+			pregnancy: { status: "none", since: null, due: null },
+			checkinMode: "daily",
+			cues: [{ label: "A", day: 0, time: "07:30", place: MARK }],
+			detailed: false,
+			tz: "Europe/Stockholm",
+		},
+	});
+	await ok(b, "PUT", "/api/checkins", {
+		date: iso(now),
+		energy: 2,
+		mood: 4,
+		sleep: 3,
+		ill: "none",
+	});
+	const activity = (
+		await ok<{ id: string }>(b, "POST", "/api/activities", {
+			kind: "brisk_walk",
+			date: iso(now),
+			minutes: 34,
+		})
+	).id;
+	await ok(b, "GET", "/api/bootstrap");
 	const running = await ok<RunningDto>(b, "POST", "/api/running/plan", {
 		goal: "5k",
 		startDate: iso(now - 7 * DAY),
@@ -338,6 +387,7 @@ beforeAll(async () => {
 		plannedKey,
 		timer,
 		endpoint,
+		activity,
 	};
 	// A has some data of its own, so routes have something to return.
 	await ok(a, "POST", "/api/runs", {
@@ -366,6 +416,8 @@ function caseFor(
 				return ids.conversation;
 			if (pattern.startsWith("/api/runs")) return ids.run;
 			if (pattern.startsWith("/api/rest-timer")) return ids.timer;
+			if (pattern.startsWith("/api/activities")) return ids.activity;
+			if (pattern.startsWith("/api/week/items")) return "S-A";
 			throw new Error(`no B id for ${pattern}`);
 		})
 		.replace(":key", ids.plannedKey);
@@ -478,6 +530,16 @@ function caseFor(
 		"PATCH /api/runs/:id": { notes: "hijack", distanceKm: 1 },
 		"POST /api/runs/:id/checkin": { kind: "next_morning", score: 9 },
 		"PUT /api/settings": { gym: { barKg: 20 } },
+		"PUT /api/goal": { goal: "strength" },
+		"PUT /api/checkins": {
+			date: iso(now),
+			energy: 5,
+			mood: 5,
+			sleep: 5,
+			ill: "none",
+		},
+		"POST /api/activities": { kind: "cycling", date: iso(now), minutes: 10 },
+		"PATCH /api/week/items/:id": { status: "skipped" },
 		"POST /api/rest-timer": {
 			id: ids.timer,
 			endsAt: now + 1000,

@@ -1,7 +1,8 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Download, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { saveHealthProfile } from "#/components/health.tsx";
 import { usePwa } from "#/components/pwa.tsx";
 import {
 	Button,
@@ -13,6 +14,7 @@ import {
 	Segmented,
 	Stepper,
 } from "#/components/ui.tsx";
+import { URGENT_SCREEN } from "#/engine/health/profile.ts";
 import type { GymSettings } from "#/engine/settings.ts";
 import { type ThemePref, useTheme } from "#/hooks/use-theme.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
@@ -95,6 +97,7 @@ function SettingsPage() {
 			<PageHeader title={t.settings.title} />
 			<div className="space-y-6 px-4 pb-8">
 				<AccountSettings />
+				<GoalSettings />
 
 				<Section title={t.settings.appearance}>
 					<Segmented<ThemePref>
@@ -327,6 +330,109 @@ function SettingsPage() {
 }
 
 type LanguageChoice = Locale | "auto";
+
+function GoalSettings() {
+	const t = useT();
+	const g = t.health.settings;
+	const boot = useApp((s) => s.boot);
+	const navigate = useNavigate();
+	const [busy, setBusy] = useState(false);
+	if (!boot) return null;
+	const goal = boot.goal ?? "strength";
+	const h = boot.health;
+	async function run(fn: () => Promise<unknown>) {
+		setBusy(true);
+		try {
+			await fn();
+		} finally {
+			setBusy(false);
+		}
+	}
+	const urgent = h?.profile.screen.answers
+		? URGENT_SCREEN.some((q) => h.profile.screen.answers?.[q])
+		: false;
+	return (
+		<Section id="goal" title={g.title}>
+			<p className="font-semibold">{t.health.goal[goal]}</p>
+			{h && urgent && (
+				<label className="flex min-h-12 items-center gap-3 text-sm">
+					<input
+						type="checkbox"
+						className="size-5 accent-primary"
+						checked={h.profile.screen.assessed}
+						disabled={busy}
+						onChange={(e) =>
+							void run(() =>
+								saveHealthProfile({
+									...h.profile,
+									screen: { ...h.profile.screen, assessed: e.target.checked },
+								}),
+							)
+						}
+					/>
+					{g.assessed}
+				</label>
+			)}
+			{h && (
+				<label className="flex min-h-12 items-center justify-between gap-3 text-sm">
+					<span>
+						<span className="block font-medium">{g.detailed}</span>
+						<span className="block text-muted-foreground text-xs">
+							{t.health.onboarding.privacy.detailedHint}
+						</span>
+					</span>
+					<input
+						type="checkbox"
+						className="size-5 accent-primary"
+						checked={h.profile.detailed}
+						disabled={busy}
+						onChange={(e) =>
+							void run(() =>
+								saveHealthProfile({ ...h.profile, detailed: e.target.checked }),
+							)
+						}
+					/>
+				</label>
+			)}
+			<div className="flex flex-col gap-2">
+				{h && (
+					<Link
+						to="/onboarding"
+						search={{ step: 2 }}
+						className={buttonClass("secondary", "md", "w-full")}
+					>
+						{g.editAnswers}
+					</Link>
+				)}
+				{goal === "health" ? (
+					<Button
+						variant="ghost"
+						disabled={busy}
+						onClick={() =>
+							void run(async () => {
+								await api("/api/goal", {
+									method: "PUT",
+									body: { goal: "strength" },
+								});
+								await refresh();
+							})
+						}
+					>
+						{g.switchToStrength}
+					</Button>
+				) : (
+					<Button
+						variant="ghost"
+						onClick={() => void navigate({ to: "/onboarding" })}
+					>
+						{g.switchToHealth}
+					</Button>
+				)}
+				<p className="text-muted-foreground text-xs">{g.switchNote}</p>
+			</div>
+		</Section>
+	);
+}
 
 function AccountSettings() {
 	const t = useT();

@@ -1,10 +1,12 @@
 // English UI strings. Placeholders: {name}; plurals: {n|one|other} where "#" is the number.
 import { account } from "./en-account.ts";
+import { health } from "./en-health.ts";
 import { run } from "./en-run.ts";
 
 export const en = {
 	run,
 	account,
+	health,
 	common: {
 		errorTitle: "Something went wrong",
 		backToToday: "Back to Today",
@@ -390,6 +392,7 @@ export const en = {
 		machine: "Machine",
 		cable: "Cable",
 		bodyweight: "Bodyweight",
+		band: "Band",
 		other: "Other",
 	},
 	muscleGroup: {
@@ -468,6 +471,12 @@ export const en = {
 			move_run: "Move a run",
 			run_goal: "Running goal",
 			run_type: "Change a run",
+			health_swap: "Swap an exercise",
+			health_move: "Move a session",
+			health_short: "Use the 10-minute version",
+			health_modality: "Change the activity",
+			health_equipment: "Update your equipment",
+			health_schedule: "Days and minutes",
 		},
 		changes: "What changes",
 		to: "to",
@@ -488,6 +497,10 @@ export const en = {
 			day: "Day",
 			type: "Run",
 			minutes: "Minutes",
+			activity: "Activity",
+			equipment: "Equipment",
+			trainingDays: "Training days",
+			gymDays: "Gym days",
 		},
 		violations: "Blocked because",
 		warnings: "Worth knowing",

@@ -11,17 +11,21 @@ import {
 	Segmented,
 	Sheet,
 } from "#/components/ui.tsx";
-import { EntryCard } from "#/components/workout/entry-card.tsx";
+import {
+	EntryCard,
+	type HealthEntry,
+} from "#/components/workout/entry-card.tsx";
 import { EntryMenu } from "#/components/workout/entry-menu.tsx";
 import { ExercisePicker } from "#/components/workout/exercise-picker.tsx";
 import { SetMenu } from "#/components/workout/set-menu.tsx";
 import { WarmupSheet } from "#/components/workout/warmup-sheet.tsx";
 import type { Group } from "#/engine/comeback.ts";
 import { groupOf } from "#/engine/groups.ts";
+import type { PlannedExercise } from "#/engine/health/session.ts";
 import { headline } from "#/engine/records.ts";
 import { useNow } from "#/hooks/use-now.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
-import type { ActiveSession } from "#/lib/api-types.ts";
+import type { ActiveSession, HealthDto } from "#/lib/api-types.ts";
 import {
 	commit,
 	getState,
@@ -53,6 +57,23 @@ import {
 } from "#/lib/workout.ts";
 
 export const Route = createFileRoute("/workout")({ component: WorkoutPage });
+
+/** The planned exercise behind a Health & energy entry (for tempo and "each side"). */
+function plannedFor(
+	health: HealthDto | null,
+	planItem: string | null,
+	slot: string | null,
+	exerciseId: string,
+): PlannedExercise | null {
+	if (!health || !planItem || !slot) return null;
+	const plan = health.sessions[planItem.split(":")[1] ?? ""];
+	if (!plan) return null;
+	const match = (e: PlannedExercise) =>
+		e.slot === slot && e.exerciseId === exerciseId;
+	return (
+		plan.full.exercises.find(match) ?? plan.short.exercises.find(match) ?? null
+	);
+}
 
 /** Run a transition on the latest state (taps can arrive faster than renders). */
 function apply(fn: (s: ActiveSession) => Step | null) {
@@ -115,6 +136,30 @@ function WorkoutPage() {
 	const selectedSet = active.sets.find((s) => s.id === setMenu) ?? null;
 	const selectedEntry = active.entries.find((e) => e.id === entryMenu) ?? null;
 	const warmupEntry = active.entries.find((e) => e.id === warmupFor) ?? null;
+	const profile = boot.health?.profile;
+	const plain = !profile?.detailed;
+	const healthOf = (
+		entry: (typeof entries)[number],
+	): HealthEntry | undefined =>
+		entry.progression === "health"
+			? {
+					bands: profile?.equipment.bands ?? [],
+					plain,
+					planned: plannedFor(
+						boot.health,
+						active.session.planItem ?? null,
+						entry.slot ?? null,
+						entry.exerciseId,
+					),
+					onEffort: (effort) =>
+						apply((s) => updateEntry(s, entry.id, { effort }, Date.now())),
+				}
+			: undefined;
+	const selectedHealth =
+		selectedSet != null &&
+		plain &&
+		active.entries.find((e) => e.id === selectedSet.sessionExerciseId)
+			?.progression === "health";
 
 	function complete(setId: string) {
 		unlockAudio();
@@ -126,7 +171,11 @@ function WorkoutPage() {
 		if (!step.completed) return;
 		const set = step.state.sets.find((x) => x.id === setId);
 		if (!set) return;
-		const hit = headline(prsFor(step.state, b, setId));
+		// No record pop-ups for Health & energy entries (research 05 §4.2).
+		const healthEntry =
+			step.state.entries.find((e) => e.id === set.sessionExerciseId)
+				?.progression === "health";
+		const hit = healthEntry ? null : headline(prsFor(step.state, b, setId));
 		if (hit)
 			showPr({
 				id: setId,
@@ -190,6 +239,7 @@ function WorkoutPage() {
 						onSetMenu={setSetMenu}
 						onAddSet={() => apply((s) => addSet(s, entry.id, Date.now()))}
 						onMenu={() => setEntryMenu(entry.id)}
+						health={healthOf(entry)}
 					/>
 				))}
 				<Button
@@ -217,6 +267,7 @@ function WorkoutPage() {
 			<SetMenu
 				key={selectedSet?.id ?? "none"}
 				set={selectedSet}
+				plain={selectedHealth}
 				open={selectedSet != null}
 				onOpenChange={(o) => !o && setSetMenu(null)}
 				onChange={(patch) =>
@@ -291,11 +342,14 @@ function WorkoutPage() {
 				title={t.workout.finishTitle}
 			>
 				<div className="space-y-3">
-					<MuscleCheck
-						groups={trainedGroups}
-						value={feedback}
-						onChange={setFeedback}
-					/>
+					{/* Pump and soreness per muscle group is strength-programme detail. */}
+					{!active.session.planItem && (
+						<MuscleCheck
+							groups={trainedGroups}
+							value={feedback}
+							onChange={setFeedback}
+						/>
+					)}
 					<p className="text-sm">
 						{format(t.workout.finishSummary, { n: doneSets.length })}
 						{openSets > 0 &&

@@ -5,7 +5,7 @@ import type { LoadType } from "#/engine/settings.ts";
 import { useT } from "#/i18n/index.ts";
 import { api } from "#/lib/api.ts";
 import type { ExerciseSummary } from "#/lib/api-types.ts";
-import { refresh, updateBoot } from "#/lib/app-store.ts";
+import { refresh, updateBoot, useApp } from "#/lib/app-store.ts";
 import { Button, Chip, Field, inputClass, Segmented, Sheet } from "./ui.tsx";
 
 const LOAD_TYPES: LoadType[] = [
@@ -14,6 +14,7 @@ const LOAD_TYPES: LoadType[] = [
 	"machine",
 	"cable",
 	"bodyweight",
+	"band",
 	"other",
 ];
 
@@ -30,6 +31,10 @@ export function CustomExerciseSheet({
 	onCreated?: (e: ExerciseSummary) => void;
 }) {
 	const t = useT();
+	// Band as a load type only for someone with bands set up (the band picker lists hers).
+	const bands = useApp(
+		(s) => (s.boot?.health?.profile.equipment.bands.length ?? 0) > 0,
+	);
 	const [name, setName] = useState(initialName);
 	const [loadType, setLoadType] = useState<LoadType>("machine");
 	const [mechanic, setMechanic] = useState<"compound" | "isolation">(
@@ -99,7 +104,7 @@ export function CustomExerciseSheet({
 						{t.exercises.equipment}
 					</legend>
 					<div className="flex flex-wrap gap-2">
-						{LOAD_TYPES.map((lt) => (
+						{LOAD_TYPES.filter((lt) => lt !== "band" || bands).map((lt) => (
 							<Chip
 								key={lt}
 								active={loadType === lt}

@@ -20,7 +20,7 @@ import {
 import { fmt, format, useT } from "#/i18n/index.ts";
 import { ApiError, api } from "#/lib/api.ts";
 import type { CoachStatus } from "#/lib/api-types.ts";
-import { refresh } from "#/lib/app-store.ts";
+import { refresh, useApp } from "#/lib/app-store.ts";
 import { useFetch } from "#/lib/hooks.ts";
 import type { ConversationDto, MessageDto } from "#/server/coach/agent.ts";
 
@@ -31,6 +31,8 @@ function CoachPage() {
 	const status = useFetch<CoachStatus>("/api/coach");
 	const pending = useFetch<DraftView[]>("/api/drafts?status=pending");
 	const s = status.data;
+	// The weekly review is about lifting numbers; health users don't get it.
+	const health = useApp((st) => st.boot?.goal === "health");
 
 	return (
 		<>
@@ -38,13 +40,15 @@ function CoachPage() {
 				title={t.coach.title}
 				subtitle={t.coach.subtitle}
 				action={
-					<Link
-						to="/coach/review"
-						className="flex min-h-10 items-center gap-1.5 rounded-xl bg-muted px-3 font-semibold text-sm"
-					>
-						<Sparkles className="size-4 text-primary-ink" aria-hidden />
-						{t.coach.review}
-					</Link>
+					!health && (
+						<Link
+							to="/coach/review"
+							className="flex min-h-10 items-center gap-1.5 rounded-xl bg-muted px-3 font-semibold text-sm"
+						>
+							<Sparkles className="size-4 text-primary-ink" aria-hidden />
+							{t.coach.review}
+						</Link>
+					)
 				}
 			/>
 			<div className="space-y-4 px-4">
@@ -92,9 +96,11 @@ function CoachPage() {
 							title={t.coach.keyMissingTitle}
 							body={t.coach.keyMissingBody}
 						>
-							<Link to="/coach/review" className={cnButton}>
-								{t.review.title}
-							</Link>
+							{!health && (
+								<Link to="/coach/review" className={cnButton}>
+									{t.review.title}
+								</Link>
+							)}
 						</EmptyState>
 					</Card>
 				)}

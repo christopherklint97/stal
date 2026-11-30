@@ -21,6 +21,8 @@ import {
 	routines,
 	setLogs,
 } from "#/db/schema/index.ts";
+import { isHealthDraft } from "#/engine/health/drafts.ts";
+import { ACTIVITY_KINDS } from "#/engine/health/week.ts";
 import { working } from "#/engine/progression.ts";
 import { GOAL_ORDER, type Goal } from "#/engine/run/plan.ts";
 import { runnerAdditions } from "#/engine/run/strength.ts";
@@ -41,6 +43,8 @@ import {
 	exerciseInfos,
 	liftStates,
 } from "./engine.ts";
+import { goalOf, healthProfileInput } from "./health.ts";
+import { applyHealthDraft, healthCtx } from "./health-drafts.ts";
 import { HttpError } from "./http.ts";
 import {
 	activeConfig,
@@ -119,6 +123,38 @@ export const draftPayload = z.discriminatedUnion("kind", [
 		key: z.string().min(1).max(32),
 		type: z.enum(["walk_run", "easy", "strides", "quality", "long"]),
 		minutes: z.number().optional(),
+	}),
+	// Health & energy (engine/health/drafts.ts).
+	z.object({
+		kind: z.literal("health_swap"),
+		slot: z.string().min(1).max(24),
+		toExerciseId: z.string().min(1).max(64),
+	}),
+	z.object({
+		kind: z.literal("health_move"),
+		itemId: z.string().min(1).max(8),
+		toDay: z.number().int(),
+	}),
+	z.object({
+		kind: z.literal("health_short"),
+		itemId: z.string().min(1).max(8),
+	}),
+	z.object({
+		kind: z.literal("health_modality"),
+		itemId: z.string().min(1).max(8),
+		modality: z.enum(ACTIVITY_KINDS),
+	}),
+	z.object({
+		kind: z.literal("health_equipment"),
+		equipment: healthProfileInput.shape.equipment,
+	}),
+	z.object({
+		kind: z.literal("health_schedule"),
+		days: z.array(z.number().int()).max(7).optional(),
+		minutes: z
+			.union([z.literal(20), z.literal(30), z.literal(45), z.literal(60)])
+			.optional(),
+		gymDays: z.array(z.number().int()).max(7).optional(),
 	}),
 ]);
 
@@ -210,7 +246,10 @@ export function planSnapshot(
 	};
 }
 
-export function validateCtx(plan = planSnapshot()): ValidateCtx {
+export function validateCtx(
+	plan = planSnapshot(),
+	now = Date.now(),
+): ValidateCtx {
 	const infos = exerciseInfos();
 	const states = liftStates();
 	return {
@@ -231,6 +270,7 @@ export function validateCtx(plan = planSnapshot()): ValidateCtx {
 			level: f.level,
 		})),
 		run: runCtx(),
+		health: goalOf().goal === "health" ? healthCtx(now) : null,
 	};
 }
 
@@ -442,7 +482,9 @@ export function applyDraft(id: string): DraftDto & { routineId?: string } {
 			payload.kind === "run_type"
 		) {
 			applyRunDraft(payload);
-		} else {
+		} else if (isHealthDraft(payload)) {
+			applyHealthDraft(payload);
+		} else if (payload.kind === "new_routine") {
 			routineId = saveRoutine({
 				name: payload.name.trim(),
 				notes: r.rationale.slice(0, 2000),

@@ -7,6 +7,7 @@ export type LoadType =
 	| "machine"
 	| "cable"
 	| "bodyweight"
+	| "band"
 	| "other";
 
 export type PlateStock = { kg: number; pairs: number };
@@ -70,8 +71,29 @@ export function withDefaults(stored: unknown): GymSettings {
 	};
 }
 
-/** Map a dataset equipment label to how the load is entered and rounded. */
-export function loadTypeOf(equipment: string | null | undefined): LoadType {
+/**
+ * How a load is entered and progressed for someone without the Health & energy plan or bands
+ * set up: band work and strength moves the dataset doesn't list as "body only" stay kg × reps,
+ * as they were before the library learned band and bodyweight loads.
+ */
+export function kgLoadType(
+	loadType: LoadType,
+	equipment: string | null,
+): LoadType {
+	if (loadType === "band") return "other";
+	if (loadType === "bodyweight" && equipment !== "body only") return "other";
+	return loadType;
+}
+
+/**
+ * Map a dataset equipment label to how the load is entered and rounded. Strength moves with no
+ * equipment listed are bodyweight (research 05 §2.4: otherwise the logger asks for kg on a split
+ * squat).
+ */
+export function loadTypeOf(
+	equipment: string | null | undefined,
+	category?: string | null,
+): LoadType {
 	switch (equipment) {
 		case "barbell":
 		case "e-z curl bar":
@@ -85,6 +107,11 @@ export function loadTypeOf(equipment: string | null | undefined): LoadType {
 			return "cable";
 		case "body only":
 			return "bodyweight";
+		case "bands":
+			return "band";
+		case null:
+		case undefined:
+			return category === "strength" ? "bodyweight" : "other";
 		default:
 			return "other";
 	}

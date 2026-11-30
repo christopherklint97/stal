@@ -17,6 +17,7 @@ import {
 	ReadinessSheet,
 } from "#/components/engine.tsx";
 import { PrescriptionText } from "#/components/exercise-line.tsx";
+import { GoalPrompt, HealthToday } from "#/components/health.tsx";
 import {
 	CheckinPrompts,
 	dayLabel,
@@ -103,64 +104,73 @@ function Today() {
 						</Link>
 					</Card>
 				)}
-				{boot.programme && <DeloadBanner deload={boot.engine.deload} />}
-				{boot.programme ? (
-					<ProgrammeToday
-						boot={boot}
-						programme={boot.programme}
-						now={now}
-						canStart={!active}
-						onStart={(r) => begin(r, r.name)}
-					/>
+				{boot.goal === "health" && boot.health ? (
+					<HealthToday health={boot.health} canStart={!active} />
 				) : (
-					<Card className="p-0">
-						<EmptyState
-							icon={<Sparkles className="size-8" />}
-							title={t.today.noProgrammeTitle}
-							body={t.today.noProgrammeBody}
-						>
-							<Link
-								to="/programme/new"
-								className={buttonClass("primary", "lg")}
-							>
-								{t.today.setUpProgramme}
-							</Link>
-						</EmptyState>
-					</Card>
+					<>
+						{boot.programme && <DeloadBanner deload={boot.engine.deload} />}
+						{boot.programme ? (
+							<ProgrammeToday
+								boot={boot}
+								programme={boot.programme}
+								now={now}
+								canStart={!active}
+								onStart={(r) => begin(r, r.name)}
+							/>
+						) : boot.goal == null ? (
+							<GoalPrompt />
+						) : (
+							<Card className="p-0">
+								<EmptyState
+									icon={<Sparkles className="size-8" />}
+									title={t.today.noProgrammeTitle}
+									body={t.today.noProgrammeBody}
+								>
+									<Link
+										to="/programme/new"
+										className={buttonClass("primary", "lg")}
+									>
+										{t.today.setUpProgramme}
+									</Link>
+								</EmptyState>
+							</Card>
+						)}
+						<RunToday />
+						{!active && (
+							<section aria-labelledby="quick-start" className="space-y-2">
+								<h2
+									id="quick-start"
+									className="font-semibold text-muted-foreground text-sm"
+								>
+									{t.today.quickStart}
+								</h2>
+								{boot.routines.map((r) => (
+									<Button
+										key={r.id}
+										className="w-full justify-between"
+										onClick={() => begin(r, r.name)}
+									>
+										<span className="truncate">{r.name}</span>
+										<span className="text-muted-foreground text-sm">
+											{format(t.common.exercises, { n: r.exercises.length })}
+										</span>
+									</Button>
+								))}
+								<Button
+									className="w-full"
+									variant="ghost"
+									onClick={() => start(null, t.today.emptyWorkoutTitle)}
+								>
+									{t.today.emptyWorkout}
+								</Button>
+							</section>
+						)}
+					</>
 				)}
-				<RunToday />
-				{!active && (
-					<section aria-labelledby="quick-start" className="space-y-2">
-						<h2
-							id="quick-start"
-							className="font-semibold text-muted-foreground text-sm"
-						>
-							{t.today.quickStart}
-						</h2>
-						{boot.routines.map((r) => (
-							<Button
-								key={r.id}
-								className="w-full justify-between"
-								onClick={() => begin(r, r.name)}
-							>
-								<span className="truncate">{r.name}</span>
-								<span className="text-muted-foreground text-sm">
-									{format(t.common.exercises, { n: r.exercises.length })}
-								</span>
-							</Button>
-						))}
-						<Button
-							className="w-full"
-							variant="ghost"
-							onClick={() => start(null, t.today.emptyWorkoutTitle)}
-						>
-							{t.today.emptyWorkout}
-						</Button>
-					</section>
-				)}
-				{boot.engine.plateaus.slice(0, 2).map((p) => (
-					<PlateauCard key={p.exerciseId} plateau={p} />
-				))}
+				{boot.goal !== "health" &&
+					boot.engine.plateaus
+						.slice(0, 2)
+						.map((p) => <PlateauCard key={p.exerciseId} plateau={p} />)}
 				<nav className="grid gap-2 pb-4">
 					{boot.engine.coach.pendingDrafts > 0 && (
 						<Link to="/coach" className={rowLink}>
@@ -173,18 +183,20 @@ function Today() {
 							<ChevronRight className="size-4" aria-hidden />
 						</Link>
 					)}
-					{boot.programme && (
+					{boot.programme && boot.goal !== "health" && (
 						<Link to="/programme" hash="volume" className={rowLink}>
 							<BarChart3 className="size-5 text-primary-ink" aria-hidden />
 							<span className="flex-1">{t.today.weekVolume}</span>
 							<ChevronRight className="size-4" aria-hidden />
 						</Link>
 					)}
-					<Link to="/coach/review" className={rowLink}>
-						<Sparkles className="size-5 text-primary-ink" aria-hidden />
-						<span className="flex-1">{t.today.weeklyReview}</span>
-						<ChevronRight className="size-4" aria-hidden />
-					</Link>
+					{boot.goal !== "health" && (
+						<Link to="/coach/review" className={rowLink}>
+							<Sparkles className="size-5 text-primary-ink" aria-hidden />
+							<span className="flex-1">{t.today.weeklyReview}</span>
+							<ChevronRight className="size-4" aria-hidden />
+						</Link>
+					)}
 				</nav>
 			</div>
 			<ReadinessSheet

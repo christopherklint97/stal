@@ -31,8 +31,15 @@ import {
 	openRouterChat,
 } from "./client.ts";
 import { fixtureChat } from "./fixtures.ts";
+import {
+	healthHits,
+	plainWords,
+	referralNote,
+	rewriteRequest,
+} from "./health-guard.ts";
+import { toolsFor } from "./health-tools.ts";
 import { systemPrompt } from "./prompt.ts";
-import { loadCoachData, runTool, TOOL_SPECS, TOOLS } from "./tools.ts";
+import { loadCoachData, runTool } from "./tools.ts";
 
 const DAY = 86_400_000;
 /** Tool rounds per user message; the last round has no tools, which forces an answer. */
@@ -254,6 +261,28 @@ export async function sendMessage(input: {
 
 	// 2. Context and history.
 	const data = loadCoachData(now);
+	const tools = toolsFor(data);
+	const specs = Object.values(tools).map((t) => t.spec);
+	// Health & energy: the fixed referral note for persistent low energy or mood, once per
+	// conversation, before the model says anything (research 05 §6.4).
+	const referral = data.health ? referralNote(data.health.flags) : null;
+	if (
+		referral &&
+		!db
+			.select({ id: coachMessages.id })
+			.from(coachMessages)
+			.where(
+				mineAnd(
+					coachMessages,
+					eq(coachMessages.conversationId, conversationId),
+					eq(coachMessages.content, referral),
+				),
+			)
+			.get()
+	)
+		created.push(
+			toDto(store(conversationId, { role: "assistant", content: referral })),
+		);
 	const history = db
 		.select()
 		.from(coachMessages)
@@ -306,13 +335,20 @@ export async function sendMessage(input: {
 				task: "coach_chat",
 				model: models().chat,
 				messages,
-				tools: last ? undefined : TOOL_SPECS,
+				tools: last ? undefined : specs,
 			},
 			transport,
 		);
 		const calls = (res.message.tool_calls ?? []).slice(0, MAX_CALLS_PER_ROUND);
 		if (calls.length === 0 || last) {
-			const answer = (res.message.content ?? "").trim() || emptyAnswerMessage();
+			let answer = (res.message.content ?? "").trim() || emptyAnswerMessage();
+			if (data.health)
+				answer = await healthVoice(
+					answer,
+					data.health.profile.detailed,
+					[...messages, { role: "assistant", content: answer }],
+					transport,
+				);
 			const ungrounded = ungroundedNumbers(answer, sources);
 			created.push(
 				toDto(
@@ -341,10 +377,12 @@ export async function sendMessage(input: {
 			tool_calls: calls,
 		});
 		for (const c of calls) {
-			const result = runTool(c.function.name, c.function.arguments, {
-				data,
-				conversationId,
-			});
+			const result = runTool(
+				c.function.name,
+				c.function.arguments,
+				{ data, conversationId },
+				tools,
+			);
 			const json = JSON.stringify(result);
 			sources.push(json);
 			const row = store(conversationId, {
@@ -354,11 +392,43 @@ export async function sendMessage(input: {
 				toolName: c.function.name,
 				toolResult: result,
 			});
-			if (TOOLS[c.function.name]?.write) created.push(toDto(row));
+			if (tools[c.function.name]?.write) created.push(toDto(row));
 			messages.push({ role: "tool", tool_call_id: c.id, content: json });
 		}
 	}
 	return { conversationId, messages: created, blocked: false };
+}
+
+/**
+ * The Health & energy voice check on a final answer: one rewrite when it uses jargon or
+ * pressure phrases, then plain-word substitution if the rewrite still slips.
+ */
+async function healthVoice(
+	answer: string,
+	detailed: boolean,
+	messages: ChatMessage[],
+	transport: ChatFn,
+): Promise<string> {
+	const hits = healthHits(answer, detailed);
+	if (hits.length === 0) return answer;
+	try {
+		const res = await chat(
+			{
+				task: "coach_chat",
+				model: models().chat,
+				messages: [
+					...messages,
+					{ role: "user", content: rewriteRequest(hits) },
+				],
+			},
+			transport,
+		);
+		const again = (res.message.content ?? "").trim();
+		if (again && healthHits(again, detailed).length === 0) return again;
+		return plainWords(again || answer, detailed);
+	} catch {
+		return plainWords(answer, detailed);
+	}
 }
 
 /** Drafts created in a conversation (for draft cards). */

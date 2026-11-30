@@ -2,11 +2,13 @@
 // keys). Placeholders: {name}; plurals: {n|one|other} where "#" is the number.
 import type { Messages } from "./index.ts";
 import { account } from "./sv-account.ts";
+import { health } from "./sv-health.ts";
 import { run } from "./sv-run.ts";
 
 export const sv: Messages = {
 	run,
 	account,
+	health,
 	common: {
 		errorTitle: "Något gick fel",
 		backToToday: "Tillbaka till I dag",
@@ -393,6 +395,7 @@ export const sv: Messages = {
 		machine: "Maskin",
 		cable: "Kabel",
 		bodyweight: "Kroppsvikt",
+		band: "Gummiband",
 		other: "Annat",
 	},
 	muscleGroup: {
@@ -471,6 +474,12 @@ export const sv: Messages = {
 			move_run: "Flytta ett löppass",
 			run_goal: "Löpmål",
 			run_type: "Ändra ett löppass",
+			health_swap: "Byt en övning",
+			health_move: "Flytta ett pass",
+			health_short: "Kör 10-minutersversionen",
+			health_modality: "Byt aktivitet",
+			health_equipment: "Uppdatera din utrustning",
+			health_schedule: "Dagar och minuter",
 		},
 		changes: "Det här ändras",
 		to: "till",
@@ -491,6 +500,10 @@ export const sv: Messages = {
 			day: "Dag",
 			type: "Löppass",
 			minutes: "Minuter",
+			activity: "Aktivitet",
+			equipment: "Utrustning",
+			trainingDays: "Träningsdagar",
+			gymDays: "Gymdagar",
 		},
 		violations: "Stoppad eftersom",
 		warnings: "Bra att veta",

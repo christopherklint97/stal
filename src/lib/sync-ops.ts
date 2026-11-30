@@ -3,6 +3,7 @@
 // on the phone, so a retried op is harmless; `updatedAt` (phone clock) decides
 // last-writer-wins; deletes are upserts with `deletedAt` set.
 import { z } from "zod";
+import { EFFORTS } from "#/engine/health/profile.ts";
 
 // zod probes `new Function` for compiled validators when a schema is built. The page's CSP has
 // no 'unsafe-eval', so in the browser that probe is a CSP violation on every load. This is the
@@ -47,6 +48,8 @@ export const sessionRow = z.object({
 		)
 		.nullable()
 		.optional(),
+	// Health & energy (research 05): the week-queue item, `<week start>:<item id>`.
+	planItem: text(40).nullable().optional(),
 	updatedAt: ms,
 	deletedAt: ms.nullable(),
 });
@@ -67,6 +70,9 @@ export const entryRow = z.object({
 	targetLoadKg: kg.nullable(),
 	progression: text(16).nullable().optional(),
 	targetReason: text(200).nullable().optional(),
+	// Health & energy: ladder slot and the per-exercise effort chip.
+	slot: text(24).nullable().optional(),
+	effort: z.enum(EFFORTS).nullable().optional(),
 	updatedAt: ms,
 	deletedAt: ms.nullable(),
 });
@@ -87,6 +93,10 @@ export const setRow = z.object({
 	targetReps: z.number().int().min(0).max(1000).nullable(),
 	targetWeightKg: kg.nullable(),
 	targetRir: z.number().min(0).max(10).nullable(),
+	// Health & energy: band used, and seconds for holds and carries.
+	band: text(24).nullable().optional(),
+	seconds: z.number().int().min(0).max(36_000).nullable().optional(),
+	targetSeconds: z.number().int().min(0).max(36_000).nullable().optional(),
 	updatedAt: ms,
 	deletedAt: ms.nullable(),
 });

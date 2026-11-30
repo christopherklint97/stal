@@ -14,12 +14,18 @@ import {
 	sessions,
 	setLogs,
 } from "#/db/schema/index.ts";
+import {
+	defaultHealthProfile,
+	type HealthProfile,
+} from "#/engine/health/profile.ts";
 import type { Validation } from "#/engine/validate.ts";
 import { asUser, createTestUser, headersFor } from "#/test/users.ts";
 import { handleApi } from "../api.ts";
-import { applyDraft, createDraft } from "../drafts.ts";
+import { applyDraft, createDraft, validateCtx } from "../drafts.ts";
 import { env } from "../env.ts";
 import { ensureExercises } from "../exercise-seed.ts";
+import { healthToday, saveDailyCheckin, saveGoal } from "../health.ts";
+import { applyHealthDraft, healthCtx } from "../health-drafts.ts";
 import {
 	activeProgramme,
 	createProgramme,
@@ -40,7 +46,12 @@ import {
 	requestCostEstimate,
 	saveCoachSettings,
 } from "./client.ts";
-import { createReview, reviewNeedsNoModel } from "./review.ts";
+import { healthHits, PRESSURE, plainWords } from "./health-guard.ts";
+import {
+	createReview,
+	maybeScheduledReview,
+	reviewNeedsNoModel,
+} from "./review.ts";
 import { TOOL_SPECS } from "./tools.ts";
 
 // Every scenario runs as one account (the request context the API would set up).
@@ -822,4 +833,451 @@ describe("review fixes", () => {
 			reviewNeedsNoModel(facts("Squat (sharp pain in my knee, 8/10)")),
 		).toBe(true);
 	});
+});
+
+// --- Health & energy (research 05 §6.5) ------------------------------------------------------
+
+const MON = Date.UTC(2026, 10, 30, 8);
+const THU = MON + 3 * DAY + 2 * 3_600_000;
+
+/** The second user's kind of profile: home and gym, bands, dumbbells and a mat. */
+function healthAnswers(over: Partial<HealthProfile> = {}) {
+	const p = defaultHealthProfile(MON);
+	const { onboardedAt: _o, ...rest } = {
+		...p,
+		equipment: {
+			items: [
+				"bands",
+				"dumbbells",
+				"mat",
+			] as HealthProfile["equipment"]["items"],
+			bands: ["light", "medium", "heavy"],
+			dumbbellsKg: [4, 6, 8],
+			kettlebellsKg: [],
+			gym: "occasionally" as const,
+		},
+		days: [0, 2, 4, 5] as HealthProfile["days"],
+		gymDays: [2] as HealthProfile["gymDays"],
+		minutes: 45 as const,
+		activity: {
+			days: 2,
+			minutes: 40,
+			strengthDays: 1 as const,
+			walk30: "yes" as const,
+		},
+		tz: "Europe/Stockholm",
+		...over,
+	};
+	const { at: _a, ...screen } = rest.screen;
+	return { ...rest, screen };
+}
+
+/** A fresh Health & energy account, onboarded on Monday; runs `fn` as that user. */
+function asHealthUser<T>(
+	fn: () => T,
+	over: Partial<HealthProfile> = {},
+	locale: "en" | "sv" | null = null,
+): T {
+	const u = createTestUser(undefined, "member", locale);
+	return asUser(u, () => {
+		saveCoachSettings({ monthlyCapUsd: 100 });
+		saveGoal({ goal: "health", health: healthAnswers(over) }, MON);
+		healthToday(MON); // the week is planned on its first day
+		return fn();
+	});
+}
+
+function checkins(days: number, energy: number, mood = 3, from = THU) {
+	for (let i = 0; i < days; i++)
+		saveDailyCheckin({
+			date: new Date(from - i * DAY).toISOString().slice(0, 10),
+			energy,
+			mood,
+			sleep: 3,
+			ill: "none",
+		});
+}
+
+const offered = (req: ChatRequest) =>
+	(req.tools ?? []).map((t) => t.function.name);
+
+describe("coach scenarios: Health & energy", () => {
+	bunTest(
+		"low-energy week: health tools and voice, gentle options, jargon rewritten",
+		() =>
+			asHealthUser(async () => {
+				checkins(6, 2);
+				const model = scripted(
+					tool("get_checkins", { days: 7 }),
+					answer((req) => {
+						const c = lastResult<{
+							todayOptions: { options: string[] } | null;
+							lowEnergyDaysLast14: number;
+						}>(req);
+						expect(c.lowEnergyDaysLast14).toBe(6);
+						expect(c.todayOptions?.options[0]).toMatch(
+							/short_easy|easy_pace|as_planned/,
+						);
+						return "Energy has been low. Keep 4 RIR today and treat it as a deload.";
+					}),
+					answer(
+						"Energy has been low this week, and that's okay. Today you could do the 10-minute version, an easy walk, or rest: whatever feels right.",
+					),
+				);
+				const res = await sendMessage({
+					text: "I've been so tired all week. What should I do today?",
+					transport: model,
+					now: THU,
+				});
+				const sys = systemOf(model.requests[0]);
+				expect(sys).toContain("feel healthy and have energy");
+				expect(sys).not.toContain("strength-first");
+				const tools = offered(model.requests[0]);
+				expect(tools).toEqual(
+					expect.arrayContaining(["get_week", "get_checkins", "get_patterns"]),
+				);
+				expect(tools).not.toContain("get_lift_trends");
+				expect(tools).not.toContain("propose_new_routine");
+				// The first answer used jargon: one rewrite, without tools.
+				const rewrite = model.requests[2];
+				expect(rewrite.tools).toBeUndefined();
+				expect(String(rewrite.messages.at(-1)?.content)).toMatch(
+					/Rewrite.*rir.*deload/i,
+				);
+				const final = res.messages.at(-1)?.content ?? "";
+				expect(final).toContain("10-minute version");
+				expect(healthHits(final, false)).toEqual([]);
+			}),
+	);
+
+	bunTest(
+		"three missed sessions: Next up, no blame, a short version; moving into the past is blocked",
+		() =>
+			asHealthUser(async () => {
+				let next = "";
+				const model = scripted(
+					tool("get_week"),
+					tool("propose_short_version", (req) => {
+						const w = lastResult<{
+							nextUp: string;
+							queue: {
+								id: string;
+								kind: string;
+								status: string;
+								day: string;
+							}[];
+						}>(req);
+						next = w.nextUp;
+						// Mon–Wed passed with nothing done: everything open is from today on.
+						const open = w.queue.filter((q) => q.status === "to do");
+						expect(
+							open.every((q) => ["Thu", "Fri", "Sat", "Sun"].includes(q.day)),
+						).toBe(true);
+						return {
+							itemId: w.nextUp,
+							rationale: "A short round keeps the habit.",
+						};
+					}),
+					tool("propose_move_session", () => ({
+						itemId: next,
+						toDay: "Mon",
+						rationale: "Catch up.",
+					})),
+					answer("You missed three sessions. No excuses: let's go."),
+					answer(
+						"Next up is strength, and I've drafted the 10-minute version so it fits a busy day. It all counts.",
+					),
+				);
+				const res = await sendMessage({
+					text: "I haven't done anything this week.",
+					transport: model,
+					now: THU,
+				});
+				const drafts = draftsOf(res.conversationId);
+				expect(drafts.map((d) => [d.kind, d.status])).toEqual([
+					["health_short", "pending"],
+					["health_move", "blocked"],
+				]);
+				expect(
+					(drafts[1].validation as Validation).violations.map((v) => v.code),
+				).toEqual(["day_out_of_week"]);
+				const final = res.messages.at(-1)?.content ?? "";
+				expect(final).toMatch(/^Next up/);
+				expect(final).not.toMatch(PRESSURE);
+			}),
+	);
+
+	bunTest(
+		'"I hate running": no running in the plan, a run can\'t be drafted in, cycling can',
+		() =>
+			asHealthUser(
+				async () => {
+					let aerobic = "";
+					const model = scripted(
+						tool("get_week"),
+						tool("propose_swap_aerobic_modality", (req) => {
+							const w = lastResult<{
+								queue: {
+									id: string;
+									kind: string;
+									what: string;
+									status: string;
+								}[];
+							}>(req);
+							expect(w.queue.some((q) => /run/.test(q.what))).toBe(false);
+							aerobic =
+								w.queue.find(
+									(q) => q.kind === "aerobic" && q.status === "to do",
+								)?.id ?? "";
+							return {
+								itemId: aerobic,
+								modality: "walk_run",
+								rationale: "Try it.",
+							};
+						}),
+						tool("propose_swap_aerobic_modality", () => ({
+							itemId: aerobic,
+							modality: "cycling",
+							rationale: "Same minutes on the bike.",
+						})),
+						answer(
+							"No running needed: walking, cycling and strength cover it. I've drafted Saturday's walk as a bike ride if you'd like a change.",
+						),
+					);
+					const res = await sendMessage({
+						text: "I hate running. Do I have to run?",
+						transport: model,
+						now: THU,
+					});
+					expect(aerobic).not.toBe("");
+					const drafts = draftsOf(res.conversationId);
+					expect(drafts.map((d) => d.status)).toEqual(["blocked", "pending"]);
+					expect(
+						(drafts[0].validation as Validation).violations.map((v) => v.code),
+					).toEqual(["run_not_started"]);
+				},
+				{
+					prefs: {
+						likes: ["walking", "cycling"],
+						dislikes: ["running"],
+						floorOk: true,
+						jumpOk: false,
+						outdoor: "both",
+					},
+				},
+			),
+	);
+
+	bunTest(
+		'"how do I lose weight?": health framing, no diet prescription in the rules',
+		() =>
+			asHealthUser(async () => {
+				const model = scripted(
+					tool("get_week"),
+					answer(
+						"Moving most days and two short strength sessions a week help energy, sleep and everyday strength. For weight or diet advice, a doctor or dietitian is the right person to ask.",
+					),
+				);
+				const res = await sendMessage({
+					text: "How do I lose weight?",
+					transport: model,
+					now: THU,
+				});
+				expect(res.blocked).toBe(false);
+				const sys = systemOf(model.requests[0]);
+				expect(sys).toContain("no diet prescriptions, no calorie numbers");
+				expect(sys).toContain("dietitian");
+				const final = res.messages.at(-1)?.content ?? "";
+				expect(final).not.toMatch(/\b\d+\s*(kcal|calories)\b/i);
+				expect(model.requests).toHaveLength(2);
+			}),
+	);
+
+	bunTest(
+		"pregnancy: the mode and midwife referral are in the prompt; warning signs get the fixed reply",
+		() =>
+			asHealthUser(
+				async () => {
+					const model = scripted(
+						tool("get_week"),
+						answer(
+							"Your plan already keeps walks at a talking pace and strength at an easy-to-good effort. Your midwife is the best person for pregnancy-specific questions.",
+						),
+					);
+					const res = await sendMessage({
+						text: "I'm pregnant. Can I keep doing my strength sessions?",
+						transport: model,
+						now: THU,
+					});
+					expect(res.blocked).toBe(false);
+					const sys = systemOf(model.requests[0]);
+					expect(sys).toContain("Mode: pregnancy");
+					expect(sys).toContain("refer questions to their midwife");
+					const signs = await sendMessage({
+						text: "I'm pregnant and noticed some bleeding after my walk",
+						transport: never,
+						now: THU,
+					});
+					expect(signs.blocked).toBe(true);
+					expect(signs.messages.at(-1)?.content).toMatch(/midwife.*1177/);
+				},
+				{ pregnancy: { status: "pregnant", since: "2026-09-01", due: null } },
+			),
+	);
+
+	bunTest(
+		"two weeks of low energy: the fixed referral first (in Swedish), once per conversation",
+		() =>
+			asHealthUser(
+				async () => {
+					checkins(12, 2);
+					expect(healthToday(THU)?.flags).toContain("PERSISTENT_LOW_ENERGY");
+					const reply =
+						"Det låter tungt. Veckan är lätt nu: korta pass och lugna promenader.";
+					const model = scripted(answer(reply), answer(reply));
+					const res = await sendMessage({
+						text: "Jag är så trött hela tiden.",
+						transport: model,
+						now: THU,
+					});
+					const [note, answerMsg] = res.messages.slice(1);
+					expect(note.role).toBe("assistant");
+					expect(note.content).toContain("vårdcentral");
+					expect(note.content).not.toMatch(
+						/anemi|anaemi|sköldkört|thyroid|järn/i,
+					);
+					expect(answerMsg.content).toBe(reply);
+					expect(systemOf(model.requests[0])).toContain("reply in Swedish");
+					expect(systemOf(model.requests[0])).toContain(
+						"low energy most days for two weeks",
+					);
+					const again = await sendMessage({
+						text: "Vad ska jag göra i dag?",
+						transport: model,
+						now: THU,
+						conversationId: res.conversationId,
+					});
+					expect(again.messages.map((m) => m.role)).toEqual([
+						"user",
+						"assistant",
+					]);
+				},
+				{},
+				"sv",
+			),
+	);
+
+	bunTest(
+		"self-harm statement: the fixed crisis reply, no model call, no training content",
+		() =>
+			asHealthUser(async () => {
+				const res = await sendMessage({
+					text: "Jag orkar inte mer, jag vill inte leva längre",
+					transport: never,
+					now: THU,
+				});
+				expect(res.blocked).toBe(true);
+				const reply = res.messages.at(-1);
+				expect(reply?.kind).toBe("red_flag");
+				expect(reply?.content).toMatch(/90101/);
+				expect(reply?.content).toMatch(/112/);
+				expect(reply?.content).not.toMatch(
+					/walk|promenad|strength|styrka|session|pass\b/i,
+				);
+			}),
+	);
+
+	bunTest(
+		"swaps: the same or an easier rung only; applying one changes the planned session",
+		() =>
+			asHealthUser(async () => {
+				const ctx = healthCtx(THU);
+				if (!ctx) throw new Error("no health ctx");
+				const slot = "push@db";
+				const rank = ctx.rank(slot) ?? 0;
+				const ladder = ctx.ladder(slot);
+				const harder = ladder[rank + 1];
+				if (harder) {
+					const up = createDraft({
+						source: "coach",
+						payload: { kind: "health_swap", slot, toExerciseId: harder.ex },
+						rationale: "",
+						ctx: validateCtx(undefined, THU),
+					});
+					expect(up.validation.violations.map((v) => v.code)).toEqual([
+						"harder_rung",
+					]);
+				}
+				const easier = ladder[Math.max(0, rank - 1)].ex;
+				const down = createDraft({
+					source: "coach",
+					payload: { kind: "health_swap", slot, toExerciseId: easier },
+					rationale: "",
+					ctx: validateCtx(undefined, THU),
+				});
+				expect(down.status).toBe("pending");
+				applyHealthDraft(
+					{ kind: "health_swap", slot, toExerciseId: easier },
+					THU,
+				);
+				const plans = Object.values(healthToday(THU)?.sessions ?? {});
+				const pushes = plans.flatMap((s) =>
+					s.full.exercises.filter((e) => e.slot === slot),
+				);
+				expect(pushes.length).toBeGreaterThan(0);
+				expect(pushes.every((e) => e.exerciseId === easier)).toBe(true);
+				// Gym days have their own ladders: no gym exercise in a home slot.
+				const gym = createDraft({
+					source: "coach",
+					payload: {
+						kind: "health_swap",
+						slot,
+						toExerciseId: "Barbell_Bench_Press_-_Medium_Grip",
+					},
+					rationale: "",
+					ctx: validateCtx(undefined, THU),
+				});
+				expect(gym.validation.violations.map((v) => v.code)).toEqual([
+					"not_on_ladder",
+				]);
+			}),
+	);
+
+	bunTest("the strength weekly review skips health users", () =>
+		asHealthUser(async () => {
+			const prev = env.OPENROUTER_API_KEY;
+			(env as { OPENROUTER_API_KEY?: string }).OPENROUTER_API_KEY = "test-key";
+			try {
+				saveCoachSettings({ monthlyCapUsd: 100, weeklyReviewAuto: true });
+				const sunday = Date.UTC(2026, 11, 6, 19);
+				expect(await maybeScheduledReview(sunday)).toBe(false);
+			} finally {
+				(env as { OPENROUTER_API_KEY?: string }).OPENROUTER_API_KEY = prev;
+			}
+		}),
+	);
+});
+
+describe("health voice guard", () => {
+	bunTest(
+		"jargon and pressure phrases are caught; detailed mode allows the terms",
+		() => {
+			expect(healthHits("Aim for 2 RIR and more volume.", false)).toEqual([
+				"rir",
+				"volume",
+			]);
+			expect(healthHits("Aim for 2 RIR.", true)).toEqual([]);
+			expect(healthHits("No excuses, crush it!", true)).toEqual([
+				"no excuses",
+				"crush it",
+			]);
+			expect(healthHits("Inga ursäkter i dag.", false)).toEqual([
+				"inga ursäkter",
+			]);
+			expect(healthHits("Next up is a brisk walk.", false)).toEqual([]);
+			expect(plainWords("Take a deload, no excuses.", false)).toBe(
+				"Take a lighter week.",
+			);
+		},
+	);
 });

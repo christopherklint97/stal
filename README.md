@@ -38,6 +38,28 @@ behind a Cloudflare tunnel, and speaks English and Swedish.
 - **One week for lifting and running:** lifts come first on a shared day, no long or hard run in
   the 24 hours before heavy legs, warnings when a move clashes, runner-strength exercises added
   to the lifting plan and counted in its volume, running minutes shown next to leg sets.
+- **Two goals:** *Strength first* (everything above) or *Health & energy*, chosen at
+  onboarding and changeable in Settings. Health & energy plans a week from WHO/FoHM guidelines:
+  150 movement minutes (vigorous counts double) built up gradually from where you start, two
+  full-body strength sessions and two short mobility sessions. Onboarding asks about
+  equipment (bands, dumbbells, kettlebell, mat, gym days), days and minutes, preferences, and an
+  optional PAR-Q+-style health screen: chest pain or fainting means no plan until a doctor has
+  been seen, other yeses without clearance give a light plan, and joint problems keep that area
+  on its easiest exercises. Pregnancy and the first weeks after birth get conservative defaults.
+  - **The week is a queue, not a calendar:** "Next up" is the next open item; missed sessions
+    reshuffle into the days left (shorter first, then dropped) instead of piling up. Every
+    strength session has a 10-minute version (four exercises, two rounds).
+  - **Progression ladders** per movement pattern and equipment (body weight, bands, dumbbells,
+    gym), with Stål's own entries for the gaps (band rows, chair and wall variations, carries).
+    Reps rise within 8–15, then the next band, a heavier dumbbell or a harder variation; holds
+    add 5 seconds. One effort chip per exercise (Easy / Good / Hard / Couldn't finish) drives
+    it. Sets log as reps, band × reps, kg × reps or seconds.
+  - **Daily check-in** (energy, mood, sleep, feeling ill): a low day offers gentler options and
+    never adds; ten low days in two weeks shows a fixed note to talk to a doctor or vårdcentral
+    and keeps the week light. Walks and other activities are logged by hand.
+  - **Plain words:** no RIR, volume or record pop-ups unless you turn on training terms. The
+    coach has its own rules for this goal (no weight or diet talk, no pressure, referrals as
+    fixed text) and can only propose easier swaps, moves, the short version or schedule changes.
 - **Runs in, workouts out:** FIT upload (several files or a zip), manual entry, or Garmin's
   official Personal API (optional, pull-only, the owner account only). Each planned run downloads as a structured FIT
   workout for the watch (copy it to `GARMIN/NewFiles` over USB).
@@ -84,6 +106,7 @@ SHOTS_SCRIPT=scripts/shots-multiuser.ts COACH_FIXTURES=1 ./scripts/shots.sh <out
 SHOTS_SCRIPT=scripts/shots-engine.ts COACH_FIXTURES=1 ./scripts/shots.sh <out-dir>  # engine and coach
 GARMIN_API_KEY=shots-fake-key GARMIN_API_BASE_URL=http://127.0.0.1:3298 \
   SHOTS_SCRIPT=scripts/shots-run.ts COACH_FIXTURES=1 ./scripts/shots.sh <out-dir>  # running
+SHOTS_SCRIPT=scripts/shots-health.ts COACH_FIXTURES=1 ./scripts/shots.sh <out-dir>  # Health & energy, EN + SV
 ```
 
 The running screenshots use synthetic FIT files and a local fake of the Garmin API on port 3298;
@@ -127,9 +150,10 @@ Only the owner account gets Garmin sync (see below).
   rather than refused. At most two password checks run at once (scrypt takes 32 MiB each); more
   get an immediate 429. A tripped limit is logged once with the address and username. The client
   address is `CF-Connecting-IP` only when the connection comes from loopback (the Cloudflare
-  tunnel); otherwise the TCP peer, and without one sign-in is refused (503). The counters are in
-  memory: a restart clears them. Changing the password in Settings has its own limit (5 wrong
-  current passwords per 15 minutes).
+  tunnel); otherwise the TCP peer, and without one sign-in is refused (503). IPv6 addresses
+  are limited and remembered per /64. The counters are in memory: a restart clears them.
+  Changing the password in Settings has its own limit (5 wrong current passwords per 15
+  minutes).
 - **Default deny:** everything needs a session except the sign-in page, `GET /api/health` and
   static build files (JavaScript, CSS, icons; they contain no data). Pages redirect to the
   sign-in page, API calls get 401.

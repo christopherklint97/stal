@@ -1,8 +1,11 @@
 // The workout being logged, as pure state transitions. Each returns the new state and the rows
 // that changed; the caller writes those to the outbox first (src/lib/app-store.ts).
 
+import type { SetMode } from "#/components/workout/set-row.tsx";
 import type { Phase } from "#/engine/comeback.ts";
 import { e1rmOfSet, round1 } from "#/engine/e1rm.ts";
+import type { SessionPlan } from "#/engine/health/session.ts";
+import { nextUp } from "#/engine/health/week.ts";
 import { LOWER_BODY } from "#/engine/muscles.ts";
 import {
 	type LiftState,
@@ -286,6 +289,87 @@ export function startSession(
 	};
 }
 
+/**
+ * Start a Health & energy session from a ready-made plan (src/engine/health/session.ts): the
+ * targets are already worked out, so nothing is prescribed here. Timed exercises get seconds,
+ * band exercises the planned band, circuits one set per round.
+ */
+export function startPlanned(
+	ctx: Pick<Ctx, "now" | "tz">,
+	from: {
+		plan: SessionPlan;
+		title: string;
+		planItem: string;
+		checkin?: Checkin | null;
+	},
+): Step {
+	const session: SessionRow = {
+		id: uuidv7(ctx.now),
+		routineId: null,
+		programmeId: null,
+		title: from.title,
+		startedAt: ctx.now,
+		endedAt: null,
+		tz: ctx.tz,
+		notes: "",
+		sessionRpe: null,
+		readinessSleep: from.checkin?.sleep ?? null,
+		readinessSoreness: from.checkin?.soreness ?? null,
+		readinessStress: from.checkin?.stress ?? null,
+		muscleFeedback: null,
+		planItem: from.planItem,
+		updatedAt: ctx.now,
+		deletedAt: null,
+	};
+	const entries: EntryRow[] = [];
+	const sets: SetRow[] = [];
+	const circuit = from.plan.format === "circuit";
+	for (const [i, e] of from.plan.exercises.entries()) {
+		const entry: EntryRow = {
+			...newEntry(
+				session.id,
+				e.exerciseId,
+				i,
+				{
+					sets: e.sets,
+					repMin: e.timed ? null : e.repMin,
+					repMax: e.timed ? null : e.repMax,
+					targetRir: e.targetRir,
+					targetLoadKg: e.loadKg,
+					restSeconds: e.restS,
+					supersetGroup: circuit ? "c" : e.supersetGroup,
+				} as Partial<RoutineExerciseDto>,
+				ctx.now,
+			),
+			progression: "health",
+			targetReason: e.reason,
+			slot: e.slot,
+			effort: null,
+		};
+		entries.push(entry);
+		for (let j = 0; j < e.sets; j++)
+			sets.push({
+				...newSet(
+					entry,
+					j,
+					{ weightKg: e.loadKg, reps: e.timed ? null : e.target },
+					ctx.now,
+				),
+				band: e.band,
+				seconds: null,
+				targetSeconds: e.timed ? e.target : null,
+			});
+	}
+	return {
+		state: { session, entries, sets },
+		changes: [
+			{ kind: "session", row: session },
+			...entries.map((row) => ({ kind: "entry" as const, row })),
+			...sets.map((row) => ({ kind: "set" as const, row })),
+		],
+	};
+}
+
 export const setsOf = (s: ActiveSession, entryId: string) =>
 	s.sets
 		.filter((x) => x.sessionExerciseId === entryId)
@@ -349,7 +433,18 @@ export function addSet(s: ActiveSession, entryId: string, now: number): Step {
 		reps: last?.reps ?? last?.targetReps ?? entry.targetRepMax,
 	};
 	const position = existing.reduce((m, x) => Math.max(m, x.position + 1), 0);
-	const row = newSet(entry, position, ghost, now);
+	const row: SetRow = {
+		...newSet(entry, position, ghost, now),
+		// Health & energy rows carry their band and timing over to the extra set.
+		...(last?.band != null ? { band: last.band } : {}),
+		...(last?.targetSeconds != null || last?.seconds != null
+			? {
+					reps: null,
+					targetReps: null,
+					targetSeconds: last.seconds ?? last.targetSeconds ?? null,
+				}
+			: {}),
+	};
 	return {
 		state: { ...s, sets: [...s.sets, row] },
 		changes: [{ kind: "set", row }],
@@ -391,7 +486,17 @@ export function updateSet(
 	s: ActiveSession,
 	setId: string,
 	patch: Partial<
-		Pick<SetRow, "weightKg" | "reps" | "rpe" | "rir" | "setType" | "notes">
+		Pick<
+			SetRow,
+			| "weightKg"
+			| "reps"
+			| "rpe"
+			| "rir"
+			| "setType"
+			| "notes"
+			| "band"
+			| "seconds"
+		>
 	>,
 	now: number,
 ): Step {
@@ -418,12 +523,17 @@ export function toggleComplete(
 		};
 	}
 	const weightKg = cur.weightKg ?? cur.targetWeightKg;
-	const reps = cur.reps ?? cur.targetReps;
-	if (reps == null) return { state: s, changes: [], completed: false };
+	// Holds and carries are timed: seconds instead of reps.
+	const timed = cur.targetSeconds != null || cur.seconds != null;
+	const reps = timed ? cur.reps : (cur.reps ?? cur.targetReps);
+	const seconds = timed ? (cur.seconds ?? cur.targetSeconds ?? null) : null;
+	if (reps == null && seconds == null)
+		return { state: s, changes: [], completed: false };
 	const row = {
 		...cur,
 		weightKg: weightKg ?? 0,
-		reps,
+		reps: reps ?? null,
+		...(timed ? { seconds } : {}),
 		completedAt: now,
 		updatedAt: now,
 	};
@@ -537,7 +647,7 @@ export function swapExercise(
 export function updateEntry(
 	s: ActiveSession,
 	entryId: string,
-	patch: Partial<Pick<EntryRow, "notes" | "restSeconds">>,
+	patch: Partial<Pick<EntryRow, "notes" | "restSeconds" | "effort">>,
 	now: number,
 ): Step {
 	const cur = s.entries.find((e) => e.id === entryId);
@@ -638,6 +748,35 @@ export function prsFor(
  * Fold a finished session into the cached bootstrap, so the next session's ghost values,
  * load suggestions and PRs are right even before the phone is back online.
  */
+/**
+ * A finished Health & energy session ticks its week-queue item off locally (offline too); the
+ * next bootstrap brings the server's view, which also reshuffles.
+ */
+function foldHealth(
+	health: Bootstrap["health"],
+	s: ActiveSession,
+	any: boolean,
+): Bootstrap["health"] {
+	const [week, itemId] = (s.session.planItem ?? "").split(":");
+	if (!health || !any || week !== health.weekStart || !itemId) return health;
+	const item = health.queue.find((q) => q.id === itemId);
+	if (!item || item.done) return health;
+	const queue = health.queue.map((q) =>
+		q.id === itemId ? { ...q, done: true } : q,
+	);
+	const done = new Set(queue.filter((q) => q.done).map((q) => q.id));
+	return {
+		...health,
+		queue,
+		nextUp: nextUp(queue, done, item.kind === "strength")?.id ?? null,
+		progress: {
+			...health.progress,
+			strength: health.progress.strength + (item.kind === "strength" ? 1 : 0),
+			mobility: health.progress.mobility + (item.kind === "mobility" ? 1 : 0),
+		},
+	};
+}
+
 export function foldSession(boot: Bootstrap, s: ActiveSession): Bootstrap {
 	if (s.session.deletedAt != null) return boot;
 	const done = s.sets.filter((x) => x.completedAt != null);
@@ -719,6 +858,7 @@ export function foldSession(boot: Bootstrap, s: ActiveSession): Bootstrap {
 	};
 	return {
 		...boot,
+		health: foldHealth(boot.health, s, done.length > 0),
 		lastPerformance,
 		recentE1rms,
 		bests,
@@ -727,4 +867,21 @@ export function foldSession(boot: Bootstrap, s: ActiveSession): Bootstrap {
 		programme,
 		activeSession: null,
 	};
+}
+
+/**
+ * How an entry's sets are logged, from its sets and the exercise's load type. The library only
+ * reports band and bodyweight load types to someone with the Health & energy plan or bands.
+ */
+export function setModeOf(
+	sets: SetRow[],
+	exercise: ExerciseSummary | undefined,
+	health: boolean,
+): SetMode {
+	if (sets.some((s) => s.targetSeconds != null || s.seconds != null))
+		return "time";
+	if (exercise?.loadType === "band" || sets.some((s) => s.band != null))
+		return "band";
+	if (health && exercise?.loadType === "bodyweight") return "reps";
+	return "kg";
 }

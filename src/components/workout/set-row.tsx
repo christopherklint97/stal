@@ -1,13 +1,35 @@
 import { Check } from "lucide-react";
+import type { ReactNode } from "react";
 import { format, useT } from "#/i18n/index.ts";
 import type { SetRow } from "#/lib/sync-ops.ts";
 import { cn } from "#/lib/utils.ts";
 import { NumInput } from "./num-input.tsx";
 
+/**
+ * How a set is logged: kg × reps (loaded), reps only (body weight), band × reps, or seconds
+ * (holds and carries). Health & energy entries use all four; strength entries use "kg".
+ */
+export type SetMode = "kg" | "reps" | "band" | "time";
+
+export type SetPatch = Partial<
+	Pick<SetRow, "weightKg" | "reps" | "band" | "seconds">
+>;
+
+/** Grid columns per mode: number · inputs · done. */
+export const SET_GRID: Record<SetMode, string> = {
+	kg: "grid-cols-[2.75rem_1fr_auto_1fr_3.25rem]",
+	band: "grid-cols-[2.75rem_1fr_auto_1fr_3.25rem]",
+	reps: "grid-cols-[2.75rem_1fr_3.25rem]",
+	time: "grid-cols-[2.75rem_1fr_3.25rem]",
+};
+
 export function SetRowView({
 	set,
 	index,
 	last,
+	mode = "kg",
+	bands = [],
+	plain = false,
 	onChange,
 	onToggle,
 	onMenu,
@@ -16,22 +38,90 @@ export function SetRowView({
 	/** 1-based number among working sets (warm-ups show a letter). */
 	index: number;
 	last: string | null;
-	onChange: (patch: Partial<Pick<SetRow, "weightKg" | "reps">>) => void;
+	mode?: SetMode;
+	/** Her bands, light → heavy: the band chip cycles through them. */
+	bands?: string[];
+	/** Plain words: no RIR/RPE under the set number. */
+	plain?: boolean;
+	onChange: (patch: SetPatch) => void;
 	onToggle: () => void;
 	onMenu: () => void;
 }) {
 	const t = useT();
 	const done = set.completedAt != null;
 	const short = t.setTypeShort[set.setType];
-	const effort =
-		set.rir != null
+	const effort = plain
+		? null
+		: set.rir != null
 			? format(t.common.rir, { n: set.rir })
 			: set.rpe != null
 				? format(t.common.rpe, { n: set.rpe })
 				: null;
+	const reps = (
+		<NumInput
+			label={format(t.workout.repsOf, { n: index })}
+			value={set.reps}
+			ghost={set.targetReps}
+			decimals={false}
+			done={done}
+			onChange={(v) => onChange({ reps: v })}
+		/>
+	);
+	let inputs: ReactNode;
+	if (mode === "time")
+		inputs = (
+			<NumInput
+				label={format(t.health.logger.secondsOf, { n: index })}
+				value={set.seconds ?? null}
+				ghost={set.targetSeconds ?? null}
+				decimals={false}
+				done={done}
+				onChange={(v) => onChange({ seconds: v })}
+			/>
+		);
+	else if (mode === "reps") inputs = reps;
+	else if (mode === "band") {
+		const at = set.band ? bands.indexOf(set.band) : -1;
+		const next = bands.length ? bands[(at + 1) % bands.length] : null;
+		inputs = (
+			<>
+				<button
+					type="button"
+					aria-label={format(t.health.logger.bandOf, { n: index })}
+					disabled={!next}
+					onClick={() => next && onChange({ band: next })}
+					className={cn(
+						"h-12 min-w-0 truncate rounded-xl border bg-background px-1 font-semibold text-sm",
+						done && "border-transparent bg-transparent",
+					)}
+				>
+					{bandName(t.health.onboarding.bands, set.band) ?? "–"}
+				</button>
+				<span className="text-muted-foreground" aria-hidden>
+					×
+				</span>
+				{reps}
+			</>
+		);
+	} else
+		inputs = (
+			<>
+				<NumInput
+					label={format(t.workout.weightOf, { n: index })}
+					value={set.weightKg}
+					ghost={set.targetWeightKg}
+					done={done}
+					onChange={(v) => onChange({ weightKg: v })}
+				/>
+				<span className="text-muted-foreground" aria-hidden>
+					×
+				</span>
+				{reps}
+			</>
+		);
 	return (
 		<li className={cn("rounded-xl px-1 py-1", done && "bg-success-soft")}>
-			<div className="grid grid-cols-[2.75rem_1fr_auto_1fr_3.25rem] items-center gap-1.5">
+			<div className={cn("grid items-center gap-1.5", SET_GRID[mode])}>
 				<button
 					type="button"
 					onClick={onMenu}
@@ -50,24 +140,7 @@ export function SetRowView({
 						</span>
 					)}
 				</button>
-				<NumInput
-					label={format(t.workout.weightOf, { n: index })}
-					value={set.weightKg}
-					ghost={set.targetWeightKg}
-					done={done}
-					onChange={(v) => onChange({ weightKg: v })}
-				/>
-				<span className="text-muted-foreground" aria-hidden>
-					×
-				</span>
-				<NumInput
-					label={format(t.workout.repsOf, { n: index })}
-					value={set.reps}
-					ghost={set.targetReps}
-					decimals={false}
-					done={done}
-					onChange={(v) => onChange({ reps: v })}
-				/>
+				{inputs}
 				<button
 					type="button"
 					onClick={onToggle}
@@ -96,4 +169,13 @@ export function SetRowView({
 			)}
 		</li>
 	);
+}
+
+/** A band's display name: the preset names are translated, her own names shown as typed. */
+export function bandName(
+	names: Record<string, string>,
+	band: string | null | undefined,
+): string | null {
+	if (!band) return null;
+	return names[band] ?? band;
 }

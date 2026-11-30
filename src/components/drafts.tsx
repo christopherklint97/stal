@@ -31,6 +31,10 @@ const fieldKey = (f: string) =>
 			"day",
 			"type",
 			"minutes",
+			"activity",
+			"equipment",
+			"trainingDays",
+			"gymDays",
 		] as const
 	).find((k) => k === f);
 

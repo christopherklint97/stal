@@ -11,6 +11,7 @@ import {
 	prsFor,
 	restAfter,
 	setsOf,
+	startPlanned,
 	startSession,
 	swapExercise,
 	toggleComplete,
@@ -364,5 +365,65 @@ describe("workout", () => {
 		expect(done.sets).toHaveLength(1);
 		expect(changes.at(-1)?.kind).toBe("session");
 		expect(changes.filter((c) => c.kind === "set")).toHaveLength(6);
+	});
+
+	test("a planned health session: bands, timed holds and a circuit", () => {
+		const base = {
+			repMin: 8,
+			repMax: 15,
+			uni: false,
+			tempo: null,
+			loadKg: null,
+			targetRir: 2.5,
+			restS: 30,
+			supersetGroup: null,
+			reason: null,
+		};
+		const { state, changes } = startPlanned(ctx(), {
+			title: "Strength A",
+			planItem: "2026-11-30:S-A",
+			plan: {
+				format: "circuit",
+				minutes: 20,
+				rounds: 2,
+				exercises: [
+					{
+						...base,
+						exerciseId: "stal-seated-band-row",
+						slot: "pull@bands",
+						sets: 2,
+						target: 10,
+						timed: false,
+						band: "medium",
+					},
+					{
+						...base,
+						exerciseId: "Plank",
+						slot: "core@none",
+						sets: 2,
+						target: 20,
+						timed: true,
+						band: null,
+					},
+				],
+			},
+		});
+		expect(state.session.planItem).toBe("2026-11-30:S-A");
+		expect(state.entries.map((e) => [e.slot, e.supersetGroup])).toEqual([
+			["pull@bands", "c"],
+			["core@none", "c"],
+		]);
+		expect(state.sets[0]).toMatchObject({ band: "medium", targetReps: 10 });
+		expect(state.sets[2]).toMatchObject({ reps: null, targetSeconds: 20 });
+		expect(changes).toHaveLength(1 + 2 + 4);
+
+		// A hold completes with its seconds; an extra set keeps it timed.
+		const hold = state.sets[2].id;
+		const done = toggleComplete(state, hold, 60).state;
+		expect(done.sets[2]).toMatchObject({ reps: null, seconds: 20 });
+		const more = addSet(done, state.entries[1].id, 70).state;
+		expect(more.sets.at(-1)).toMatchObject({ reps: null, targetSeconds: 20 });
+		const band = addSet(done, state.entries[0].id, 80).state;
+		expect(band.sets.at(-1)?.band).toBe("medium");
 	});
 });
