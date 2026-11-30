@@ -1,10 +1,12 @@
 // Swedish UI strings. Mirrors en.ts key for key (the Messages type rejects missing or extra
 // keys). Placeholders: {name}; plurals: {n|one|other} where "#" is the number.
 import type { Messages } from "./index.ts";
+import { account } from "./sv-account.ts";
 import { run } from "./sv-run.ts";
 
 export const sv: Messages = {
 	run,
+	account,
 	common: {
 		errorTitle: "Något gick fel",
 		backToToday: "Tillbaka till I dag",

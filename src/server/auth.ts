@@ -167,7 +167,8 @@ export function revokeUserSessions(userId: string, keep?: string): number {
 				? and(eq(authSessions.userId, userId), ne(authSessions.id, keep))
 				: eq(authSessions.userId, userId),
 		)
-		.run().changes;
+		.returning({ id: authSessions.id })
+		.all().length;
 }
 
 /** Set a new password and sign out the user's other devices. */
