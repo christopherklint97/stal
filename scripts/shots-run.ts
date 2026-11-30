@@ -17,13 +17,9 @@ mkdirSync(OUT, { recursive: true });
 
 const TZ = "Europe/Stockholm";
 
-/** Toasts sit over the top of the page; let them close before a shot. */
+/** Toasts sit over the top of the page; hide them for this page's shot (a reload resets it). */
 async function toastsGone(page: Page) {
-	await page
-		.locator("[data-sonner-toast]")
-		.first()
-		.waitFor({ state: "detached", timeout: 10_000 })
-		.catch(() => {});
+	await page.addStyleTag({ content: "[data-sonner-toaster]{display:none}" });
 }
 
 async function shot(page: Page, name: string) {

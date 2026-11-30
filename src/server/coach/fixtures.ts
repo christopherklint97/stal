@@ -83,17 +83,16 @@ const GOAL_LABEL: Record<string, string> = {
 	marathon: "marathon",
 };
 
-/** "2026-11-30" → "Mon 30 Nov" (with the year when it isn't this year). */
+/** "2026-11-30" → "Mon 30 Nov"; another year → "1 Feb 2027". */
 function niceDate(iso: string): string {
 	const d = new Date(`${iso}T00:00:00Z`);
 	if (Number.isNaN(d.getTime())) return iso;
 	const thisYear = d.getUTCFullYear() === new Date().getUTCFullYear();
 	return d.toLocaleDateString("en-GB", {
 		timeZone: "UTC",
-		weekday: "short",
+		...(thisYear ? { weekday: "short" } : { year: "numeric" }),
 		day: "numeric",
 		month: "short",
-		...(thisYear ? {} : { year: "numeric" }),
 	});
 }
 
