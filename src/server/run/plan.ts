@@ -597,7 +597,11 @@ function compute(now = Date.now(), planOverride?: RunPlanDto): Computed | null {
 		minutes: r.minutes,
 		day: r.day,
 		done: r.status === "done",
-		blocked: r.status === "blocked",
+		// A run held only by her Health & energy mode keeps a day: Today shows it as a walk of
+		// the same minutes on that day. Pain-gate blocks take the run off the week.
+		blocked:
+			r.status === "blocked" &&
+			r.reasons.some((x) => x.code === "red_rest" || x.code === "pain_flag"),
 	}));
 	const schedule = scheduleWeek({
 		week,

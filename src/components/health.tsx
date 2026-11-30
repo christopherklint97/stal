@@ -601,7 +601,7 @@ function WeekQueue({
 								<span className="block text-muted-foreground text-xs">
 									{q.run?.runId && checkDue.has(q.run.runId)
 										? t.health.today.runCheckinDue
-										: q.run?.note && (q.dropped || q.run.held)
+										: q.run?.note && q.dropped
 											? q.run.note
 											: q.done
 												? t.health.week.done

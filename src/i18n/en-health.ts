@@ -238,7 +238,7 @@ export const health = {
 		rescreen: {
 			title: "Yearly health check",
 			body: "It's been a year since you answered the health questions. Going through them again keeps your plan right for you.",
-			action: "Go through the questions",
+			action: "Review the questions",
 		},
 		light: {
 			title: "Two weeks in the light plan",

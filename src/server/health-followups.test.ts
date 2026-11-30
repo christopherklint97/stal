@@ -294,6 +294,8 @@ describe("the walk-run path in her week", () => {
 			expect(q.run?.note).toBeTruthy();
 		}
 		expect(h.queue.some((q) => q.kind === "run")).toBe(false);
+		// Each held walk keeps its run's day.
+		expect(new Set(held.map((q) => q.day)).size).toBe(held.length);
 		// The run plan itself shows them blocked with the reason.
 		const running = asUser(u, () => runningState(now()));
 		expect(
