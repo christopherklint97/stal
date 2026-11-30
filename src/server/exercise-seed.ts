@@ -2,11 +2,11 @@
 // into the exercise library on start. Idempotent: re-running updates names, muscles and instructions of
 // seeded rows, keeps their ids (history stays linked) and never touches custom exercises (any
 // user's), the archived flag or anyone's hidden exercises. The library is shared by all users.
-import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
+import { eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import type { DB } from "#/db/index.ts";
 import { appSettings, exerciseMuscles, exercises } from "#/db/schema/index.ts";
 import { isMuscle } from "#/engine/muscles.ts";
-import { type LoadType, loadTypeOf } from "#/engine/settings.ts";
+import { loadTypeOf } from "#/engine/settings.ts";
 import {
 	type CuratedExercise,
 	DATASET_OVERRIDES,
@@ -55,7 +55,17 @@ export function seedExercises(
 			.all()
 			.map((r) => r.id),
 	);
-	const seeded = list.filter((e) => !custom.has(e.id));
+	// Dataset entries get their curated Swedish names and fixes (src/server/stal-exercises.ts)
+	// here, so a reseed of the dataset never drops them.
+	const seeded = list
+		.filter((e) => !custom.has(e.id))
+		.map((e) => {
+			const o =
+				from.source === FREE_EXERCISE_DB.source
+					? DATASET_OVERRIDES[e.id]
+					: undefined;
+			return o ? { ...e, ...o } : e;
+		});
 	db.transaction((tx) => {
 		for (const e of seeded) {
 			const row = {
@@ -125,35 +135,14 @@ export async function loadDataset(): Promise<DatasetExercise[]> {
 }
 
 /**
- * The curated layer (src/server/stal-exercises.ts): Stål's own home and band entries, then
- * Swedish names and data fixes on dataset entries. The vendored file stays untouched.
+ * Stål's own home and band entries (src/server/stal-exercises.ts). Swedish names and data fixes
+ * for dataset entries are applied by `seedExercises`; the vendored file stays untouched.
  */
 export function seedCurated(db: DB): number {
 	seedExercises(db, STAL_EXERCISES, {
 		source: STAL_SOURCE,
 		ref: STAL_REF,
 		licence: null,
-	});
-	db.transaction((tx) => {
-		for (const [id, o] of Object.entries(DATASET_OVERRIDES)) {
-			const set: Partial<typeof exercises.$inferInsert> = {
-				nameSv: o.nameSv,
-				instructionsSv: o.instructionsSv,
-			};
-			if (o.instructions) set.instructions = o.instructions;
-			if (o.equipment) set.equipment = o.equipment;
-			if (o.category) set.category = o.category;
-			const loadType: LoadType | undefined =
-				o.loadType ??
-				(o.equipment || o.category
-					? loadTypeOf(o.equipment, o.category)
-					: undefined);
-			if (loadType) set.loadType = loadType;
-			tx.update(exercises)
-				.set(set)
-				.where(and(eq(exercises.id, id), isNull(exercises.ownerUserId)))
-				.run();
-		}
 	});
 	return STAL_EXERCISES.length;
 }

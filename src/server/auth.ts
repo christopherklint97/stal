@@ -546,6 +546,7 @@ export const APP_SECTIONS = new Set([
 	"coach",
 	"exercises",
 	"history",
+	"onboarding",
 	"programme",
 	"routines",
 	"run",

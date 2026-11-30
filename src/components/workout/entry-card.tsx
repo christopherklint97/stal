@@ -213,7 +213,7 @@ export function EntryCard({
 			{supersetNext && (
 				<p className="px-4 pt-2 pb-1 text-muted-foreground text-xs">
 					{health
-						? format(t.health.logger.then, { name: supersetNext })
+						? format(t.health.logger.nextIn, { name: supersetNext })
 						: `${t.workout.supersetThen} ${supersetNext}`}
 				</p>
 			)}
