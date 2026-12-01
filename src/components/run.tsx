@@ -258,17 +258,30 @@ export function PlannedRunCard({
 	running,
 	heading,
 	onChanged,
+	onWalk,
 }: {
 	run: PlannedRun;
 	running: RunningDto;
 	heading: string;
 	onChanged: () => void;
+	/** Health & energy: log a walk of the run's minutes in its place. */
+	onWalk?: (run: PlannedRun) => void;
 }) {
 	const t = useT();
 	const [watch, setWatch] = useState(false);
 	const [log, setLog] = useState(false);
 	const [move, setMove] = useState(false);
+	const [choice, setChoice] = useState<"easy_run" | "rest" | null>(null);
 	const blocked = run.status === "blocked";
+	// Her daily check-in on the day of this run: the same options as on Today.
+	const adjust =
+		running.dayAdjust &&
+		running.dayAdjust.level !== "normal" &&
+		run.day === running.today &&
+		(run.status === "planned" || running.dayAdjust.level === "ill_rest")
+			? running.dayAdjust
+			: null;
+	const options = adjust?.options.filter((o) => o !== "walk_only" || onWalk);
 	return (
 		<Card className={cn(blocked && "opacity-80")}>
 			<div className="flex items-center justify-between gap-2 text-sm">
@@ -317,7 +330,38 @@ export function PlannedRunCard({
 					</ul>
 				</details>
 			)}
-			{run.status === "planned" && (
+			{choice === "rest" ? (
+				<p className="mt-4 font-medium text-sm">{t.health.adjust.rested}</p>
+			) : (
+				adjust &&
+				options &&
+				choice == null && (
+					<div className="mt-4 space-y-2">
+						<p className="text-sm">
+							{adjust.level === "ill_rest"
+								? t.health.adjust.ill_rest
+								: adjust.level === "ill_light"
+									? t.health.adjust.runIllLight
+									: t.health.adjust.low}
+						</p>
+						{options.map((o, i) => (
+							<Button
+								key={o}
+								variant={i === 0 ? "primary" : "secondary"}
+								className="w-full"
+								onClick={() =>
+									o === "walk_only"
+										? onWalk?.(run)
+										: setChoice(o === "easy_run" ? "easy_run" : "rest")
+								}
+							>
+								{t.health.adjust.options[o]}
+							</Button>
+						))}
+					</div>
+				)
+			)}
+			{run.status === "planned" && (!adjust || choice === "easy_run") && (
 				<div className="mt-4 grid grid-cols-2 gap-2">
 					<Button
 						variant="primary"

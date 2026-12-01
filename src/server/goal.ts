@@ -9,6 +9,7 @@ import {
 	type HealthProfile,
 } from "#/engine/health/profile.ts";
 import { isoOf, localDay, weekOf } from "#/engine/run/days.ts";
+import type { LiftDay } from "#/engine/run/schedule.ts";
 import { mine, mineAnd } from "./context.ts";
 
 export function goalOf(): { goal: Goal; health: HealthProfile | null } {
@@ -30,4 +31,28 @@ export function replanHealthWeek(now = Date.now()): void {
 	db.delete(planWeeks)
 		.where(mineAnd(planWeeks, eq(planWeeks.weekStart, weekStart)))
 		.run();
+}
+
+/**
+ * Her strength sessions in this week's stored Health & energy plan (week = Monday's day
+ * number), as lifting days for the run scheduler: where she put them, skipped ones left out.
+ * Every session works the legs (squat and hinge patterns), so each counts as a leg day for the
+ * no-hard-run-before-legs rule. Null before the week is planned.
+ */
+export function healthLiftDays(week: number): LiftDay[] | null {
+	const row = db
+		.select({ queue: planWeeks.queue })
+		.from(planWeeks)
+		.where(mineAnd(planWeeks, eq(planWeeks.weekStart, isoOf(week))))
+		.get();
+	if (!row) return null;
+	return row.queue
+		.filter((q) => q.kind === "strength" && q.status !== "skipped")
+		.map((q) => ({
+			day: week + q.day,
+			id: q.id,
+			name: q.label ? `Strength ${q.label}` : "Strength",
+			heavyLower: true,
+			done: false,
+		}));
 }

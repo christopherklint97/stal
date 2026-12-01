@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { weekOf } from "../run/days.ts";
 import { type PlanSettings, replay, weekRuns } from "../run/plan.ts";
-import { adjustToday } from "./checkin.ts";
+import { adjustToday, type DayOption } from "./checkin.ts";
 import { defaultHealthProfile, type HealthProfile } from "./profile.ts";
 import {
 	nextUp,
@@ -85,14 +85,23 @@ describe("walk-run sessions in the week", () => {
 		expect(nextUp(q, new Set(["S-A", "R1"]), true, 2)?.id).toBe("R2");
 	});
 
-	test("a low day turns a run into a walk of the same minutes, or rest", () => {
+	test("a low day or a head cold: the easy short run, a walk of the same minutes, or rest", () => {
 		const low = { date: "2026-11-30", energy: 1, mood: 1, sleep: 1 };
+		const ok = { date: "2026-11-30", energy: 4, mood: 4, sleep: 4 };
+		const options: DayOption[] = ["easy_run", "walk_only", "rest"];
 		const a = adjustToday("run", { ...low, ill: "none" }, []);
 		expect(a.level).toBe("low");
-		expect(a.options).toEqual(["walk_only", "rest"]);
+		expect(a.options).toEqual(options);
+		const cold = adjustToday("run", { ...ok, ill: "above_neck" }, []);
+		expect(cold.level).toBe("ill_light");
+		expect(cold.options).toEqual(options);
 		expect(
 			adjustToday("run", { ...low, ill: "below_neck_or_fever" }, []).options,
 		).toEqual(["rest"]);
+		// Other sessions keep their own options.
+		expect(
+			adjustToday("aerobic", { ...ok, ill: "above_neck" }, []).options,
+		).toEqual(["rest", "easy_walk"]);
 	});
 });
 

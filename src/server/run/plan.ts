@@ -11,6 +11,7 @@ import {
 	runPlans,
 	sessions,
 } from "#/db/schema/index.ts";
+import type { DayAdjustment } from "#/engine/health/checkin.ts";
 import { healthMode, modeNotes } from "#/engine/health/profile.ts";
 import { readinessLevel } from "#/engine/readiness.ts";
 import type { ReviewRunning } from "#/engine/review.ts";
@@ -64,7 +65,7 @@ import type {
 import { mineAnd, owned, uid } from "../context.ts";
 import { runDayAdjustment } from "../daily-checkin.ts";
 import { exerciseInfos, recentCheckins, weeklyVolume } from "../engine.ts";
-import { goalOf, replanHealthWeek } from "../goal.ts";
+import { goalOf, healthLiftDays, replanHealthWeek } from "../goal.ts";
 import { HttpError } from "../http.ts";
 import { activeProgramme } from "../programme.ts";
 import { garminStatus } from "./garmin.ts";
@@ -526,6 +527,7 @@ type Computed = {
 	painFlag: "red" | "amber" | null;
 	pace: number | null;
 	programme: ProgrammeDto | null;
+	daily: DayAdjustment | null;
 	unlocked: { strides: boolean; quality: boolean };
 };
 
@@ -597,15 +599,19 @@ function compute(now = Date.now(), planOverride?: RunPlanDto): Computed | null {
 		readinessLow,
 		pace,
 	});
-	const lifts = liftDays(
-		programme,
-		plan.config.liftWeekdays.length
-			? plan.config.liftWeekdays
-			: defaultLiftDays(programme),
-		week,
-		today,
-		tz,
-	);
+	// Health & energy: her strength sessions where her week has them (her moves included), so a
+	// clash with a session she moved is solved by placing the run, not by moving her session.
+	const lifts =
+		(goalOf().health ? healthLiftDays(week) : null) ??
+		liftDays(
+			programme,
+			plan.config.liftWeekdays.length
+				? plan.config.liftWeekdays
+				: defaultLiftDays(programme),
+			week,
+			today,
+			tz,
+		);
 	const unlocked = {
 		strides:
 			state.phase === "continuous" &&
@@ -669,6 +675,7 @@ function compute(now = Date.now(), planOverride?: RunPlanDto): Computed | null {
 		pace,
 		programme,
 		unlocked,
+		daily,
 	};
 }
 
@@ -798,6 +805,7 @@ export function runningState(now = Date.now()): RunningDto {
 			timeline: null,
 			week: null,
 			todayRun: null,
+			dayAdjust: null,
 			nextRun: null,
 			gate: {
 				state: null,
@@ -866,6 +874,7 @@ export function runningState(now = Date.now()): RunningDto {
 			total: c.weekly.target.total,
 		},
 		todayRun,
+		dayAdjust: c.daily,
 		nextRun,
 		gate: {
 			state: gateState,

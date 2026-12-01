@@ -84,9 +84,12 @@ import {
 	type Intensity,
 	movementMinutes,
 	nextUp,
+	type PlanInput,
 	planWeek,
 	type QueueItem,
+	refitWalks,
 	reshuffle,
+	runItemId,
 	sortQueue,
 	type WeekHistory,
 } from "#/engine/health/week.ts";
@@ -97,7 +100,7 @@ import type {
 	HealthQueueItem,
 } from "#/lib/api-types.ts";
 import { mine, mineAnd, owned, uid } from "./context.ts";
-import { checkinsSince } from "./daily-checkin.ts";
+import { checkinsSince, runDayAdjustment } from "./daily-checkin.ts";
 import { activePainFlags } from "./engine.ts";
 import { goalOf, replanHealthWeek } from "./goal.ts";
 import { HttpError } from "./http.ts";
@@ -558,27 +561,21 @@ function runPathOf(p: HealthProfile, now: number) {
 		: { path: "setup" as const, week: null };
 }
 
-function weekPlan(
+/** What the planner needs for this week, with the walk-run path as it stands now. */
+function planInputFor(
 	p: HealthProfile,
 	mode: HealthMode,
 	today: number,
 	flags: string[],
 	run: ReturnType<typeof runPathOf>,
-) {
-	const weekStart = isoOf(weekOf(today));
-	const row = db
-		.select()
-		.from(planWeeks)
-		.where(mineAnd(planWeeks, eq(planWeeks.weekStart, weekStart)))
-		.get();
-	if (row) return row;
+): PlanInput {
 	const last = historyOf(isoOf(weekOf(today) - 7), p.tz);
 	const before = historyOf(isoOf(weekOf(today) - 14), p.tz);
 	const off = daysOff(today, p.tz);
-	const plan = planWeek({
+	return {
 		profile: p,
 		mode,
-		weekStart,
+		weekStart: isoOf(weekOf(today)),
 		last,
 		before,
 		energyLow: flags.includes("ENERGY_TREND_LOW"),
@@ -591,7 +588,27 @@ function weekPlan(
 						path: run.path,
 						runMinutes: run.week?.week === weekOf(today) ? run.week.minutes : 0,
 					},
-	});
+	};
+}
+
+const storedWeek = (weekStart: string) =>
+	db
+		.select()
+		.from(planWeeks)
+		.where(mineAnd(planWeeks, eq(planWeeks.weekStart, weekStart)))
+		.get();
+
+function weekPlan(
+	p: HealthProfile,
+	mode: HealthMode,
+	today: number,
+	flags: string[],
+	run: ReturnType<typeof runPathOf>,
+) {
+	const weekStart = isoOf(weekOf(today));
+	const row = storedWeek(weekStart);
+	if (row) return row;
+	const plan = planWeek(planInputFor(p, mode, today, flags, run));
 	return (
 		db
 			.insert(planWeeks)
@@ -605,13 +622,34 @@ function weekPlan(
 			})
 			.onConflictDoNothing()
 			.returning()
-			.get() ??
-		db
-			.select()
-			.from(planWeeks)
-			.where(mineAnd(planWeeks, eq(planWeeks.weekStart, weekStart)))
-			.get()
+			.get() ?? storedWeek(weekStart)
 	);
+}
+
+/**
+ * Runs came into this week or left it (Show running on or off): refit the walks to the runs
+ * now in it and keep the rest of her week (moves, skips, changes and done sessions) as it is.
+ * No stored week yet: the next read plans it from scratch.
+ */
+export function refitHealthWeek(now = Date.now()): void {
+	const p = goalOf().health;
+	if (!p) return;
+	const today = localDay(now, p.tz);
+	const row = storedWeek(isoOf(weekOf(today)));
+	if (!row) return;
+	const mode = healthMode(p, now);
+	const flags = wellness(checkinsSince(isoOf(today - 27)), isoOf(today)).flags;
+	const run = runPathOf(p, now);
+	const fresh = planWeek(planInputFor(p, mode, today, flags, run));
+	const done = weekDone(row.weekStart, p.tz).done;
+	db.update(planWeeks)
+		.set({
+			queue: refitWalks(row.queue, fresh.queue, done),
+			reasons: fresh.reasons,
+			updatedAt: now,
+		})
+		.where(owned(planWeeks, row.id))
+		.run();
 }
 
 export const itemInput = z.object({
@@ -652,6 +690,9 @@ export function updateItem(
 						: {}),
 					...(patch.day != null ? { day: patch.day as Weekday } : {}),
 					...(patch.modality ? { modality: patch.modality } : {}),
+					...(patch.day != null || patch.modality || patch.version
+						? { edited: true }
+						: {}),
 				}
 			: q,
 	);
@@ -904,8 +945,15 @@ export function healthToday(now = Date.now()): HealthDto | null {
 			sessionsOut[q.id] = { full: plan, short: plan };
 		}
 	}
+	// A run's options come from the run plan's own reading of the check-in, so Today and /run
+	// offer the same ones.
+	const runDay = run.path === "active" ? runDayAdjustment(todayN) : null;
 	const adjust =
-		checkin && next ? adjustToday(next.kind, checkin, earlier) : null;
+		next?.kind === "run"
+			? runDay
+			: checkin && next
+				? adjustToday(next.kind, checkin, earlier)
+				: null;
 	const activeDays = new Set<string>();
 	for (const a of db
 		.select({ date: activities.date })
@@ -938,6 +986,7 @@ export function healthToday(now = Date.now()): HealthDto | null {
 		checkin,
 		checkins: earlier,
 		adjust,
+		runDay,
 		flags: well.flags,
 		pattern: energyPattern(checkinsSince(isoOf(todayN - 90)), activeDays),
 		welcomeBack,
@@ -964,7 +1013,7 @@ function runItems(
 		return [];
 	const held = run.path === "held";
 	return run.week.runs.map((r) => {
-		const id = `R${r.index + 1}`;
+		const id = runItemId(r.index);
 		const at = r.day != null && r.day >= start && r.day < start + 7;
 		const blocked = r.status === "blocked";
 		// Held by her mode: a walk of the same minutes. A pain-gate or sick-day block drops it.

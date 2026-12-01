@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { type ActivityDraft, ActivitySheet } from "#/components/health.tsx";
 import {
 	CheckinPrompts,
 	dayLabel,
@@ -28,6 +29,8 @@ import {
 	EmptyState,
 	PageHeader,
 } from "#/components/ui.tsx";
+import { DEFAULT_INTENSITY, runItemId } from "#/engine/health/week.ts";
+import { isoOf } from "#/engine/run/days.ts";
 import { LEVELS } from "#/engine/run/plan.ts";
 import { format, useT } from "#/i18n/index.ts";
 import { ApiError, api } from "#/lib/api.ts";
@@ -43,6 +46,7 @@ function RunPage() {
 	const { data, error, reload } = useFetch<RunningDto>("/api/running");
 	const [upload, setUpload] = useState(false);
 	const [manual, setManual] = useState(false);
+	const [walk, setWalk] = useState<ActivityDraft | null>(null);
 	if (error && !data)
 		return (
 			<>
@@ -112,6 +116,18 @@ function RunPage() {
 						running={s}
 						heading={run === s.todayRun ? t.run.todayRun : t.run.nextRun}
 						onChanged={reload}
+						onWalk={
+							s.dayAdjust && s.week
+								? (r) =>
+										setWalk({
+											kind: "brisk_walk",
+											minutes: r.minutes,
+											intensity: DEFAULT_INTENSITY.brisk_walk,
+											// Her Health & energy week counts it in the run's place.
+											planItem: `${isoOf(s.week?.start ?? 0)}:${runItemId(r.index)}`,
+										})
+								: undefined
+						}
 					/>
 				)}
 				{s.plan && s.week && <WeekSummary s={s} />}
@@ -155,6 +171,15 @@ function RunPage() {
 			</div>
 			<UploadSheet open={upload} onOpenChange={setUpload} onDone={reload} />
 			<ManualRunSheet open={manual} onOpenChange={setManual} onSaved={reload} />
+			<ActivitySheet
+				key={walk ? `walk:${walk.planItem}` : "none"}
+				draft={walk}
+				date={isoOf(s.today)}
+				onClose={() => {
+					setWalk(null);
+					reload();
+				}}
+			/>
 		</>
 	);
 }

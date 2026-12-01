@@ -225,6 +225,8 @@ export type HealthDto = {
 	checkins: DailyCheckin[];
 	/** What today's check-in means for Next up; null without a check-in. */
 	adjust: DayAdjustment | null;
+	/** Today's check-in applied to a run, from the run plan (the same as /run's `dayAdjust`). */
+	runDay: DayAdjustment | null;
 	flags: WellnessFlag[];
 	pattern: EnergyPattern | null;
 	/** Seven or more days since she last moved: a "welcome back", and the short version. */
@@ -432,6 +434,11 @@ export type RunningDto = {
 	} | null;
 	todayRun: PlannedRun | null;
 	nextRun: PlannedRun | null;
+	/**
+	 * Health & energy: today's daily check-in applied to a run (a low day or a head cold: an easy,
+	 * shorter run, a walk of the same minutes or rest; a fever: rest). Null otherwise.
+	 */
+	dayAdjust: DayAdjustment | null;
 	gate: {
 		state: Gate | null;
 		/** The last check-in's gate is still waiting for the morning check. */

@@ -303,6 +303,8 @@ export const health: Messages["health"] = {
 			"Med en förkylning går det bra med en lugn promenad om du känner för det. Vila går också bra.",
 		ill_rest:
 			"Med feber eller värk i kroppen vilar du i dag. Planen väntar på dig.",
+		runIllLight:
+			"Med en förkylning: håll löppasset lugnare och kortare, promenera i stället eller vila.",
 		options: {
 			as_planned: "Som planerat",
 			short_easy: "10 minuter, lätt",
@@ -310,6 +312,7 @@ export const health: Messages["health"] = {
 			easy_pace: "Samma tid, lugnt tempo",
 			half_minutes: "Halva tiden",
 			walk_only: "Bara promenad, samma tid",
+			easy_run: "Lugnare, kortare löppass",
 			rest: "Vila i dag",
 		},
 		rested: "Vila blir det. Vi ses i morgon.",
