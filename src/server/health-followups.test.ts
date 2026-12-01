@@ -1,12 +1,13 @@
 // Show/hide switches, gym defaults for health users, the walk-run path in the week queue and
 // the health reminders.
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { db } from "#/db/index.ts";
 import { painFlags } from "#/db/schema/index.ts";
 import {
 	defaultHealthProfile,
 	type HealthProfile,
 } from "#/engine/health/profile.ts";
+import { runItemId } from "#/engine/health/week.ts";
 import { FIRST_RUN_ALLOWANCE } from "#/engine/run/caps.ts";
 import { isoOf, localDay, weekOf } from "#/engine/run/days.ts";
 import {
@@ -402,6 +403,8 @@ describe("the walk-run path in her week", () => {
 	});
 
 	test("hiding running pauses the path in her week, and turning it on brings it back", async () => {
+		// The switch refits the week at the real clock: pin it to this test's Monday.
+		setSystemTime(new Date(now()));
 		const u = await onPath();
 		const walksOnly = asUser(u, () => healthToday(now())) as HealthDto;
 		await startPlan(u);
@@ -425,6 +428,94 @@ describe("the walk-run path in her week", () => {
 			on.queue.filter((q) => q.kind === "run").map((q) => q.id),
 		);
 		expect(aerobic(back)).toBe(aerobic(on));
+		setSystemTime();
+	});
+
+	test("two quick toggles both refit her week", async () => {
+		setSystemTime(new Date(now()));
+		try {
+			const u = await onPath();
+			await startPlan(u);
+			const on = asUser(u, () => healthToday(now())) as HealthDto;
+			// Off and back on at once: the last switch wins, and her week matches it.
+			const [a, b] = await Promise.all([
+				call(u, "PUT", "/api/settings/ui", { running: false }),
+				call(u, "PUT", "/api/settings/ui", { running: true }),
+			]);
+			expect([a.status, b.status]).toEqual([200, 200]);
+			const back = asUser(u, () => healthToday(now())) as HealthDto;
+			expect(back.runPath).toBe("active");
+			expect(back.queue.some((q) => q.kind === "run")).toBe(true);
+			expect(aerobic(back)).toBe(aerobic(on));
+		} finally {
+			setSystemTime();
+		}
+	});
+
+	test("turning running off and on keeps her moves, skips and done sessions", async () => {
+		setSystemTime(new Date(now()));
+		try {
+			const u = await onPath();
+			await startPlan(u);
+			const on = asUser(u, () => healthToday(now())) as HealthDto;
+			const firstRun = on.queue.find((q) => q.kind === "run" && !q.dropped);
+			const walk = on.queue.find((q) => q.kind === "aerobic");
+			const sb = on.queue.find((q) => q.id === "S-B");
+			expect(firstRun && walk && sb).toBeTruthy();
+			const runDay = firstRun?.day as HealthDto["queue"][number]["day"];
+			// Her edits: Strength B onto a run's day, a mobility session skipped, a walk done.
+			expect(
+				(await call(u, "PATCH", "/api/week/items/S-B", { day: runDay })).status,
+			).toBe(200);
+			expect(
+				(await call(u, "PATCH", "/api/week/items/M1", { status: "skipped" }))
+					.status,
+			).toBe(200);
+			expect(
+				(
+					await call(u, "POST", "/api/activities", {
+						kind: "brisk_walk",
+						date: todayIso(),
+						minutes: walk?.minutes,
+						planItem: `${on.weekStart}:${walk?.id}`,
+					})
+				).status,
+			).toBe(200);
+			const edits = (h: HealthDto) => {
+				expect(h.queue.find((q) => q.id === "S-B")?.day).toBe(runDay);
+				expect(h.queue.find((q) => q.id === "M1")?.status).toBe("skipped");
+				const w = h.queue.find((q) => q.id === walk?.id);
+				expect(w?.done).toBe(true);
+				expect(w?.minutes).toBe(walk?.minutes);
+			};
+
+			await call(u, "PUT", "/api/settings/ui", { running: false });
+			const off = asUser(u, () => healthToday(now())) as HealthDto;
+			edits(off);
+			expect(off.queue.some((q) => q.kind === "run")).toBe(false);
+			// The walks that were runs come back as walks.
+			expect(aerobic(off)).toBeGreaterThan(aerobic(on));
+
+			await call(u, "PUT", "/api/settings/ui", { running: true });
+			const back = asUser(u, () => healthToday(now())) as HealthDto;
+			edits(back);
+			expect(back.queue.some((q) => q.kind === "run")).toBe(true);
+			expect(aerobic(back)).toBe(aerobic(on));
+			// Her moved session keeps its day; the run is placed around it.
+			const runDays = back.queue
+				.filter((q) => q.kind === "run" && !q.dropped)
+				.map((q) => q.day);
+			expect(runDays).not.toContain(runDay);
+			// The lift still comes first on any shared day.
+			for (const r of back.queue.filter((q) => q.kind === "run")) {
+				const s = back.queue.findIndex(
+					(q) => q.kind === "strength" && q.day === r.day,
+				);
+				if (s >= 0) expect(s).toBeLessThan(back.queue.indexOf(r));
+			}
+		} finally {
+			setSystemTime();
+		}
 	});
 });
 
@@ -517,6 +608,78 @@ describe("her daily check-in reaches the run plan", () => {
 			const q = h.queue.find((x) => x.run?.key === run.key);
 			expect(q?.minutes).toBe(r?.minutes);
 		});
+
+	for (const [name, over, options] of [
+		[
+			"a low day",
+			{ energy: 1, mood: 1, sleep: 1 },
+			["easy_run", "walk_only", "rest"],
+		],
+		[
+			"a head cold",
+			{ ill: "above_neck" as const },
+			["easy_run", "walk_only", "rest"],
+		],
+		["a fever", { ill: "below_neck_or_fever" as const }, ["rest"]],
+	] as const)
+		test(`${name}: Today and /run offer the same options and minutes`, async () => {
+			const { u, day, at, run } = await onRunDay();
+			checkin(u, day, over);
+			const s = asUser(u, () => runningState(at));
+			const h = asUser(u, () => healthToday(at)) as HealthDto;
+			expect(s.dayAdjust?.options).toEqual([...options]);
+			expect(h.runDay).toEqual(s.dayAdjust);
+			// Next up, when it is the run, uses the same.
+			const next = h.queue.find((q) => q.id === h.nextUp);
+			if (next?.kind === "run") expect(h.adjust).toEqual(s.dayAdjust);
+			// The run on /run, its card and her week item: the same minutes.
+			const r = s.week?.runs.find((x) => x.key === run.key);
+			expect(s.todayRun?.key).toBe(run.key);
+			expect(s.todayRun?.minutes).toBe(r?.minutes);
+			expect(h.queue.find((q) => q.run?.key === run.key)?.minutes).toBe(
+				r?.minutes,
+			);
+		});
+
+	test("walk only takes the run: tomorrow it isn't shown again and the week keeps its days", async () => {
+		const { u, day, at, run } = await onRunDay();
+		checkin(u, day, { energy: 1, mood: 1, sleep: 1 });
+		const before = asUser(u, () => runningState(at));
+		const rest = (before.week?.runs ?? []).filter(
+			(r) => r.key !== run.key && r.status === "planned",
+		);
+		expect(rest.length).toBeGreaterThan(0);
+		// Walk only, as Today and /run log it: a walk against the run's queue item.
+		const walked = await call(u, "POST", "/api/activities", {
+			kind: "brisk_walk",
+			date: isoOf(day),
+			minutes: run.minutes,
+			intensity: "moderate",
+			planItem: `${isoOf(before.week?.start as number)}:${runItemId(run.index)}`,
+		});
+		expect(walked.status).toBe(200);
+
+		const next = asUser(u, () => runningState(at + 86_400_000));
+		const r = next.week?.runs.find((x) => x.key === run.key);
+		// Handled on the day she walked: not placed again, not today's or the next run.
+		expect(r?.status).toBe("done");
+		expect(r?.day).toBe(day);
+		expect(r?.doneRunId).toBeNull();
+		expect(next.todayRun?.key).not.toBe(run.key);
+		expect(next.nextRun?.key).not.toBe(run.key);
+		// The rest of the week keeps its days, and none is pushed out.
+		for (const x of rest)
+			expect(next.week?.runs.find((y) => y.key === x.key)?.day).toBe(x.day);
+		expect(next.week?.dropped ?? []).toEqual([]);
+		// Not a run: nothing logged, and the caps still see no run in the last 30 days.
+		expect(next.recent).toEqual([]);
+		for (const x of next.week?.runs ?? [])
+			if (x.status === "planned")
+				expect(x.minutes).toBeLessThanOrEqual(FIRST_RUN_ALLOWANCE.minutes);
+		// Her week shows it done too.
+		const h = asUser(u, () => healthToday(at + 86_400_000)) as HealthDto;
+		expect(h.queue.find((q) => q.id === runItemId(run.index))?.done).toBe(true);
+	});
 
 	test("a normal check-in changes nothing", async () => {
 		const { u, day, at, run } = await onRunDay();

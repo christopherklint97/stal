@@ -303,6 +303,8 @@ export const health = {
 			"With a head cold, an easy walk is fine if you feel like it. Rest is fine too.",
 		ill_rest:
 			"With a fever or body aches, rest today. The plan will wait for you.",
+		runIllLight:
+			"With a head cold, keep the run easy and shorter, walk instead, or rest.",
 		options: {
 			as_planned: "As planned",
 			short_easy: "10 minutes, easy",
@@ -310,6 +312,7 @@ export const health = {
 			easy_pace: "Same time, easy pace",
 			half_minutes: "Half the time",
 			walk_only: "Walk only, same time",
+			easy_run: "Easy, shorter run",
 			rest: "Rest today",
 		},
 		rested: "Rest it is. See you tomorrow.",

@@ -231,6 +231,31 @@ if (next?.run) {
 		await toTop("#week");
 		await shot(page, "12-week-sick-day");
 	});
+	// A low day and a head cold: the same three options on /run and in her week.
+	for (const [name, c] of [
+		["13-low-day", { energy: 1, mood: 2, sleep: 2, ill: "none" }],
+		["14-head-cold", { energy: 3, mood: 3, sleep: 3, ill: "above_neck" }],
+	] as const) {
+		await send("PUT", "/api/checkins", { date: today(), ...c });
+		await both(async () => {
+			await page.goto("/run");
+			await page
+				.getByText(m.health.adjust.options.easy_run, { exact: true })
+				.waitFor({ timeout: 120_000 });
+			await shot(page, `${name}-run`);
+			await waitToday();
+			const i = (await queue()).findIndex((q) => q.run?.key === next.run?.key);
+			await page
+				.locator("section[aria-labelledby=week] > ul > li")
+				.nth(i)
+				.getByRole("button")
+				.click();
+			await page.getByRole("dialog").waitFor();
+			await page.waitForTimeout(800);
+			await shot(page, `${name}-today-sheet`);
+			await page.keyboard.press("Escape");
+		});
+	}
 	await send("PUT", "/api/checkins", {
 		date: today(),
 		energy: 4,

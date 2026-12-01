@@ -30,6 +30,7 @@ export type DayOption =
 	| "easy_pace"
 	| "half_minutes"
 	| "walk_only"
+	| "easy_run"
 	| "rest";
 
 export type DayAdjustment = {
@@ -58,6 +59,17 @@ export function adjustToday(
 			options: ["rest"],
 			easy: true,
 		};
+	// A run (the run plan already made it easy and shorter, see src/server/run/plan.ts): that
+	// easy, short run, a walk of the same minutes, or rest. The same on a low day and with a
+	// head cold, and the same on Today and /run (§6.4).
+	const runOptions: DayOption[] = ["easy_run", "walk_only", "rest"];
+	if (c.ill === "above_neck" && kind === "run")
+		return {
+			level: "ill_light",
+			reason: "ILL_LIGHT",
+			options: runOptions,
+			easy: true,
+		};
 	if (c.ill === "above_neck")
 		return {
 			level: "ill_light",
@@ -73,8 +85,7 @@ export function adjustToday(
 				: kind === "aerobic"
 					? ["easy_pace", "half_minutes", "rest"]
 					: kind === "run"
-						? // Never a hard run day: walk the same minutes instead (§6.4).
-							["walk_only", "rest"]
+						? runOptions
 						: ["as_planned", "rest"];
 		return {
 			level: "low",

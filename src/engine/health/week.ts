@@ -80,6 +80,8 @@ export type QueueItem = {
 	status: "planned" | "skipped";
 	/** Set by the reshuffle when the week no longer has room for it. */
 	dropped?: boolean;
+	/** She moved it or changed its version or modality: a refit keeps it as it is. */
+	edited?: boolean;
 };
 
 export type Targets = {
@@ -306,6 +308,15 @@ const KIND_ORDER: Record<SessionKind, number> = {
 	mobility: 3,
 };
 
+/** The queue id of the run plan's run with this index this week (R1, R2, ...). */
+export const runItemId = (index: number) => `R${index + 1}`;
+
+/** The run plan index behind a run's queue id, or null for any other item. */
+export function runIndexOf(id: string): number | null {
+	const m = /^R([1-9]\d*)$/.exec(id);
+	return m ? Number(m[1]) - 1 : null;
+}
+
 export const sortQueue = (q: QueueItem[]) =>
 	[...q].sort(
 		(a, b) => a.day - b.day || KIND_ORDER[a.kind] - KIND_ORDER[b.kind],
@@ -466,4 +477,40 @@ export function nextUp(
 		open[0] ??
 		null
 	);
+}
+
+/**
+ * Runs came into her week or left it (Show running, research 05 §3.3): fit the walks to the
+ * walk minutes of a fresh plan without touching her week. Strength and mobility stay as stored,
+ * and so does every walk she moved, changed, skipped or did (`kept`); those walks count toward
+ * the new total. The other walks are laid out again from the fresh plan's walks.
+ */
+export function refitWalks(
+	stored: readonly QueueItem[],
+	fresh: readonly QueueItem[],
+	kept: ReadonlySet<string>,
+): QueueItem[] {
+	const keep = (q: QueueItem) =>
+		q.kind !== "aerobic" ||
+		q.edited ||
+		q.status === "skipped" ||
+		kept.has(q.id);
+	const out = stored.filter(keep);
+	const ids = new Set(out.map((q) => q.id));
+	const walks = (q: readonly QueueItem[]) =>
+		q.filter((x) => x.kind === "aerobic").reduce((n, x) => n + x.minutes, 0);
+	let left = walks(fresh) - walks(out);
+	let n = 0;
+	for (const f of fresh) {
+		if (f.kind !== "aerobic") continue;
+		if (left < 10) break;
+		const m = round5(Math.min(f.minutes, left));
+		if (m < 10) continue;
+		do n += 1;
+		while (ids.has(`W${n}`));
+		ids.add(`W${n}`);
+		out.push({ ...f, id: `W${n}`, minutes: m });
+		left -= m;
+	}
+	return sortQueue(out);
 }

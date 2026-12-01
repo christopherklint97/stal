@@ -60,7 +60,7 @@ export function itemTitle(t: Messages, q: HealthQueueItem): string {
 const planItemOf = (h: HealthDto, q: HealthQueueItem) =>
 	`${h.weekStart}:${q.id}`;
 
-type ActivityDraft = {
+export type ActivityDraft = {
 	kind: ActivityKind;
 	minutes: number;
 	intensity: Intensity;
@@ -236,6 +236,8 @@ export function HealthToday({
 					setMenu(null);
 					logFor(q);
 				}}
+				running={running.data}
+				onRunChanged={runChanged}
 			/>
 		</>
 	);
@@ -327,8 +329,11 @@ function NextUp({
 	const short = h.welcomeBack || item.version === "short";
 	const plan = plans ? (short ? plans.short : plans.full) : null;
 	const adjust = h.adjust;
+	// A run's options are on its own card (the same as on /run).
 	const options: DayOption[] =
-		adjust && adjust.level !== "normal" ? adjust.options : [];
+		adjust && adjust.level !== "normal" && item.kind !== "run"
+			? adjust.options
+			: [];
 
 	function choose(o: DayOption) {
 		if (o === "rest") return setRested(true);
@@ -352,13 +357,14 @@ function NextUp({
 		item.kind === "run" && item.run
 			? running?.week?.runs.find((r) => r.key === item.run?.key)
 			: undefined;
-	if (planned && running && options.length === 0 && !rested)
+	if (planned && running)
 		return (
 			<PlannedRunCard
 				run={planned}
 				running={running}
 				heading={t.health.today.nextUp}
 				onChanged={onRunChanged}
+				onWalk={() => onLog({ ...item, modality: "brisk_walk" }, item.minutes)}
 			/>
 		);
 
@@ -648,12 +654,16 @@ function ItemSheet({
 	canStart,
 	onClose,
 	onLog,
+	running,
+	onRunChanged,
 }: {
 	health: HealthDto;
 	item: HealthQueueItem | null;
 	canStart: boolean;
 	onClose: () => void;
 	onLog: (q: HealthQueueItem) => void;
+	running: RunningDto | null;
+	onRunChanged: () => void;
 }) {
 	const t = useT();
 	const start = useStart(h);
@@ -671,6 +681,10 @@ function ItemSheet({
 		}
 	}
 	const days = h.profile.days.filter((d) => d >= h.weekday);
+	const planned =
+		item?.kind === "run" && item.run
+			? running?.week?.runs.find((r) => r.key === item.run?.key)
+			: undefined;
 	return (
 		<Sheet
 			open={item != null}
@@ -683,11 +697,37 @@ function ItemSheet({
 						<p className="text-muted-foreground text-sm">{item.run.note}</p>
 					)}
 					{item.kind === "run" ? (
-						// Runs keep the run plan's days and rules: moved and logged there.
-						<Link to="/run" className={buttonClass("primary", "md", "w-full")}>
-							<Footprints className="size-5" aria-hidden />
-							{t.health.today.runOpen}
-						</Link>
+						<>
+							{/* The run plan's card: the same minutes, options and actions as /run. */}
+							{planned && running && (
+								<PlannedRunCard
+									run={planned}
+									running={running}
+									heading={
+										planned.day === running.today
+											? t.run.todayRun
+											: t.run.nextRun
+									}
+									onChanged={() => {
+										onRunChanged();
+										onClose();
+									}}
+									onWalk={() => onLog({ ...item, modality: "brisk_walk" })}
+								/>
+							)}
+							{/* Runs keep the run plan's days and rules: moved there. */}
+							<Link
+								to="/run"
+								className={buttonClass(
+									planned && running ? "secondary" : "primary",
+									"md",
+									"w-full",
+								)}
+							>
+								<Footprints className="size-5" aria-hidden />
+								{t.health.today.runOpen}
+							</Link>
+						</>
 					) : item.kind === "aerobic" ? (
 						<Button
 							variant="primary"
@@ -983,7 +1023,7 @@ function Activities({
 	);
 }
 
-function ActivitySheet({
+export function ActivitySheet({
 	draft,
 	date,
 	onClose,

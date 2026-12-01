@@ -73,6 +73,7 @@ import {
 	itemInput,
 	logActivity,
 	nearToday,
+	refitHealthWeek,
 	saveDailyCheckin,
 	saveGoal,
 	updateItem,
@@ -130,7 +131,12 @@ import {
 	updateRun,
 	uploadFiles,
 } from "./run/runs.ts";
-import { saveSettings, saveUiPrefs, uiPrefsInput } from "./settings.ts";
+import {
+	getUiPrefs,
+	saveSettings,
+	saveUiPrefs,
+	uiPrefsInput,
+} from "./settings.ts";
 import { applyOps } from "./sync.ts";
 
 type Ctx = { request: Request; params: Record<string, string>; url: URL };
@@ -654,7 +660,16 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 	[
 		"PUT",
 		"/api/settings/ui",
-		async ({ request }) => saveUiPrefs(await body(request, uiPrefsInput)),
+		async ({ request }) => {
+			// Read the old value after the body, so the read and the write can't straddle another
+			// request's toggle and both see no change.
+			const input = await body(request, uiPrefsInput);
+			const before = getUiPrefs().running;
+			const ui = saveUiPrefs(input);
+			// Runs in or out of her Health & energy week: refit the walks, keep her edits.
+			if (ui.running !== before) refitHealthWeek();
+			return ui;
+		},
 	],
 	[
 		"POST",

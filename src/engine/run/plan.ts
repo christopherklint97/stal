@@ -695,6 +695,11 @@ export type WeekInput = {
 		minutes: number;
 		km: number | null;
 	}[];
+	/**
+	 * Runs she did as a walk instead (Health & energy's "Walk only"), by plan index, on the
+	 * walk's day. Handled, so not placed again, but not runs: not in `runs` or `done`.
+	 */
+	walked?: readonly { index: number; day: number }[];
 	overrides?: Readonly<Record<string, Override>>;
 	/** Lower-body pain flags from chat or the gate (red/amber on knee, hip, ankle, whole body). */
 	painFlag?: "red" | "amber" | null;
@@ -876,13 +881,47 @@ export function weekRuns(input: WeekInput): {
 	});
 	const out: PlannedRun[] = [];
 	const done = [...input.done].sort((a, b) => a.day - b.day);
-	const count = Math.max(target.runs.length, done.length);
+	const walked = new Map(
+		(input.walked ?? [])
+			.filter((w) => w.index < target.runs.length)
+			.map((w) => [w.index, w.day]),
+	);
+	const count = Math.max(target.runs.length, done.length + walked.size);
 	let amberPending =
 		state.lastGate?.gate === "amber" && state.runsSinceGate === 0;
+	let nextDone = 0;
 	for (let i = 0; i < count; i++) {
 		const key = `${week}:${i}`;
-		const d = done[i];
+		const walkDay = walked.get(i);
+		const spec0 = target.runs[i];
+		if (walkDay != null && spec0) {
+			out.push({
+				key,
+				index: i,
+				type: spec0.type,
+				minutes: spec0.minutes,
+				km: null,
+				steps: [],
+				hardMinutes: 0,
+				status: "done",
+				reasons: [
+					{
+						code: "walked",
+						text: tr({
+							en: "Done as a walk instead.",
+							sv: "Gjord som promenad i stället.",
+						}),
+					},
+				],
+				day: walkDay,
+				doneRunId: null,
+				cadenceCue: false,
+			});
+			continue;
+		}
+		const d = done[nextDone];
 		if (d) {
+			nextDone++;
 			out.push({
 				key,
 				index: i,
