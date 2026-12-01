@@ -661,8 +661,11 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 		"PUT",
 		"/api/settings/ui",
 		async ({ request }) => {
+			// Read the old value after the body, so the read and the write can't straddle another
+			// request's toggle and both see no change.
+			const input = await body(request, uiPrefsInput);
 			const before = getUiPrefs().running;
-			const ui = saveUiPrefs(await body(request, uiPrefsInput));
+			const ui = saveUiPrefs(input);
 			// Runs in or out of her Health & energy week: refit the walks, keep her edits.
 			if (ui.running !== before) refitHealthWeek();
 			return ui;

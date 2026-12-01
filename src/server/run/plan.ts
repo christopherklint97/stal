@@ -65,7 +65,12 @@ import type {
 import { mineAnd, owned, uid } from "../context.ts";
 import { runDayAdjustment } from "../daily-checkin.ts";
 import { exerciseInfos, recentCheckins, weeklyVolume } from "../engine.ts";
-import { goalOf, healthLiftDays, replanHealthWeek } from "../goal.ts";
+import {
+	goalOf,
+	healthLiftDays,
+	healthWalkedRuns,
+	replanHealthWeek,
+} from "../goal.ts";
 import { HttpError } from "../http.ts";
 import { activeProgramme } from "../programme.ts";
 import { garminStatus } from "./garmin.ts";
@@ -551,10 +556,11 @@ function compute(now = Date.now(), planOverride?: RunPlanDto): Computed | null {
 	const liftDeload = pw?.phase === "deload" || Boolean(pw?.reactiveDeload);
 	const checks = recentCheckins(now);
 	const todays = checks.filter((c) => localDay(c.at, tz) === today).at(-1);
+	const health = goalOf().health != null;
 	// Her Health & energy check-in counts too (research 05 §6.4), the same way Today reads it:
 	// a low day or a head cold makes the run easy and shorter; a fever or an illness below the
 	// neck takes today's run off.
-	const daily = goalOf().health ? runDayAdjustment(today) : null;
+	const daily = health ? runDayAdjustment(today) : null;
 	const illRest = daily?.level === "ill_rest";
 	const readinessLow =
 		(todays
@@ -592,6 +598,8 @@ function compute(now = Date.now(), planOverride?: RunPlanDto): Computed | null {
 				minutes: r.durationS / 60,
 				km: r.distanceM == null ? null : r.distanceM / 1000,
 			})),
+		// Her "Walk only" handles that run: it isn't placed again, and isn't a run for the caps.
+		walked: health ? healthWalkedRuns(week) : undefined,
 		overrides,
 		painFlag,
 		held: healthRunHold(now),
@@ -602,7 +610,7 @@ function compute(now = Date.now(), planOverride?: RunPlanDto): Computed | null {
 	// Health & energy: her strength sessions where her week has them (her moves included), so a
 	// clash with a session she moved is solved by placing the run, not by moving her session.
 	const lifts =
-		(goalOf().health ? healthLiftDays(week) : null) ??
+		(health ? healthLiftDays(week) : null) ??
 		liftDays(
 			programme,
 			plan.config.liftWeekdays.length

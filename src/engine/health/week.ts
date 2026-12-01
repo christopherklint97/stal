@@ -311,6 +311,12 @@ const KIND_ORDER: Record<SessionKind, number> = {
 /** The queue id of the run plan's run with this index this week (R1, R2, ...). */
 export const runItemId = (index: number) => `R${index + 1}`;
 
+/** The run plan index behind a run's queue id, or null for any other item. */
+export function runIndexOf(id: string): number | null {
+	const m = /^R([1-9]\d*)$/.exec(id);
+	return m ? Number(m[1]) - 1 : null;
+}
+
 export const sortQueue = (q: QueueItem[]) =>
 	[...q].sort(
 		(a, b) => a.day - b.day || KIND_ORDER[a.kind] - KIND_ORDER[b.kind],

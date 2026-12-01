@@ -7,6 +7,7 @@ import {
 	defaultHealthProfile,
 	type HealthProfile,
 } from "#/engine/health/profile.ts";
+import { runItemId } from "#/engine/health/week.ts";
 import { FIRST_RUN_ALLOWANCE } from "#/engine/run/caps.ts";
 import { isoOf, localDay, weekOf } from "#/engine/run/days.ts";
 import {
@@ -430,6 +431,27 @@ describe("the walk-run path in her week", () => {
 		setSystemTime();
 	});
 
+	test("two quick toggles both refit her week", async () => {
+		setSystemTime(new Date(now()));
+		try {
+			const u = await onPath();
+			await startPlan(u);
+			const on = asUser(u, () => healthToday(now())) as HealthDto;
+			// Off and back on at once: the last switch wins, and her week matches it.
+			const [a, b] = await Promise.all([
+				call(u, "PUT", "/api/settings/ui", { running: false }),
+				call(u, "PUT", "/api/settings/ui", { running: true }),
+			]);
+			expect([a.status, b.status]).toEqual([200, 200]);
+			const back = asUser(u, () => healthToday(now())) as HealthDto;
+			expect(back.runPath).toBe("active");
+			expect(back.queue.some((q) => q.kind === "run")).toBe(true);
+			expect(aerobic(back)).toBe(aerobic(on));
+		} finally {
+			setSystemTime();
+		}
+	});
+
 	test("turning running off and on keeps her moves, skips and done sessions", async () => {
 		setSystemTime(new Date(now()));
 		try {
@@ -618,6 +640,46 @@ describe("her daily check-in reaches the run plan", () => {
 				r?.minutes,
 			);
 		});
+
+	test("walk only takes the run: tomorrow it isn't shown again and the week keeps its days", async () => {
+		const { u, day, at, run } = await onRunDay();
+		checkin(u, day, { energy: 1, mood: 1, sleep: 1 });
+		const before = asUser(u, () => runningState(at));
+		const rest = (before.week?.runs ?? []).filter(
+			(r) => r.key !== run.key && r.status === "planned",
+		);
+		expect(rest.length).toBeGreaterThan(0);
+		// Walk only, as Today and /run log it: a walk against the run's queue item.
+		const walked = await call(u, "POST", "/api/activities", {
+			kind: "brisk_walk",
+			date: isoOf(day),
+			minutes: run.minutes,
+			intensity: "moderate",
+			planItem: `${isoOf(before.week?.start as number)}:${runItemId(run.index)}`,
+		});
+		expect(walked.status).toBe(200);
+
+		const next = asUser(u, () => runningState(at + 86_400_000));
+		const r = next.week?.runs.find((x) => x.key === run.key);
+		// Handled on the day she walked: not placed again, not today's or the next run.
+		expect(r?.status).toBe("done");
+		expect(r?.day).toBe(day);
+		expect(r?.doneRunId).toBeNull();
+		expect(next.todayRun?.key).not.toBe(run.key);
+		expect(next.nextRun?.key).not.toBe(run.key);
+		// The rest of the week keeps its days, and none is pushed out.
+		for (const x of rest)
+			expect(next.week?.runs.find((y) => y.key === x.key)?.day).toBe(x.day);
+		expect(next.week?.dropped ?? []).toEqual([]);
+		// Not a run: nothing logged, and the caps still see no run in the last 30 days.
+		expect(next.recent).toEqual([]);
+		for (const x of next.week?.runs ?? [])
+			if (x.status === "planned")
+				expect(x.minutes).toBeLessThanOrEqual(FIRST_RUN_ALLOWANCE.minutes);
+		// Her week shows it done too.
+		const h = asUser(u, () => healthToday(at + 86_400_000)) as HealthDto;
+		expect(h.queue.find((q) => q.id === runItemId(run.index))?.done).toBe(true);
+	});
 
 	test("a normal check-in changes nothing", async () => {
 		const { u, day, at, run } = await onRunDay();
