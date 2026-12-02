@@ -57,6 +57,8 @@ const main = (
 	state,
 	baselineE1rm: 100,
 	settings: DEFAULT_SETTINGS,
+	// Three days after the last session.
+	now: (state?.exposures.at(-1)?.at ?? 0) + 3 * 86_400_000,
 	...over,
 });
 

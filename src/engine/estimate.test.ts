@@ -304,6 +304,7 @@ describe("property: an estimate never beats its source", () => {
 							if (sKit !== tKit) continue;
 							for (const tReps of [3, 5, 8, 12, 15]) {
 								const p = prescribe({
+									now: 0,
 									plan: {
 										sets: 3,
 										repMin: tReps,
@@ -337,6 +338,7 @@ describe("property: an estimate never beats its source", () => {
 
 describe("estimates in the prescription go through the same caps", () => {
 	const input = (over: Partial<PrescribeInput> = {}): PrescribeInput => ({
+		now: 0,
 		plan: {
 			sets: 3,
 			repMin: 8,

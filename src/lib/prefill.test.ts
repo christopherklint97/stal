@@ -158,17 +158,19 @@ describe("prefill priority and labels", () => {
 			title: "Upper 2",
 			programmeId: null,
 		});
-		// Ramp-in from the logged e1RM: 50 × (1 + 8/30) = 63.3; 8 reps at RIR 4 → 45.
+		// Ramp-in: the unrated 50 × 8 hit its target, so it reads at the planned RIR 4:
+		// 50 × (1 + 12/30) = 70; 8 reps at RIR 4 → 47.7 → 47.5, held at the 50 just done.
 		expect(ghosts(state, 0)).toEqual([
-			[45, "engine"],
-			[45, "engine"],
+			[50, "engine"],
+			[50, "engine"],
 		]);
 		// 15-rep sets give the engine no e1RM: last time's weight.
 		expect(ghosts(state, 1)).toEqual([
 			[14, "last"],
 			[14, "last"],
 		]);
-		// Never logged: from bench, 63.3 × 0.33 × 0.8 = 16.7; 12 reps at RIR 4 → 10.9 → 10.
+		// Never logged: from bench, from its logged e1RM (estimates for new lifts read logged
+		// ratings only): 63.3 × 0.33 × 0.8 = 16.7; 12 reps at RIR 4 → 10.9 → 10.
 		expect(ghosts(state, 2)).toEqual(Array(3).fill([10, `estimate:${BENCH}`]));
 		expect(state.entries[2].targetReason).toBe(
 			"Estimate from Bench Press (e1RM 63.3 kg × 0.26, per dumbbell): 12 reps at RIR 4, kept light. Your first session calibrates it.",
@@ -302,7 +304,7 @@ describe("editing a weight carries over to the later sets", () => {
 		expect(setsOf(step.state, incline).map((x) => x.weightKg)).toEqual([
 			7.5, 10, 15,
 		]);
-		expect(setsOf(step.state, s.entries[0].id)[0].targetWeightKg).toBe(45);
+		expect(setsOf(step.state, s.entries[0].id)[0].targetWeightKg).toBe(50);
 	});
 
 	test("typing digit by digit ends on the full number; clearing restores the label", () => {
