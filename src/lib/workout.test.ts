@@ -257,6 +257,66 @@ describe("workout", () => {
 		expect(restAfter(state, setsOf(state, push.id)[0].id).seconds).toBe(90);
 	});
 
+	// The owner's session: a superset done as straight sets (every set of the first exercise, then
+	// the second). The first exercise's sets never started a timer.
+	test("superset done as straight sets: rest after each set but the first", () => {
+		let { state } = startSession(ctx(), {
+			routine,
+			title: "Upper",
+			programmeId: null,
+		});
+		const [, curl, push] = state.entries;
+		const rest = (id: string) => {
+			state = toggleComplete(state, id, tick()).state;
+			return restAfter(state, id).seconds;
+		};
+		const [c1, c2] = setsOf(state, curl.id);
+		const [p1, p2] = setsOf(state, push.id);
+		// Round by round is assumed until the same exercise comes twice in a row.
+		expect(rest(c1.id)).toBe(0);
+		expect(rest(c2.id)).toBe(90);
+		expect(rest(p1.id)).toBe(90);
+		expect(rest(p2.id)).toBe(90);
+		// An extra set added with "Add set" rests too: nothing is left of the round to go to.
+		state = addSet(state, curl.id, tick()).state;
+		expect(rest(setsOf(state, curl.id)[2].id)).toBe(90);
+	});
+
+	test("superset round by round: straight on to the next exercise, rest after the round", () => {
+		let { state } = startSession(ctx(), {
+			routine,
+			title: "Upper",
+			programmeId: null,
+		});
+		const [, curl, push] = state.entries;
+		const rest = (id: string) => {
+			state = toggleComplete(state, id, tick()).state;
+			return restAfter(state, id).seconds;
+		};
+		const [c1, c2] = setsOf(state, curl.id);
+		const [p1, p2] = setsOf(state, push.id);
+		expect(rest(c1.id)).toBe(0);
+		expect(rest(p1.id)).toBe(90);
+		expect(rest(c2.id)).toBe(0);
+		expect(rest(p2.id)).toBe(90);
+	});
+
+	test("superset started from the second exercise: rest after each set", () => {
+		let { state } = startSession(ctx(), {
+			routine,
+			title: "Upper",
+			programmeId: null,
+		});
+		const [, curl, push] = state.entries;
+		const rest = (id: string) => {
+			state = toggleComplete(state, id, tick()).state;
+			return restAfter(state, id).seconds;
+		};
+		expect(rest(setsOf(state, push.id)[0].id)).toBe(90);
+		// The pushdown already did this round: nothing to go on to, so rest.
+		expect(rest(setsOf(state, curl.id)[0].id)).toBe(90);
+	});
+
 	test("swap mid-session: done sets stay, the rest move to the new exercise", () => {
 		let { state } = startSession(ctx(), {
 			routine,
