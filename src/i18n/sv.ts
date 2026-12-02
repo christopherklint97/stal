@@ -231,6 +231,16 @@ export const sv: Messages = {
 		effortLabel: "Ansträngning (valfri)",
 		rirLong: "Reps kvar i tanken",
 		effortHelp: "RPE 10 = inget kvar; RIR 2 = två reps till hade gått.",
+		effortHint: "RIR?",
+		quick: {
+			q: "Hur tungt var det?",
+			easy: "Lätt · 4+ kvar",
+			good: "Lagom · 2–3 kvar",
+			hard: "Tungt · 1 kvar",
+			max: "Max · 0 kvar",
+			dismiss: "Inte nu",
+			help: "Gäller seten du inte har betygsatt. Tryck på ett setnummer för ett enskilt set.",
+		},
 		setNote: "Anteckning",
 		deleteSet: "Radera set",
 		exerciseOptions: "Alternativ för övningen",
@@ -400,6 +410,11 @@ export const sv: Messages = {
 		date: "Datum",
 		delete: "Radera pass",
 		deleteConfirm: "Radera passet? Rekorden räknas om.",
+		edit: "Ändra set",
+		editDone: "Klar",
+		editHelp:
+			"Ändra vikt, reps eller ansträngning. Rekord och nästa gångs vikter uppdateras när det har synkats.",
+		editOffline: "Sparat i telefonen. Det synkas när du är online.",
 	},
 	exercises: {
 		title: "Övningar",

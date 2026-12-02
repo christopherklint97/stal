@@ -140,8 +140,16 @@ export function DecisionChecks({ d }: { d: EngineDecisionDto }) {
 }
 
 /** After a workout (the session page): what the engine set for next time. */
+/** Why a decision isn't simply the log written at the finish (null when it is). */
+export function decisionNote(t: Messages, d: EngineDecisionDto): string | null {
+	if (d.edited)
+		return d.recorded ? t.adapt.history.editedSnapshot : t.adapt.history.edited;
+	return d.recorded ? null : t.adapt.rules.live;
+}
+
 export function NextTimeCard({ decision }: { decision: EngineDecisionDto }) {
 	const t = useT();
+	const note = decisionNote(t, decision);
 	return (
 		<Card className="border-primary/60">
 			<div className="flex items-start gap-2">
@@ -153,6 +161,11 @@ export function NextTimeCard({ decision }: { decision: EngineDecisionDto }) {
 					<p className="mt-0.5 text-muted-foreground text-xs">
 						{t.adapt.history.note}
 					</p>
+					{note && (
+						<p className="mt-0.5 font-medium text-primary-ink text-xs">
+							{note}
+						</p>
+					)}
 				</div>
 				<SourceInfo />
 			</div>

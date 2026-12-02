@@ -565,6 +565,12 @@ export type EngineDecisionDto = EngineDecision & {
 	names: Record<string, string>;
 	/** False: worked out now for the latest session (it finished before the log existed). */
 	recorded: boolean;
+	/**
+	 * Sets of the session were edited after it finished. For the latest session the decision is
+	 * then worked out again from the edited sets (`recorded` false); for an older one it is the
+	 * logged snapshot, which the edits don't change.
+	 */
+	edited: boolean;
 };
 
 export type AdaptDto = {

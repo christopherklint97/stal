@@ -778,6 +778,70 @@ export function deleteSet(s: ActiveSession, setId: string, now: number): Step {
 	};
 }
 
+/**
+ * One-tap effort for a whole exercise, as reps in reserve: Easy (4+ left), Good (2–3, read as
+ * 2.5), Hard (1), Max (0). Plain words for the strength logger; the RPE/RIR scale stays in the
+ * set menu.
+ */
+export const QUICK_EFFORT = [
+	{ key: "easy", rir: 4 },
+	{ key: "good", rir: 2.5 },
+	{ key: "hard", rir: 1 },
+	{ key: "max", rir: 0 },
+] as const;
+export type QuickEffortKey = (typeof QUICK_EFFORT)[number]["key"];
+
+/**
+ * Strength entries get the quick rating; Health & energy entries keep their own per-exercise
+ * effort chips and never show an RPE/RIR scale.
+ */
+export const canQuickRate = (entry: Pick<EntryRow, "progression">) =>
+	entry.progression !== "health";
+
+/** Done working sets of an entry with no effort rating yet (warm-ups never count). */
+export function unratedDone(s: ActiveSession, entryId: string): SetRow[] {
+	return setsOf(s, entryId).filter(
+		(x) =>
+			x.setType !== "warmup" &&
+			x.completedAt != null &&
+			x.rir == null &&
+			x.rpe == null,
+	);
+}
+
+/**
+ * Rate an exercise in one tap: the RIR goes on its done working sets that have no rating yet
+ * (`only`: these sets instead, e.g. the ones a first tap rated, so a second tap corrects it).
+ * Rated sets and warm-ups are never touched.
+ */
+export function rateEntry(
+	s: ActiveSession,
+	entryId: string,
+	rir: number,
+	now: number,
+	only?: readonly string[],
+): Step {
+	const entry = s.entries.find((e) => e.id === entryId);
+	if (!entry || !canQuickRate(entry)) return { state: s, changes: [] };
+	const targets = only
+		? setsOf(s, entryId).filter(
+				(x) =>
+					only.includes(x.id) &&
+					x.setType !== "warmup" &&
+					x.completedAt != null,
+			)
+		: unratedDone(s, entryId);
+	let state = s;
+	const changes: Change[] = [];
+	for (const x of targets) {
+		if (x.rir === rir && x.rpe == null) continue;
+		const row = { ...x, rir, rpe: null, updatedAt: now };
+		state = replaceSet(state, row);
+		changes.push({ kind: "set", row });
+	}
+	return { state, changes };
+}
+
 export function removeExercise(
 	s: ActiveSession,
 	entryId: string,

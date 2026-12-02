@@ -85,6 +85,11 @@ export function SetRowView({
 			: set.rpe != null
 				? format(t.common.rpe, { n: set.rpe })
 				: null;
+	// A done working set without a rating: hint that the number opens the effort menu.
+	const effortHint =
+		!plain && !effort && done && set.setType !== "warmup"
+			? t.workout.effortHint
+			: null;
 	const reps = (
 		<NumInput
 			label={format(t.workout.repsOf, { n: index })}
@@ -165,6 +170,11 @@ export function SetRowView({
 					{effort && (
 						<span className="mt-0.5 font-medium text-[10px] text-muted-foreground leading-none">
 							{effort}
+						</span>
+					)}
+					{effortHint && (
+						<span className="mt-0.5 rounded-sm border border-dashed px-0.5 font-medium text-[10px] text-primary-ink leading-tight">
+							{effortHint}
 						</span>
 					)}
 				</button>

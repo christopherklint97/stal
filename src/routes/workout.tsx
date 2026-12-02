@@ -45,6 +45,7 @@ import {
 	discardSession,
 	finishSession,
 	prsFor,
+	rateEntry,
 	removeExercise,
 	restAfter,
 	type Step,
@@ -254,6 +255,9 @@ function WorkoutPage() {
 								),
 						}}
 						health={healthOf(entry)}
+						onRate={(rir, ids) =>
+							apply((s) => rateEntry(s, entry.id, rir, Date.now(), ids))
+						}
 					/>
 				))}
 				<Button
