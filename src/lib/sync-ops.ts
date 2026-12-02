@@ -97,6 +97,9 @@ export const setRow = z.object({
 	band: text(24).nullable().optional(),
 	seconds: z.number().int().min(0).max(36_000).nullable().optional(),
 	targetSeconds: z.number().int().min(0).max(36_000).nullable().optional(),
+	// Where the ghost weight came from (src/lib/workout.ts GhostSource): "engine", "last",
+	// "previous", "lightest" or "estimate:<exercise id>". Optional for older cached app versions.
+	targetSource: text(80).nullable().optional(),
 	updatedAt: ms,
 	deletedAt: ms.nullable(),
 });

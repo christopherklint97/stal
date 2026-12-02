@@ -25,6 +25,7 @@ import {
 	weeklyVolume,
 } from "../engine.ts";
 import { listExercises } from "../exercises.ts";
+import { goalOf } from "../goal.ts";
 import { healthToday } from "../health.ts";
 import { activeConfig, activeProgramme } from "../programme.ts";
 import { countedSets } from "../records.ts";
@@ -236,6 +237,7 @@ function trends(args: { exerciseIds?: string[] }, { data }: ToolCtx) {
 			recentE1rms: {},
 			programme: data.programme,
 			liftStates: data.states,
+			goal: goalOf().goal,
 		},
 		data.programme?.sessions.find((s) => !s.doneSessionId)?.id ?? null,
 		data.now,

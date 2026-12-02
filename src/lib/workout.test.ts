@@ -129,7 +129,7 @@ const routine: RoutineDto = {
 };
 
 describe("workout", () => {
-	test("start: ghost values from the baseline, last time, or nothing", () => {
+	test("start: ghost values from the baseline, last time, or the lightest load", () => {
 		const { state, changes } = startSession(ctx(), {
 			routine,
 			title: "Upper",
@@ -139,25 +139,40 @@ describe("workout", () => {
 		const [bench, curl, push] = state.entries;
 		// 100 e1RM, 8 reps at 3 RIR: 100 / 1.3667 = 73.2 → rounded down to 72.5
 		expect(
-			setsOf(state, bench.id).map((s) => [s.targetWeightKg, s.targetReps]),
+			setsOf(state, bench.id).map((s) => [
+				s.targetWeightKg,
+				s.targetReps,
+				s.targetSource,
+			]),
 		).toEqual([
-			[72.5, 8],
-			[72.5, 8],
-			[72.5, 8],
+			[72.5, 8, "engine"],
+			[72.5, 8, "engine"],
+			[72.5, 8, "engine"],
 		]);
 		// no e1RM history: last session's sets
 		expect(
-			setsOf(state, curl.id).map((s) => [s.targetWeightKg, s.targetReps]),
+			setsOf(state, curl.id).map((s) => [
+				s.targetWeightKg,
+				s.targetReps,
+				s.targetSource,
+			]),
 		).toEqual([
-			[12, 12],
-			[12, 10],
+			[12, 12, "last"],
+			[12, 10, "last"],
 		]);
+		// never logged, nothing in its family logged: the lightest load (no estimate from the
+		// bench baseline; estimates never cross families)
 		expect(
-			setsOf(state, push.id).map((s) => [s.targetWeightKg, s.targetReps]),
+			setsOf(state, push.id).map((s) => [
+				s.targetWeightKg,
+				s.targetReps,
+				s.targetSource,
+			]),
 		).toEqual([
-			[null, 12],
-			[null, 12],
+			[2.5, 12, "lightest"],
+			[2.5, 12, "lightest"],
 		]);
+		expect(push.targetReason).toStartWith("First time, nothing related logged");
 	});
 
 	test("one tap completes with the ghost values; again undoes; typed values win", () => {

@@ -54,7 +54,7 @@ import {
 	useStartWorkout,
 	useUi,
 } from "#/lib/hooks.ts";
-import { ctxFor, prescriptionFor } from "#/lib/workout.ts";
+import { ctxFor, plannedSets } from "#/lib/workout.ts";
 
 export const Route = createFileRoute("/")({ component: Today });
 
@@ -270,7 +270,7 @@ const rowLink =
 	"flex min-h-12 items-center gap-3 rounded-2xl border bg-card px-4 font-medium";
 
 /** "82.5 kg × 8" for the first working set, or just the reps without a load. */
-function ghostText(p: Prescription): string | null {
+function ghostText(p: Pick<Prescription, "sets">): string | null {
 	const first = p.sets[0];
 	if (!first) return null;
 	const top = p.sets.reduce<number | null>(
@@ -370,8 +370,14 @@ function ProgrammeToday({
 					)}
 					<ul className="mt-3 space-y-3">
 						{next.exercises.map((e) => {
-							const p = prescriptionFor(ctx, e.exerciseId, e);
-							const ghost = ghostText(p);
+							const { prescription: p, sets } = plannedSets(
+								ctx,
+								e.exerciseId,
+								e,
+							);
+							const ghost = ghostText({
+								sets: sets.map((s) => ({ kg: s.weightKg, reps: s.reps ?? 0 })),
+							});
 							return (
 								<li key={e.id} className="min-w-0">
 									<span className="block truncate font-medium">

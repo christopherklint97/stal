@@ -129,6 +129,11 @@ export const setLogs = sqliteTable(
 		/** Seconds held or carried, for timed exercises. */
 		seconds: integer("seconds"),
 		targetSeconds: integer("target_seconds"),
+		/**
+		 * Where the ghost weight came from: engine | last | previous | lightest |
+		 * estimate:<exercise id> (src/lib/workout.ts). Null for none, older rows and Health & energy.
+		 */
+		targetSource: text("target_source"),
 		/** Derived on write (src/engine/e1rm.ts). */
 		e1rmKg: real("e1rm_kg"),
 		updatedAt: ms("updated_at").notNull(),

@@ -1,8 +1,10 @@
 import { Check } from "lucide-react";
 import type { ReactNode } from "react";
 import { format, useT } from "#/i18n/index.ts";
+import { useExerciseMap } from "#/lib/hooks.ts";
 import type { SetRow } from "#/lib/sync-ops.ts";
 import { cn } from "#/lib/utils.ts";
+import { parseSource } from "#/lib/workout.ts";
 import { NumInput } from "./num-input.tsx";
 
 /**
@@ -48,8 +50,34 @@ export function SetRowView({
 	onMenu: () => void;
 }) {
 	const t = useT();
+	const exercises = useExerciseMap();
 	const done = set.completedAt != null;
 	const short = t.setTypeShort[set.setType];
+	// Where the ghost weight came from, while it is the ghost (nothing typed, not done).
+	const source =
+		mode === "kg" && !done && set.weightKg == null && set.targetWeightKg
+			? parseSource(set.targetSource)
+			: null;
+	const lastLine = last && format(t.workout.lastTime, { value: last });
+	const sourceLine =
+		source == null
+			? null
+			: source.kind === "estimate"
+				? format(t.workout.ghost.estimate, {
+						// Catalogue names carry a variant after " - " ("… - Medium Grip"): the
+						// reason above has the full name, the hint keeps it short.
+						lift: (exercises.get(source.fromId)?.name ?? source.fromId).split(
+							" - ",
+						)[0],
+					})
+				: source.kind === "last"
+					? last
+						? format(t.workout.ghost.lastValue, { value: last })
+						: t.workout.ghost.last
+					: t.workout.ghost[source.kind];
+	const notes = [source?.kind === "last" ? null : lastLine, set.notes].filter(
+		Boolean,
+	);
 	const effort = plain
 		? null
 		: set.rir != null
@@ -160,11 +188,13 @@ export function SetRowView({
 					<Check className="size-6" strokeWidth={3} aria-hidden />
 				</button>
 			</div>
-			{(last || set.notes) && (
+			{(sourceLine || notes.length > 0) && (
 				<p className="mt-0.5 truncate pr-14 pl-12 text-muted-foreground text-xs">
-					{last && format(t.workout.lastTime, { value: last })}
-					{last && set.notes && " · "}
-					{set.notes}
+					{sourceLine && (
+						<span className="font-medium text-primary-ink">{sourceLine}</span>
+					)}
+					{sourceLine && notes.length > 0 && " · "}
+					{notes.join(" · ")}
 				</p>
 			)}
 		</li>
