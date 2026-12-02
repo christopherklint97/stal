@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { setLocaleResolver } from "#/i18n/locale.ts";
 import { comebackSpecs, SPINAL_MIN_RIR, TEMPLATES } from "./comeback.ts";
-import { e1rm, effectiveRir } from "./e1rm.ts";
+import { e1rm, effectiveRir, prescriptionE1rm } from "./e1rm.ts";
 import {
 	advanceLiftState,
 	type Exposure,
@@ -264,6 +264,64 @@ describe("estimates stay honest", () => {
 			}),
 		]);
 		expect(e1rmPoints(s)[0].e1rm).toBe(Math.round(e1rm(50, 8)! * 10) / 10);
+	});
+});
+
+describe("rated or high-rep sets past Epley's range (reps + RIR > 12)", () => {
+	// [kg, reps, rated RIR, plan]: a 12-rep set rated Hard (1) or Easy (4), and 15-rep sets.
+	const cases: [string, number, number, number | null, number, number][] = [
+		["12 reps, rated Hard (RIR 1)", 16, 12, 1, 10, 12],
+		["12 reps, rated Easy (RIR 4)", 16, 12, 4, 10, 12],
+		["15 reps, rated Hard (RIR 1)", 14, 15, 1, 12, 15],
+		["15 reps, rated Easy (RIR 4)", 14, 15, 4, 12, 15],
+		["15 reps, unrated", 14, 15, null, 12, 15],
+	];
+	for (const [name, kg, reps, rir, repMin, repMax] of cases)
+		for (const phase of ["ramp_in", "build"] as const)
+			for (const targetRir of [1, 2, 4])
+				test(`${name}, ${phase}, next at RIR ${targetRir}`, () => {
+					const state = fold([
+						exposure(
+							1,
+							[
+								{ kg, reps, rir },
+								{ kg, reps, rir },
+							],
+							{ repMin, repMax, targetRir: rir ?? 4 },
+						),
+					]);
+					const p = prescribe(
+						input(state, { repMin, repMax, targetRir }, { phase }),
+					);
+					// A load, never "pick a weight".
+					expect(p.text).not.toContain("pick a weight");
+					const next = top(p);
+					expect(next).not.toBeNull();
+					expect(next ?? 0).toBeGreaterThan(0);
+					// Never above what was done for the same reps at the same (or an easier) effort.
+					if (rir != null && targetRir >= rir && p.sets[0].reps >= reps)
+						expect(next ?? 0).toBeLessThanOrEqual(kg);
+				});
+
+	test("the cap is for prescribing only: stored values and trends stay honest", () => {
+		// Stored e1RM / PRs (e1rm) give nothing past the cap; the prescription reads the cap.
+		expect(e1rm(16, 12, 1)).toBeNull();
+		expect(e1rm(14, 15, null)).toBeNull();
+		// 16 × (1 + 12/30) = 22.4
+		expect(prescriptionE1rm(16, 12, 1)).toBeCloseTo(22.4, 5);
+		expect(prescriptionE1rm(14, 15, 4)).toBeCloseTo(19.6, 5);
+		// Within the range it's plain Epley with the RIR.
+		expect(prescriptionE1rm(50, 8, 2)).toBe(e1rm(50, 8, 2));
+		const state = fold([
+			exposure(1, [{ kg: 14, reps: 15, rir: 2 }], {
+				repMin: 12,
+				repMax: 15,
+				targetRir: 2,
+			}),
+		]);
+		// Plateau and trend checks: no point past the cap (reps progress there isn't a plateau).
+		expect(e1rmPoints(state)).toEqual([]);
+		expect(e1rmPoints(state, true).map((x) => x.e1rm)).toEqual([19.6]);
 	});
 });
 

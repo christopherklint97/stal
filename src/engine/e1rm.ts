@@ -5,7 +5,8 @@
 //   ("reps to failure"); without either, the set is taken as done to failure (plain Epley).
 // - Stored e1RMs, PRs and charts keep that honest reading. Prescriptions read unrated sets with
 //   the plan's target RIR when the target reps were hit (effectiveRir below), so a session done
-//   exactly as planned but not rated doesn't lower the next load.
+//   exactly as planned but not rated doesn't lower the next load, and cap reps + RIR at
+//   MAX_REPS_TO_FAILURE instead of dropping the set (prescriptionE1rm below).
 
 /** Sets with more reps to failure than this give no estimate (§8.1: r > 12 → None). */
 export const MAX_REPS_TO_FAILURE = 12;
@@ -78,6 +79,24 @@ export function e1rm(
 	if (r <= 1) return load;
 	if (r > MAX_REPS_TO_FAILURE) return null;
 	return load * (1 + r / 30);
+}
+
+/**
+ * e1RM for prescribing only: reps + RIR past MAX_REPS_TO_FAILURE count as MAX_REPS_TO_FAILURE,
+ * whether the RIR was logged or assumed, so a rated or high-rep set (a 15-rep accessory, 12 reps
+ * at RIR 4) still gives an estimate. Design choice: the cap understates the e1RM, the
+ * conservative direction, and the no-surprise floor (src/engine/progression.ts guardLoad) keeps
+ * it from lowering a load done as planned. Stored e1RMs, PRs, charts and plateau or trend checks
+ * keep e1rm() above, which gives nothing past the cap.
+ */
+export function prescriptionE1rm(
+	load: number | null | undefined,
+	reps: number | null | undefined,
+	rir: number | null = null,
+): number | null {
+	if (load == null || reps == null || !(load > 0) || !(reps >= 1)) return null;
+	const r = Math.min(reps + Math.max(0, rir ?? 0), MAX_REPS_TO_FAILURE);
+	return r <= 1 ? load : load * (1 + r / 30);
 }
 
 /** e1RM of a logged set (uses its RPE/RIR when present). */

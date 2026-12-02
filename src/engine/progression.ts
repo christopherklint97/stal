@@ -25,6 +25,7 @@ import {
 	e1rm,
 	effectiveRir,
 	MAX_REPS_TO_FAILURE,
+	prescriptionE1rm,
 	rirOf,
 	round1,
 	smoothedE1rm,
@@ -145,11 +146,18 @@ export function exposureSetRir(
  * Session-best e1RM per exposure (warm-ups never count), as the engine reads it: unrated sets
  * that hit their target count at the planned RIR (exposureSetRir). Stored e1RMs, PRs and charts
  * keep the honest rated or plain-Epley value (src/server/sync.ts).
+ * `forPrescription`: reps + RIR past the Epley cap count as the cap (prescriptionE1rm), so
+ * high-rep and rated sets still give a load. Plateau and trend checks leave it off: a capped
+ * value would hide rep progress past 12 and read as a plateau.
  */
-export function e1rmPoints(state: LiftState | undefined): Point[] {
+export function e1rmPoints(
+	state: LiftState | undefined,
+	forPrescription = false,
+): Point[] {
+	const read = forPrescription ? prescriptionE1rm : e1rm;
 	return (state?.exposures ?? []).flatMap((e) => {
 		const best = working(e).reduce<number | null>((m, s) => {
-			const v = e1rm(s.kg, s.reps, exposureSetRir(e, s).rir);
+			const v = read(s.kg, s.reps, exposureSetRir(e, s).rir);
 			return v == null ? m : Math.max(m ?? 0, v);
 		}, null);
 		return best == null ? [] : [{ at: e.at, e1rm: round1(best) }];
@@ -556,7 +564,7 @@ function e1rmBased(
 	rir: number,
 	multiplier = 1,
 ): { kg: number | null; e1rm: number | null } {
-	const history = e1rmPoints(input.state).map((p) => p.e1rm);
+	const history = e1rmPoints(input.state, true).map((p) => p.e1rm);
 	const last = lastComparable(
 		input.state,
 		input.plan.repMin,
