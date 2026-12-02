@@ -539,6 +539,10 @@ export type EngineChecks = {
 	deload: {
 		recommend: boolean;
 		agreeing: number;
+		/** How many signals there are (agreeing is out of these; it takes 2). */
+		of: number;
+		/** Signals agreed, but the user dismissed the suggestion in the last week. */
+		dismissed: boolean;
 		signals: DeloadCheck["signals"][number]["code"][];
 		blockedBy: DeloadCheck["blockedBy"];
 	};
@@ -585,7 +589,12 @@ export type AdaptDto = {
 		nextReview: { at: number; due: boolean } | null;
 		tz: string;
 		/** The latest model call (any task); null = the AI has never run for this account. */
-		lastCall: { at: number; task: string; ok: boolean } | null;
+		lastCall: {
+			at: number;
+			task: string;
+			/** "running": reserved and not settled yet (a call in flight). */
+			state: "ok" | "running" | "failed";
+		} | null;
 		lastReview: {
 			at: number;
 			trigger: "manual" | "scheduled";

@@ -15,6 +15,7 @@ export const adapt: Messages["adapt"] = {
 		what: "Körs efter varje pass. Ingen AI: samma fasta regler varje gång, i telefonen och på servern.",
 		lastRan: "Kördes senast {when}, efter {title}",
 		short: "Kördes {when} · {n|1 ändring|# ändringar} till nästa gång",
+		shortNone: "Kördes {when} · inga ändringar till nästa gång",
 		neverRan: "Har inte körts än. Den körs efter ditt första avslutade pass.",
 		next: "Nästa: efter ditt nästa pass ({day})",
 		nextAny: "Nästa: efter ditt nästa pass",
@@ -24,9 +25,20 @@ export const adapt: Messages["adapt"] = {
 		week: "Program: vecka {week} av {weeks} · {phase}",
 		ramp: "Comeback-upptrappning, vecka {week} av {of}: vikterna hålls nere med flit.",
 		reactiveDeload: "Den här veckan är en deload: signalerna var överens.",
-		deloadNo: "Deload: behövs inte ({n} av 2 signaler).",
+		deloadNo:
+			"Deload: behövs inte ({n} av {of} signaler är överens; det krävs 2).",
 		deloadYes:
-			"Deload: föreslås, {n} signaler är överens. Du bestämmer på I dag.",
+			"Deload: föreslås, {n} av {of} signaler är överens. Du bestämmer på I dag.",
+		deloadDismissed:
+			"Deload: {n} av {of} signaler är överens, men du avböjde den den här veckan.",
+		deloadBlocked: {
+			deload_now:
+				"Deload: {n} av {of} signaler är överens, och den här veckan är redan en deload.",
+			ramp_in:
+				"Deload: {n} av {of} signaler är överens, men inte under comeback-upptrappningen.",
+			recent_deload:
+				"Deload: {n} av {of} signaler är överens, men senaste deloaden var för mindre än 2 veckor sedan.",
+		},
 		plateauNone: "Platåer: inga.",
 		plateaus: "Platå: {names}. Åtgärder finns på I dag som utkast du granskar.",
 		readinessLow:
@@ -40,6 +52,8 @@ export const adapt: Messages["adapt"] = {
 	ai: {
 		title: "AI-coach",
 		what: "Valfri. Den formulerar om motorns siffror i veckosammanfattningen och föreslår ändringar i chatten. Den ändrar aldrig din plan själv: reglerna kontrollerar varje utkast och inget gäller förrän du godkänner det.",
+		whatHealth:
+			"Valfri. Den svarar på dina frågor i chatten och kan föreslå ändringar. Den ändrar aldrig din vecka själv: reglerna kontrollerar varje utkast och inget gäller förrän du godkänner det.",
 		on: "På",
 		off: "Av",
 		offNoKey: "Av: servern har ingen AI-nyckel. Allt annat fungerar utan den.",
@@ -50,6 +64,7 @@ export const adapt: Messages["adapt"] = {
 		dueNow: "Dags nu: den körs inom en timme.",
 		lastRun: "AI kördes senast: {task}, {when}",
 		lastRunFailed: "AI kördes senast: {task}, {when} (blev inte klar)",
+		lastRunRunning: "AI körs nu: {task}, startade {when}",
 		neverRun:
 			"AI:n har inte körts för dig än. Den körs bara när du frågar coachen, skriver en sammanfattning, eller på söndagar när veckosammanfattningen är på.",
 		neverRunHealth:
@@ -76,6 +91,7 @@ export const adapt: Messages["adapt"] = {
 		shortAsk: "På · bara när du frågar coachen",
 		shortAuto: "Veckosammanfattning {when}",
 		shortLast: "kördes senast {when}",
+		shortRunning: "körs nu",
 	},
 	health: {
 		title: "Din vecka",
@@ -102,6 +118,8 @@ export const adapt: Messages["adapt"] = {
 			"Regler: Ståls motor. Fasta regler planerar din vecka, väljer nivå för varje övning utifrån hur det kändes och ger lugnare alternativ på dåliga dagar.",
 		infoAi:
 			"AI: den valfria coachen. Den svarar på frågor, skriver om veckosammanfattningens siffror med vanliga ord och föreslår ändringar. Utkasten går genom reglerna och väntar på ditt godkännande.",
+		infoAiHealth:
+			"AI: den valfria coachen. Den svarar på frågor och föreslår ändringar. Utkasten går genom reglerna och väntar på ditt godkännande.",
 		infoSafety:
 			"Smärta och varningstecken kontrolleras av fasta regler före varje AI-anrop, och de texterna skrivs aldrig av AI:n.",
 		loads: "Vikter och skäl: regelmotorn, ingen AI.",

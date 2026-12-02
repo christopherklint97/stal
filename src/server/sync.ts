@@ -63,7 +63,7 @@ function applyOp(
 	if (op.kind === "session") {
 		const r = op.row;
 		const cur = db
-			.select({ u: sessions.updatedAt })
+			.select({ u: sessions.updatedAt, endedAt: sessions.endedAt })
 			.from(sessions)
 			.where(owned(sessions, r.id))
 			.get();
@@ -77,7 +77,9 @@ function applyOp(
 				setWhere: mine(sessions),
 			})
 			.run();
-		if (r.endedAt != null && r.deletedAt == null) finished.add(r.id);
+		// This op finished it (not a replay or a later edit of a finished session).
+		if (r.endedAt != null && r.deletedAt == null && cur?.endedAt == null)
+			finished.add(r.id);
 		// Deleting or restoring a session changes which sets count.
 		for (const s of db
 			.selectDistinct({ exerciseId: setLogs.exerciseId })

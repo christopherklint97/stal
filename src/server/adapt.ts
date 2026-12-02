@@ -154,6 +154,9 @@ export function buildDecision(
 		)
 		.all()
 		.filter((x) => x.setType !== "warmup" && x.reps != null);
+	// Nothing lifted (a run-only or empty session): skip the engine reads below.
+	if (!entries.some((e) => sets.some((x) => x.sessionExerciseId === e.id)))
+		return null;
 	const states = liftStates();
 	const programme = activeProgramme(now);
 	const perf = performanceSummary();
@@ -244,6 +247,8 @@ export function buildDecision(
 		deload: {
 			recommend: engine.deload.recommend && !engine.deload.dismissed,
 			agreeing: engine.deload.agreeing,
+			of: engine.deload.signals.length,
+			dismissed: engine.deload.recommend && engine.deload.dismissed,
 			signals: engine.deload.signals.filter((x) => x.hit).map((x) => x.code),
 			blockedBy: engine.deload.blockedBy,
 		},
@@ -259,10 +264,13 @@ export function buildDecision(
 }
 
 /**
- * Log the engine's decision for a session that just finished. Idempotent: a session gets one
- * entry (the first finish), so a re-sent queue or a later edit never adds another.
+ * Log the engine's decision for a session that just finished. Only the user's latest finished
+ * session is logged: the engine's state now is what it decided after that one, not after an
+ * older session synced late in the same batch. Idempotent: a session gets one entry (the first
+ * finish), so a re-sent queue or a later edit never adds another.
  */
 export function recordDecision(sessionId: string, now = Date.now()): boolean {
+	if (latestFinished()?.id !== sessionId) return false;
 	const existing = db
 		.select({ id: engineDecisions.id })
 		.from(engineDecisions)
@@ -338,6 +346,8 @@ function latestFinished() {
  * today's state would not be what the engine decided then.
  */
 export function decisionFor(sessionId: string): EngineDecisionDto | null {
+	// Her week has no lifting decisions, whatever was logged before she switched goals.
+	if (goalOf().goal === "health") return null;
 	const s = db
 		.select({ id: sessions.id, title: sessions.title })
 		.from(sessions)
@@ -476,6 +486,27 @@ function reviewTz(): string {
 
 // --- status -------------------------------------------------------------------------------
 
+/** Longer than any coach call may take: an unsettled row older than this never finished. */
+const CALL_RUNNING_MAX_MS = 10 * 60_000;
+
+/** A reserved call stays "in progress" until it settles (src/server/coach/client.ts). */
+function callState(
+	c: {
+		at: number;
+		ok: boolean;
+		durationMs: number | null;
+		error: string | null;
+	},
+	now: number,
+): "ok" | "running" | "failed" {
+	if (c.ok) return "ok";
+	return c.durationMs == null &&
+		c.error === "in progress" &&
+		now - c.at < CALL_RUNNING_MAX_MS
+		? "running"
+		: "failed";
+}
+
 export function adaptStatus(now = Date.now()): AdaptDto {
 	const goal = goalOf().goal;
 	const settings = coachSettings();
@@ -497,7 +528,13 @@ export function adaptStatus(now = Date.now()): AdaptDto {
 			.get(),
 	);
 	const call = db
-		.select({ at: aiCalls.createdAt, task: aiCalls.task, ok: aiCalls.ok })
+		.select({
+			at: aiCalls.createdAt,
+			task: aiCalls.task,
+			ok: aiCalls.ok,
+			durationMs: aiCalls.durationMs,
+			error: aiCalls.error,
+		})
 		.from(aiCalls)
 		.where(mine(aiCalls))
 		.orderBy(desc(aiCalls.createdAt))
@@ -555,7 +592,9 @@ export function adaptStatus(now = Date.now()): AdaptDto {
 					? nextWeeklyReview(now, tz, scheduledDone)
 					: null,
 			tz,
-			lastCall: call ? { at: call.at, task: call.task, ok: call.ok } : null,
+			lastCall: call
+				? { at: call.at, task: call.task, state: callState(call, now) }
+				: null,
 			lastReview: review
 				? {
 						at: review.at,

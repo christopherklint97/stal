@@ -171,6 +171,51 @@ describe("engine decision log", () => {
 		expect(bench?.next.kg).toBeGreaterThan(80);
 		expect(d?.names[BENCH]).toContain("Bench");
 		expect(d?.checks.deload.recommend).toBe(false);
+		// Out of every signal there is, not out of the 2 it takes.
+		expect(d?.checks.deload.of).toBe(4);
+		expect(d?.checks.deload.dismissed).toBe(false);
+	});
+
+	test("an offline batch with two workouts logs only the latest, from today's state", async () => {
+		const u = createTestUser();
+		// Monday's and Wednesday's workouts reach the server together on Thursday.
+		const mon = benchOps(Date.now() - 3 * DAY, 60);
+		const wed = benchOps(Date.now() - DAY, 62.5);
+		await sync(u, [...mon.ops, ...wed.ops]);
+		const rows = decisionRows(u);
+		expect(rows.map((r) => r.sessionId)).toEqual([wed.session]);
+		const d = rows[0].decision as { exercises: { did: { kg: number } }[] };
+		expect(d.exercises[0].did.kg).toBe(62.5);
+		// Monday's "next time" would be Wednesday's state: none is shown for it.
+		const monDetail = await call<SessionDetail>(
+			u,
+			"GET",
+			`/api/sessions/${mon.session}`,
+		);
+		expect(monDetail.data.decision).toBeNull();
+		const wedDetail = await call<SessionDetail>(
+			u,
+			"GET",
+			`/api/sessions/${wed.session}`,
+		);
+		expect(wedDetail.data.decision?.recorded).toBe(true);
+	});
+
+	test("an older session synced or replayed later gets no log", async () => {
+		const u = createTestUser();
+		const newer = benchOps(Date.now() - DAY, 70);
+		const older = benchOps(Date.now() - 4 * DAY, 65);
+		await sync(u, newer.ops);
+		await sync(u, older.ops);
+		// Replayed with a later edit: already finished, so this op did not finish it.
+		const replay = structuredClone(older.ops[0]) as {
+			opId: string;
+			row: { updatedAt: number };
+		};
+		replay.opId = randomUUID();
+		replay.row.updatedAt += 60_000;
+		await sync(u, [replay]);
+		expect(decisionRows(u).map((r) => r.sessionId)).toEqual([newer.session]);
 	});
 
 	test("one sync batch with the sets and the finish logs the finished work", async () => {
@@ -209,6 +254,24 @@ describe("engine decision log", () => {
 		expect(status.health?.lastSessionAt).not.toBeNull();
 		expect(status.ai.reviewAvailable).toBe(false);
 		expect(status.ai.nextReview).toBeNull();
+	});
+
+	test("after switching to Health & energy, a stored lifting log is not shown", async () => {
+		const u = createTestUser();
+		const s = benchOps(Date.now() - DAY, 40);
+		await sync(u, s.ops);
+		expect(decisionRows(u)).toHaveLength(1);
+		await call(u, "PUT", "/api/goal", { goal: "health", health: HEALTH });
+		const detail = await call<SessionDetail>(
+			u,
+			"GET",
+			`/api/sessions/${s.session}`,
+		);
+		expect(detail.status).toBe(200);
+		expect(detail.data.decision).toBeNull();
+		expect(
+			(await call<AdaptDto>(u, "GET", "/api/adapt")).data.rules.last,
+		).toBeNull();
 	});
 });
 
@@ -266,6 +329,34 @@ describe("status endpoint", () => {
 		expect(sb.ai.lastReview).toBeNull();
 		expect(sb.ai.spend.calls).toBe(0);
 		expect(JSON.stringify(sb)).not.toContain(a.id);
+	});
+
+	test("an AI call still in flight shows as running, a stale or failed one as not finished", async () => {
+		const u = createTestUser();
+		const callRow = (createdAt: number, ok: boolean, error: string | null) =>
+			asUser(u, () =>
+				db
+					.insert(aiCalls)
+					.values({
+						userId: u.id,
+						task: "coach_chat",
+						model: "test/model",
+						costUsd: 0.01,
+						ok,
+						error,
+						createdAt,
+					})
+					.run(),
+			);
+		const state = async () =>
+			(await call<AdaptDto>(u, "GET", "/api/adapt")).data.ai.lastCall?.state;
+		// Reserved and not settled (src/server/coach/client.ts reserveCall).
+		callRow(Date.now() - 20 * 60_000, false, "in progress");
+		expect(await state()).toBe("failed");
+		callRow(Date.now() - 30_000, false, "in progress");
+		expect(await state()).toBe("running");
+		callRow(Date.now(), true, null);
+		expect(await state()).toBe("ok");
 	});
 
 	test("a session finished before the log existed is worked out live, not stored", async () => {

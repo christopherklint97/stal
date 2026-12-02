@@ -73,7 +73,9 @@ export function SourceLegend({ health = false }: { health?: boolean }) {
 			</li>
 			<li className="flex items-start gap-2">
 				<SourceTag kind="ai" className="mt-0.5 min-w-14 justify-center" />
-				<span>{t.adapt.source.infoAi}</span>
+				<span>
+					{health ? t.adapt.source.infoAiHealth : t.adapt.source.infoAi}
+				</span>
 			</li>
 			<li className="text-muted-foreground">{t.adapt.source.infoSafety}</li>
 		</ul>

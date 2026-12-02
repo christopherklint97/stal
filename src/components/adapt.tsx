@@ -6,6 +6,7 @@ import { ArrowRight, ChevronRight } from "lucide-react";
 import { reasonText } from "#/engine/progression.ts";
 import { fmt, format, getLocale, type Messages, useT } from "#/i18n/index.ts";
 import { intlLocale } from "#/i18n/locale.ts";
+import { changedCount, deloadText, healthLastAt } from "#/lib/adapt-text.ts";
 import type {
 	AdaptDto,
 	Bootstrap,
@@ -117,9 +118,7 @@ export function DecisionChecks({ d }: { d: EngineDecisionDto }) {
 			: null,
 		c.ramp ? format(t.adapt.rules.ramp, c.ramp) : null,
 		c.reactiveDeload ? t.adapt.rules.reactiveDeload : null,
-		c.deload.recommend
-			? format(t.adapt.rules.deloadYes, { n: c.deload.agreeing })
-			: format(t.adapt.rules.deloadNo, { n: c.deload.agreeing }),
+		deloadText(t, c.deload),
 		c.plateaus.length
 			? format(t.adapt.rules.plateaus, {
 					names: c.plateaus.map((id) => d.names[id] ?? id).join(", "),
@@ -171,16 +170,6 @@ export function NextTimeCard({ decision }: { decision: EngineDecisionDto }) {
 
 // --- Today --------------------------------------------------------------------------------
 
-function latestHealth(h: NonNullable<AdaptDto["health"]>): number | null {
-	const checkin = h.lastCheckinDate
-		? Date.parse(`${h.lastCheckinDate}T12:00:00`)
-		: null;
-	const all = [h.lastSessionAt, h.lastActivityAt, checkin].filter(
-		(x): x is number => x != null && Number.isFinite(x),
-	);
-	return all.length ? Math.max(...all) : null;
-}
-
 /** One line for the AI coach: off, on, the next automatic review, the last run. */
 function aiShort(t: Messages, ai: AdaptDto["ai"]): string {
 	if (!ai.enabled) return t.adapt.ai.shortOff;
@@ -194,9 +183,11 @@ function aiShort(t: Messages, ai: AdaptDto["ai"]): string {
 			? t.adapt.ai.shortManual
 			: t.adapt.ai.shortAsk;
 	const last = ai.lastCall
-		? format(t.adapt.ai.shortLast, {
-				when: fmt.date(ai.lastCall.at, { day: "numeric", month: "short" }),
-			})
+		? ai.lastCall.state === "running"
+			? t.adapt.ai.shortRunning
+			: format(t.adapt.ai.shortLast, {
+					when: fmt.date(ai.lastCall.at, { day: "numeric", month: "short" }),
+				})
 		: t.adapt.ai.neverRunShort;
 	return `${head} · ${last}`;
 }
@@ -210,20 +201,25 @@ export function AdaptCard({ now }: { now: number }) {
 	let rules: string;
 	let rulesNext: string | null = null;
 	if (health) {
-		const last = data?.health ? latestHealth(data.health) : null;
+		const checkins = boot?.health?.profile.checkinMode !== "off";
+		const last = data?.health ? healthLastAt(data.health, checkins) : null;
 		rules = data
 			? last != null
 				? format(t.adapt.health.short, { when: fmt.date(last) })
 				: t.adapt.health.never
-			: t.adapt.health.what;
+			: checkins
+				? t.adapt.health.what
+				: t.adapt.health.whatNoCheckin;
 	} else {
 		const d = data?.rules.last;
 		rules = data
 			? d
-				? format(t.adapt.rules.short, {
-						when: fmt.date(d.finishedAt),
-						n: d.exercises.length,
-					})
+				? format(
+						changedCount(d.exercises)
+							? t.adapt.rules.short
+							: t.adapt.rules.shortNone,
+						{ when: fmt.date(d.finishedAt), n: changedCount(d.exercises) },
+					)
 				: t.adapt.rules.neverRan
 			: t.adapt.rules.what;
 		rulesNext = nextWorkoutText(t, boot, now);

@@ -26,6 +26,7 @@ import {
 } from "#/components/ui.tsx";
 import { useNow } from "#/hooks/use-now.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
+import { healthLastAt } from "#/lib/adapt-text.ts";
 import { ApiError, api } from "#/lib/api.ts";
 import type { AdaptDto, Bootstrap } from "#/lib/api-types.ts";
 import { useApp } from "#/lib/app-store.ts";
@@ -171,16 +172,7 @@ function HealthSection({ data, boot }: { data: AdaptDto; boot: Bootstrap }) {
 	const t = useT();
 	const h = data.health;
 	const checkins = boot.health?.profile.checkinMode !== "off";
-	const times = h
-		? [
-				h.lastSessionAt,
-				h.lastActivityAt,
-				h.lastCheckinDate && checkins
-					? Date.parse(`${h.lastCheckinDate}T12:00:00`)
-					: null,
-			].filter((x): x is number => x != null && Number.isFinite(x))
-		: [];
-	const last = times.length ? Math.max(...times) : null;
+	const last = h ? healthLastAt(h, checkins) : null;
 	const why = (boot.health?.reasons ?? [])
 		.map((r) => t.health.reasons[r])
 		.filter((x): x is string => !!x);
@@ -257,10 +249,17 @@ function AiSection({
 	}
 
 	const last = ai.lastCall
-		? format(ai.lastCall.ok ? t.adapt.ai.lastRun : t.adapt.ai.lastRunFailed, {
-				task: t.adapt.ai.task[ai.lastCall.task] ?? ai.lastCall.task,
-				when: when(ai.lastCall.at),
-			})
+		? format(
+				ai.lastCall.state === "ok"
+					? t.adapt.ai.lastRun
+					: ai.lastCall.state === "running"
+						? t.adapt.ai.lastRunRunning
+						: t.adapt.ai.lastRunFailed,
+				{
+					task: t.adapt.ai.task[ai.lastCall.task] ?? ai.lastCall.task,
+					when: when(ai.lastCall.at),
+				},
+			)
 		: null;
 	return (
 		<Card>
@@ -269,7 +268,9 @@ function AiSection({
 				kind="ai"
 				state={ai.enabled ? t.adapt.ai.on : t.adapt.ai.off}
 			/>
-			<p className="mt-1 text-muted-foreground text-sm">{t.adapt.ai.what}</p>
+			<p className="mt-1 text-muted-foreground text-sm">
+				{data.goal === "health" ? t.adapt.ai.whatHealth : t.adapt.ai.what}
+			</p>
 			{!ai.enabled && <p className="mt-3 text-sm">{t.adapt.ai.offNoKey}</p>}
 			{ai.enabled && (
 				<div className="mt-3 divide-y text-sm">
