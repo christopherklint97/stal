@@ -139,26 +139,31 @@ export function advanceLiftState(state: LiftState, e: Exposure): LiftState {
 	};
 }
 
+/** The straight working sets of an exposure (no failure, AMRAP or drop sets). */
+const straight = (e: Exposure) =>
+	working(e).filter((s) => s.setType === "working");
+
+/** Loaded past its ghost (beyond LOAD_TOLERANCE_KG): raised by hand. */
+const aboveGhost = (s: ExposureSet) =>
+	s.targetKg != null && s.kg != null && s.kg > s.targetKg + LOAD_TOLERANCE_KG;
+
 /**
- * A straight working set at (or below) the load it was given: the only kind the engine reads
- * as "done as planned". Failure, AMRAP and drop sets aren't. A load raised by hand past the
- * ghost isn't either: nobody planned it, so nothing can be assumed about its effort. A set with
- * no ghost load (picked by the lifter) has nothing to be raised past (design choice).
+ * Some straight set was loaded past its ghost. Raising one set's load carries it down to the
+ * later sets' ghosts (src/lib/workout.ts updateSet), so those look as planned when they weren't:
+ * the whole exposure counts as raised by hand. Nobody planned it, so nothing is assumed about
+ * its effort and it isn't "done as prescribed".
  */
-export const asPlanned = (s: ExposureSet) =>
-	s.setType === "working" &&
-	(s.targetKg == null ||
-		s.kg == null ||
-		s.kg <= s.targetKg + LOAD_TOLERANCE_KG);
+export const raisedByHand = (e: Exposure) => straight(e).some(aboveGhost);
 
 /**
  * Reps in reserve the engine prescribes from, for a logged set:
  * - failure and AMRAP sets: 0 (taken as far as they go);
- * - a straight working set at its ghost load: the logged rating, else the exposure's target RIR
- *   when it hit its target reps (the plan's rep floor without one), else 0
- *   (src/engine/e1rm.ts effectiveRir);
- * - anything else (a load raised by hand, an exposure that isn't recent): the logged rating,
- *   else plain Epley.
+ * - a straight working set at its ghost load, in an exposure not raised by hand: the logged
+ *   rating, else the exposure's target RIR when it hit its target reps (the plan's rep floor
+ *   without one), else 0 (src/engine/e1rm.ts effectiveRir);
+ * - anything else (no ghost load, a load raised by hand, a drop set, an exposure that isn't
+ *   recent): the logged rating, else plain Epley. A load the lifter picked says nothing about
+ *   how hard it was meant to be.
  * Plateau, trend and record checks never use this: they read the logged rating only.
  */
 export function exposureSetRir(
@@ -169,7 +174,12 @@ export function exposureSetRir(
 ): EffectiveRir {
 	if (s.setType === "failure" || s.setType === "amrap")
 		return { rir: 0, source: "none" };
-	if (!trusted || !asPlanned(s))
+	if (
+		!trusted ||
+		s.setType !== "working" ||
+		s.targetKg == null ||
+		raisedByHand(e)
+	)
 		return { rir: s.rir, source: s.rir == null ? "none" : "logged" };
 	return effectiveRir(
 		{ reps: s.reps, rir: s.rir },
@@ -532,38 +542,37 @@ function stepUp(
 		: roundLoad(from + loadStep(type, settings), type, settings, "nearest");
 }
 
-/** The straight working sets of an exposure (no failure, AMRAP or drop sets). */
-const straight = (e: Exposure) =>
-	working(e).filter((s) => s.setType === "working");
-
 /**
  * The exposure was done as prescribed: every planned set done as a straight set at its target
- * reps (the plan's rep floor without one) and not above its ghost load, and no logged rating more
- * than one rep harder than planned (DEFAULT_RIR when the plan had no target RIR). Failure, AMRAP
- * and drop sets don't count towards it.
+ * reps (the plan's rep floor without one), none raised past its ghost load, and no logged rating
+ * more than one rep harder than planned (DEFAULT_RIR when the plan had no target RIR). Failure,
+ * AMRAP and drop sets don't count towards it. A set with no ghost load (picked by the lifter) has
+ * nothing to be raised past.
  */
 export function doneAsPrescribed(e: Exposure): boolean {
 	const work = straight(e);
 	if (work.length === 0 || work.length < (e.targetSets ?? 1)) return false;
-	if (!work.every(asPlanned)) return false;
+	if (raisedByHand(e)) return false;
 	if (!work.every((s) => (s.reps ?? 0) >= (s.targetReps ?? e.repMin ?? 0)))
 		return false;
 	const hardest = hardestRir(work);
 	return hardest == null || hardest >= (e.targetRir ?? DEFAULT_RIR) - 1;
 }
 
-/** Last time's rep target: the highest per-set target (the top of the range without any). */
-function repTarget(e: Exposure): number | null {
-	const ts = straight(e).flatMap((s) =>
-		s.targetReps == null ? [] : [s.targetReps],
-	);
-	return ts.length ? Math.max(...ts) : e.repMax;
+/**
+ * The reps the floor holds a load for: the fewest any straight set did (they're all at least
+ * the target when done as prescribed, but a free session's target is the top of its range).
+ */
+function floorReps(e: Exposure): number | null {
+	const reps = straight(e).flatMap((s) => (s.reps == null ? [] : [s.reps]));
+	return reps.length ? Math.min(...reps) : null;
 }
 
-/** Heaviest straight working set: the load the floor holds. */
-const straightTopKg = (e: Exposure) =>
+/** Lightest straight working set: the load the floor holds (a pyramid is held at its base). */
+const floorKg = (e: Exposure) =>
 	straight(e).reduce<number | null>(
-		(m, s) => (s.kg == null ? m : Math.max(m ?? 0, s.kg)),
+		(m, s) =>
+			s.kg == null ? m : Math.min(m ?? Number.POSITIVE_INFINITY, s.kg),
 		null,
 	);
 
@@ -597,9 +606,10 @@ function withNotes(
 
 /**
  * No-surprise rule for e1RM-based loads (ramp-in, the first LP load, RPE top sets). After a
- * session done exactly as prescribed with at least one set left unrated, the next load for the
- * same or fewer reps is never below the load just done: the assumed effort behind the e1RM may
- * be conservative, but the lifter just showed the load is right. Not when:
+ * session done exactly as prescribed with at least one set left unrated, the next load for no
+ * more reps than the fewest done is never below the lightest straight load just done: the
+ * effort behind the e1RM may be read conservatively, but the lifter just showed that load is
+ * right. The floor only holds; it never raises a load past one already done. Not when:
  * - every set was rated: the ratings drive the load (autoregulation), as before;
  * - the plan eases off (a higher target RIR than last time, a load multiplier below 1; deloads
  *   never get here);
@@ -617,8 +627,8 @@ function guardLoad(
 	if (loadType === "bodyweight" || loadType === "band")
 		return { kg, notes: [] };
 	const last = lastComparable(input.state, plan.repMin, plan.repMax);
-	const lastKg = last ? straightTopKg(last) : null;
-	const target = last ? repTarget(last) : null;
+	const lastKg = last ? floorKg(last) : null;
+	const target = last ? floorReps(last) : null;
 	if (!last || lastKg == null || target == null) return { kg, notes: [] };
 	if (last.at < trustedSince(input)) return { kg, notes: [] };
 	if (reps > target)

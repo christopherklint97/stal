@@ -382,9 +382,9 @@ describe("only a straight set done as planned, recently and unrated, is read gen
 	test("drop sets are left out of the estimate", () => {
 		const s = rpe([
 			{ kg: 100, reps: 5, rir: 2 },
-			{ kg: 60, reps: 20, setType: "drop" },
+			{ kg: 95, reps: 12, setType: "drop" },
 		]);
-		// 100 × (1 + 7/30) = 123.3; the 60 × 20 drop set would read 100 at the cap.
+		// 100 × (1 + 7/30) = 123.3; counted, the 95 × 12 drop set would read 95 × 1.4 = 133.
 		expect(e1rmPoints(s, ANY).map((x) => x.e1rm)).toEqual([123.3]);
 	});
 
@@ -520,6 +520,145 @@ describe("only a straight set done as planned, recently and unrated, is read gen
 		);
 		expect(q.sets[0].kg).toBeLessThan(80);
 		expect(q.text).not.toContain("kept at");
+	});
+});
+
+describe("loads the lifter chose, and the floor's limits", () => {
+	test("raising set 1 carries down to the later ghosts: the whole exposure reads as logged", () => {
+		// Ghost 50 × 8 at RIR 4; set 1 typed as 60, which rewrites sets 2 and 3's ghosts to 60
+		// (src/lib/workout.ts updateSet). All unrated; ramp week 3 asks for RIR 3.
+		const s = fold([
+			exposure(
+				1,
+				[
+					{ kg: 60, reps: 8, targetKg: 50 },
+					{ kg: 60, reps: 8, targetKg: 60 },
+					{ kg: 60, reps: 8, targetKg: 60 },
+				],
+				{ repMin: 6, repMax: 8, targetRir: 4 },
+			),
+		]);
+		const p = prescribe(
+			input(
+				s,
+				{ repMin: 6, repMax: 8, targetRir: 3, sets: 3, role: "main" },
+				{ loadType: "barbell" },
+			),
+		);
+		// Plain Epley: 60 × (1 + 8/30) = 76; 8 at RIR 3 → 55.6 → 55, as before the fix.
+		expect(p.sets[0]).toEqual({ kg: 55, reps: 8 });
+		expect(p.text).not.toContain("No effort rating");
+		expect(p.text).not.toContain("kept at");
+	});
+
+	test("the floor never holds a load for more reps than the fewest done", () => {
+		// A free session (default 8–12 at RIR 2): 3 × 100 × 8, unrated, no ghost loads.
+		const free = (targetKg: number | null) =>
+			fold([
+				exposure(
+					1,
+					[100, 100, 100].map((kg) => ({
+						kg,
+						reps: 8,
+						targetKg,
+						targetReps: null,
+					})),
+					{ repMin: 8, repMax: 12, targetRir: 2, mode: "rpe" },
+				),
+			]);
+		const routine = {
+			repMin: 8,
+			repMax: 12,
+			targetRir: 2,
+			sets: 3,
+			role: "main" as const,
+		};
+		const over = { loadType: "barbell" as const, phase: "build" as const };
+		const p = prescribe(input(free(null), routine, over));
+		// 100 × (1 + 8/30) = 126.7; 12 at RIR 2 → 86.4 → 85, as before the fix (not 100 × 12).
+		expect(p.sets[0]).toEqual({ kg: 85, reps: 12 });
+		expect(p.text).not.toContain("kept at");
+		// With ghost loads too: 8 reps done, so 12 aren't held at 100.
+		const g = prescribe(input(free(100), routine, over));
+		expect(g.sets[0].reps).toBe(12);
+		expect(g.sets[0].kg ?? 0).toBeLessThan(100);
+		expect(g.text).not.toContain("kept at");
+	});
+
+	test("a set with no ghost load gets no assumed effort", () => {
+		// 60 × 8 taken to failure but logged as a plain unrated set, the load picked by the lifter.
+		const s = fold([
+			exposure(1, [{ kg: 60, reps: 8, targetKg: null }], {
+				repMin: 6,
+				repMax: 8,
+				targetRir: 4,
+			}),
+		]);
+		const p = prescribe(
+			input(
+				s,
+				{ repMin: 6, repMax: 8, targetRir: 2, sets: 1, role: "main" },
+				{ loadType: "barbell", phase: "build" },
+			),
+		);
+		// Plain Epley: 60 × (1 + 8/30) = 76; 8 at RIR 2 → 57 → 55 (read at RIR 4 it was 62.5).
+		// The floor still holds the load done, and never more.
+		expect(p.sets[0]).toEqual({ kg: 60, reps: 8 });
+		expect(p.text).not.toContain("No effort rating");
+		expect(p.text).toContain("kept at 60 kg");
+	});
+
+	test("a pyramid with no ghost loads is held at its lightest load, never raised", () => {
+		const s = fold([
+			exposure(
+				1,
+				[60, 70, 80].map((kg) => ({ kg, reps: 8, targetKg: null })),
+				{ repMin: 6, repMax: 8, targetRir: 4 },
+			),
+		]);
+		const p = prescribe(
+			input(
+				s,
+				{ repMin: 6, repMax: 8, targetRir: 4, sets: 3, role: "main" },
+				{ loadType: "barbell" },
+			),
+		);
+		// 80 × (1 + 8/30) = 101.3; 8 at RIR 4 → 72.4 → 70, as before the fix (not 3 × 80).
+		expect(p.sets.map((x) => x.kg)).toEqual([70, 70, 70]);
+		expect(p.text).not.toContain("kept at");
+	});
+
+	test("the owner's sets (no ghost loads): curls hold 16, bench 50 × 8 → 42.5 × 10", () => {
+		const curls = fold([
+			exposure(
+				1,
+				[16, 16].map((kg) => ({ kg, reps: 12, targetKg: null })),
+				{ repMin: 10, repMax: 12, targetRir: 4 },
+			),
+		]);
+		const c = prescribe(input(curls));
+		expect(c.sets).toEqual([
+			{ kg: 16, reps: 12 },
+			{ kg: 16, reps: 12 },
+		]);
+		expect(c.text).toContain("kept at 16 kg");
+		const bench = fold([
+			exposure(
+				1,
+				[50, 50].map((kg) => ({ kg, reps: 8, targetKg: null })),
+				{ repMin: 5, repMax: 8, targetRir: 4 },
+			),
+		]);
+		const b = prescribe(
+			input(
+				bench,
+				{ repMin: 6, repMax: 10, role: "main" },
+				{ loadType: "barbell" },
+			),
+		);
+		// Plain Epley: 50 × (1 + 8/30) = 63.3; 10 at RIR 4 → 43.2 → 42.5. More reps, so lighter.
+		expect(b.sets[0]).toEqual({ kg: 42.5, reps: 10 });
+		expect(b.text).toContain("More reps next time (10 vs 8)");
 	});
 });
 
