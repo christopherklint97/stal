@@ -192,6 +192,7 @@ describe("band and bodyweight loads are for the health plan", () => {
 		expect(setModeOf([], ex, false)).toBe("kg");
 		// The strength engine keeps its kg prescription for it.
 		const p = prescribe({
+			now: 0,
 			plan: {
 				sets: 3,
 				repMin: 8,

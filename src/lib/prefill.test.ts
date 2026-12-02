@@ -169,10 +169,11 @@ describe("prefill priority and labels", () => {
 			[14, "last"],
 			[14, "last"],
 		]);
-		// Never logged: from bench, 70 × 0.33 × 0.8 = 18.5; 12 reps at RIR 4 → 12.1 → 10.
+		// Never logged: from bench, from its logged e1RM (estimates for new lifts read logged
+		// ratings only): 63.3 × 0.33 × 0.8 = 16.7; 12 reps at RIR 4 → 10.9 → 10.
 		expect(ghosts(state, 2)).toEqual(Array(3).fill([10, `estimate:${BENCH}`]));
 		expect(state.entries[2].targetReason).toBe(
-			"Estimate from Bench Press (e1RM 70 kg × 0.26, per dumbbell): 12 reps at RIR 4, kept light. Your first session calibrates it.",
+			"Estimate from Bench Press (e1RM 63.3 kg × 0.26, per dumbbell): 12 reps at RIR 4, kept light. Your first session calibrates it.",
 		);
 		// Nothing related logged: the empty bar.
 		expect(ghosts(state, 3)).toEqual([
@@ -194,9 +195,9 @@ describe("prefill priority and labels", () => {
 			targetRir: 3,
 			targetLoadKg: null,
 		});
-		// 70 × 0.8 (unlisted barbell press) × 0.8 = 44.8; 12 reps at RIR 4 → 29.2 → 27.5.
+		// 63.3 × 0.8 (unlisted barbell press) × 0.8 = 40.5; 12 reps at RIR 4 → 26.4 → 25.
 		expect(p.sets).toEqual(
-			Array(2).fill({ weightKg: 27.5, reps: 12, source: `estimate:${BENCH}` }),
+			Array(2).fill({ weightKg: 25, reps: 12, source: `estimate:${BENCH}` }),
 		);
 	});
 

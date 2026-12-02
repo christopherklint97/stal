@@ -8,13 +8,11 @@ import {
 	estimateE1rm,
 	type StrengthRef,
 	strengthRefs,
-	TRANSFER_MAX_REPS,
 } from "#/engine/estimate.ts";
 import type { SessionPlan } from "#/engine/health/session.ts";
 import { nextUp } from "#/engine/health/week.ts";
 import { LOWER_BODY } from "#/engine/muscles.ts";
 import {
-	exposureSetRir,
 	type LiftState,
 	type Prescription,
 	prescribe,
@@ -73,6 +71,8 @@ export type Ctx = {
 	readiness: ReadinessLevel | null;
 	/** On the Health & energy goal: no start estimates anywhere (plain loads only). */
 	healthGoal?: boolean;
+	/** When the programme's comeback ramp started (ms); null without one. */
+	rampStartAt?: number | null;
 };
 
 type CtxSource = Pick<
@@ -103,7 +103,18 @@ export function ctxFor(
 		reactiveDeload: Boolean(week?.reactiveDeload),
 		readiness: opts.readiness ?? null,
 		healthGoal: boot.goal === "health",
+		rampStartAt: rampStartOf(boot.programme),
 	};
+}
+
+/**
+ * Start of the programme's comeback ramp, when it opens with ramp-in weeks: the earliest moment
+ * its start date begins in any time zone (UTC+14), so a first session is never "before" it.
+ */
+function rampStartOf(p: CtxSource["programme"]): number | null {
+	if (!p?.weeks.some((w) => w.phase === "ramp_in")) return null;
+	const t = Date.parse(`${p.startDate}T00:00:00Z`);
+	return Number.isFinite(t) ? t - 14 * 3_600_000 : null;
 }
 
 /** Level of a check-in against the earlier ones (personal baseline). */
@@ -149,18 +160,8 @@ function refsOf(ctx: Ctx): StrengthRef[] {
 	const cached = refCache.get(ctx);
 	if (cached) return cached;
 	const refs = strengthRefs({
-		// Unrated sets that hit their target read at the planned RIR, as in the engine.
 		exposures: Object.fromEntries(
-			Object.entries(ctx.liftStates).map(([id, st]) => [
-				id,
-				st.exposures.map((e) => ({
-					at: e.at,
-					sets: e.sets.map((s) => ({
-						...s,
-						rir: exposureSetRir(e, s, TRANSFER_MAX_REPS).rir,
-					})),
-				})),
-			]),
+			Object.entries(ctx.liftStates).map(([id, st]) => [id, st.exposures]),
 		),
 		lastSessions: Object.fromEntries(
 			Object.entries(ctx.lastPerformance).map(([id, p]) => [
@@ -238,6 +239,8 @@ export function prescriptionFor(
 		readiness: ctx.readiness,
 		settings: ctx.settings,
 		estimate: startEstimate(ctx, exerciseId),
+		now: ctx.now,
+		rampStartAt: ctx.rampStartAt ?? null,
 	});
 }
 

@@ -26,6 +26,9 @@ type Done = {
 	reps: number;
 	rir?: number | null;
 	targetReps?: number | null;
+	/** The ghost load; defaults to the load done (as prescribed). */
+	targetKg?: number | null;
+	setType?: string;
 };
 
 /** One session's sets on one lift, with what was planned. */
@@ -48,12 +51,12 @@ const exposure = (
 	repMax: plan.repMax,
 	targetRir: plan.targetRir,
 	sets: sets.map((s) => ({
-		setType: "working",
+		setType: s.setType ?? "working",
 		kg: s.kg,
 		reps: s.reps,
 		rir: s.rir ?? null,
 		targetReps: s.targetReps === undefined ? plan.repMax : s.targetReps,
-		targetKg: null,
+		targetKg: s.targetKg === undefined ? s.kg : s.targetKg,
 	})),
 });
 
@@ -81,8 +84,13 @@ const input = (
 	state,
 	baselineE1rm: null,
 	settings: DEFAULT_SETTINGS,
+	// Three days after the last session.
+	now: (state?.exposures.at(-1)?.at ?? 0) + 3 * 86_400_000,
 	...over,
 });
+
+/** The prescription reading, with every exposure recent enough to trust. */
+const ANY = { since: Number.NEGATIVE_INFINITY };
 
 const top = (p: Prescription) =>
 	p.sets.reduce<number | null>(
@@ -148,7 +156,7 @@ describe("the owner's Upper 1 (ramp-in week 1, nothing rated)", () => {
 			{ kg: 16, reps: 12 },
 		]);
 		expect(p.text).toBe(
-			"Ramp-in: 12 reps at RIR 4 · No effort rating: assumed about 4 reps in reserve as planned · kept at 16 kg: every set done as planned last time",
+			"Ramp-in: 12 reps at RIR 4 · No effort rating: counted as 0 reps in reserve (an estimate counts at most 12 reps) · kept at 16 kg: every set done as planned last time",
 		);
 	});
 
@@ -232,8 +240,10 @@ describe("estimates stay honest", () => {
 				{ repMin: 8, repMax: 8, targetRir: 4 },
 			),
 		]);
-		// Best set: 8 reps at the assumed RIR 4 = 70. The missed set reads as plain Epley: 60.
-		expect(e1rmPoints(s)[0].e1rm).toBe(70);
+		// Prescribing: 8 reps at the assumed RIR 4 = 70 (the missed set reads as plain Epley: 60).
+		// Plateau, trend and record checks read the logged effort only: plain Epley, 63.3.
+		expect(e1rmPoints(s, ANY)[0].e1rm).toBe(70);
+		expect(e1rmPoints(s)[0].e1rm).toBe(63.3);
 		const missed = fold([
 			exposure(
 				1,
@@ -321,7 +331,195 @@ describe("rated or high-rep sets past Epley's range (reps + RIR > 12)", () => {
 		]);
 		// Plateau and trend checks: no point past the cap (reps progress there isn't a plateau).
 		expect(e1rmPoints(state)).toEqual([]);
-		expect(e1rmPoints(state, true).map((x) => x.e1rm)).toEqual([19.6]);
+		expect(e1rmPoints(state, ANY).map((x) => x.e1rm)).toEqual([19.6]);
+	});
+});
+
+describe("only a straight set done as planned, recently and unrated, is read generously", () => {
+	// A main lift in a build week, RPE mode: 3 × 5 at RIR 2 last time, 100 kg ghost.
+	const rpe = (sets: Done[], targetRir: number | null = 2, at = 1) =>
+		fold([
+			exposure(at, sets, {
+				repMin: 5,
+				repMax: 5,
+				targetRir,
+				targetSets: sets.length,
+				mode: "rpe",
+			}),
+		]);
+	const build = {
+		repMin: 5,
+		repMax: 5,
+		targetRir: 2,
+		sets: 3,
+		role: "main" as const,
+	};
+	const over = { loadType: "barbell" as const, phase: "build" as const };
+	const next = (state: LiftState, o: Partial<PrescribeInput> = {}) =>
+		prescribe(input(state, build, { ...over, ...o }));
+	const x3 = (d: Done): Done[] => [d, d, d];
+
+	test("failure sets count as RIR 0 and don't hold the load", () => {
+		const p = next(rpe(x3({ kg: 100, reps: 5, setType: "failure" })));
+		// 100 × (1 + 5/30) = 116.7; 5 at RIR 2 → 94.6 → 92.5, as before the fix.
+		expect(p.sets[0]).toEqual({ kg: 92.5, reps: 5 });
+		expect(p.reason.notes).toBeUndefined();
+	});
+
+	test("an AMRAP set counts as RIR 0, not at the plan's RIR", () => {
+		const p = next(
+			rpe([
+				{ kg: 100, reps: 5, rir: 2 },
+				{ kg: 100, reps: 5, rir: 2 },
+				{ kg: 100, reps: 8, setType: "amrap" },
+			]),
+		);
+		// 100 × (1 + 8/30) = 126.7; 5 at RIR 2 → 102.7 → 102.5, as before the fix.
+		expect(p.sets[0]).toEqual({ kg: 102.5, reps: 5 });
+		expect(p.text).not.toContain("No effort rating");
+	});
+
+	test("drop sets are left out of the estimate", () => {
+		const s = rpe([
+			{ kg: 100, reps: 5, rir: 2 },
+			{ kg: 60, reps: 20, setType: "drop" },
+		]);
+		// 100 × (1 + 7/30) = 123.3; the 60 × 20 drop set would read 100 at the cap.
+		expect(e1rmPoints(s, ANY).map((x) => x.e1rm)).toEqual([123.3]);
+	});
+
+	test("a load raised by hand past the ghost: no assumed effort, no hold", () => {
+		// Ghost 50 × 8 at RIR 4, loaded to 60 × 8, unrated; ramp week 3 asks for RIR 3.
+		const hand = fold([
+			exposure(
+				1,
+				[
+					{ kg: 60, reps: 8, targetKg: 50 },
+					{ kg: 60, reps: 8, targetKg: 50 },
+				],
+				{ repMin: 6, repMax: 8, targetRir: 4 },
+			),
+		]);
+		const p = prescribe(
+			input(
+				hand,
+				{ repMin: 6, repMax: 8, targetRir: 3 },
+				{ loadType: "barbell" },
+			),
+		);
+		// Plain Epley: 60 × (1 + 8/30) = 76; 8 at RIR 3 → 55.6 → 55, as before the fix.
+		expect(p.sets[0]).toEqual({ kg: 55, reps: 8 });
+		expect(p.text).not.toContain("No effort rating");
+		// Within rounding of the ghost it still counts as the ghost.
+		const same = fold([
+			exposure(
+				1,
+				[
+					{ kg: 50, reps: 8, targetKg: 49.9 },
+					{ kg: 50, reps: 8, targetKg: 49.9 },
+				],
+				{ repMin: 6, repMax: 8, targetRir: 4 },
+			),
+		]);
+		expect(
+			prescribe(
+				input(
+					same,
+					{ repMin: 6, repMax: 8, targetRir: 3 },
+					{ loadType: "barbell" },
+				),
+			).sets[0].kg,
+		).toBe(50);
+	});
+
+	test("rated harder than planned: the ratings drive the load, no hold", () => {
+		// An RPE top set at RIR 2, done 100 × 5 and rated RIR 1.
+		const p = next(rpe(x3({ kg: 100, reps: 5, rir: 1 })));
+		// 100 × (1 + 6/30) = 120; 5 at RIR 2 → 97.3 → 95, as before the fix.
+		expect(p.sets[0]).toEqual({ kg: 95, reps: 5 });
+		expect(p.reason.notes).toBeUndefined();
+	});
+
+	test("every set rated as planned: no hold either (autoregulation decides)", () => {
+		const p = next(rpe(x3({ kg: 100, reps: 5, rir: 2 })));
+		expect(p.text).not.toContain("kept at");
+	});
+
+	test("no target RIR: compared with the default RIR 2, not taken as met", () => {
+		// One set rated RIR 0 (two harder than the default), two unrated.
+		const s = rpe(
+			[
+				{ kg: 100, reps: 5, rir: 0 },
+				{ kg: 100, reps: 5 },
+				{ kg: 100, reps: 5 },
+			],
+			null,
+		);
+		expect(next(s).text).not.toContain("kept at");
+		// Unrated at the default effort: held for the same reps at RIR 2...
+		const ok = rpe(x3({ kg: 100, reps: 5 }), null);
+		expect(next(ok).sets[0].kg).toBeGreaterThanOrEqual(100);
+		// ...but not when the plan now asks for more in reserve than the default.
+		const easier = prescribe(
+			input(ok, { ...build, targetRir: 3 }, { ...over }),
+		);
+		expect(easier.text).not.toContain("kept at");
+	});
+
+	test("an exposure older than three weeks isn't held", () => {
+		const s = rpe(x3({ kg: 100, reps: 5 }));
+		const at = s.exposures[0].at;
+		expect(next(s, { now: at + 5 * DAY }).sets[0].kg).toBeGreaterThanOrEqual(
+			100,
+		);
+		const old = next(s, { now: at + 22 * DAY });
+		expect(old.sets[0].kg).toBeLessThan(100);
+		expect(old.text).not.toContain("kept at");
+	});
+
+	test("after a break, the comeback ramp isn't held at the pre-break load", () => {
+		// 80 × 8 rated RIR 0 before the break, then the programme's ramp-in starts.
+		const pre = fold([
+			exposure(
+				1,
+				[
+					{ kg: 80, reps: 8, rir: 0 },
+					{ kg: 80, reps: 8, rir: 0 },
+				],
+				{ repMin: 6, repMax: 8, targetRir: null, mode: "lp" },
+			),
+		]);
+		const at = pre.exposures[0].at;
+		const ramp = { repMin: 6, repMax: 8, targetRir: 4, role: "main" as const };
+		const p = prescribe(
+			input(pre, ramp, {
+				loadType: "barbell",
+				now: at + 120 * DAY,
+				rampStartAt: at + 110 * DAY,
+			}),
+		);
+		// 80 × (1 + 8/30) = 101.3; 8 at RIR 4 → 72.4 → 70, as before the fix.
+		expect(p.sets[0]).toEqual({ kg: 70, reps: 8 });
+		// Unrated and only a week before the ramp started: still not held.
+		const unrated = fold([
+			exposure(
+				1,
+				[
+					{ kg: 80, reps: 8 },
+					{ kg: 80, reps: 8 },
+				],
+				{ repMin: 6, repMax: 8, targetRir: 4 },
+			),
+		]);
+		const q = prescribe(
+			input(unrated, ramp, {
+				loadType: "barbell",
+				now: at + 10 * DAY,
+				rampStartAt: at + 7 * DAY,
+			}),
+		);
+		expect(q.sets[0].kg).toBeLessThan(80);
+		expect(q.text).not.toContain("kept at");
 	});
 });
 
@@ -378,21 +576,29 @@ describe("property: done as prescribed, unrated → never lighter for the same r
 				for (const ramp of [2, 3] as const)
 					for (const startKg of [10, 22.5, 40, 61.5, 100])
 						for (const baseline of [null, startKg * 1.3])
-							test(`${key} ramp ${ramp} start ${startKg} baseline ${baseline}`, () => {
-								simulate({
-									reps: slot.reps,
-									role: slot.role,
-									loadType: slot.loadType,
-									isolation: Boolean(slot.isolation),
-									spinal: Boolean(slot.spinal),
-									ramp,
-									startKg,
-									baseline,
+							for (const rated of [null, 0, -1] as const)
+								test(`${key} ramp ${ramp} start ${startKg} baseline ${baseline} rated ${rated ?? "no"}`, () => {
+									simulate({
+										rated,
+										reps: slot.reps,
+										role: slot.role,
+										loadType: slot.loadType,
+										isolation: Boolean(slot.isolation),
+										spinal: Boolean(slot.spinal),
+										ramp,
+										startKg,
+										baseline,
+									});
 								});
-							});
 			}
 
+	/**
+	 * `rated`: null leaves every set unrated (the floor's case); 0 rates them at the planned RIR,
+	 * -1 one rep harder. Rated, the engine must read them exactly as before the fix (logged
+	 * effort, no assumption, no floor), so the next load is never above what it used to be.
+	 */
 	function simulate(o: {
+		rated: null | 0 | -1;
 		reps: [number, number];
 		role: "main" | "secondary" | "accessory";
 		loadType: LoadType;
@@ -430,13 +636,25 @@ describe("property: done as prescribed, unrated → never lighter for the same r
 				);
 				const kg: number = top(p) ?? prev?.kg ?? o.startKg;
 				const reps = p.sets[0].reps;
-				if (prev && reps <= prev.reps)
-					expect({ week: w.week, session, kg }).toEqual({
-						week: w.week,
-						session,
-						kg: Math.max(kg, prev.kg),
-					});
-				// Done exactly as prescribed, nothing rated.
+				if (o.rated == null) {
+					if (prev && reps <= prev.reps)
+						expect({ week: w.week, session, kg }).toEqual({
+							week: w.week,
+							session,
+							kg: Math.max(kg, prev.kg),
+						});
+				} else {
+					// Upper bound: rated sets get no floor and no assumed effort. Within Epley's range the
+					// engine's estimate is the honest (logged-effort) one it used before the fix.
+					expect(p.reason.notes ?? []).toEqual([]);
+					const inRange = state.exposures.every((e) =>
+						e.sets.every((x) => (x.reps ?? 0) + (x.rir ?? 0) <= 12),
+					);
+					if (inRange)
+						expect(e1rmPoints(state, ANY)).toEqual(e1rmPoints(state));
+				}
+				const logged = o.rated == null ? null : Math.max(0, rir + o.rated);
+				// Done exactly as prescribed: unrated, or rated at or harder than planned.
 				i++;
 				state = advanceLiftState(
 					state,
@@ -445,6 +663,7 @@ describe("property: done as prescribed, unrated → never lighter for the same r
 						p.sets.map((s) => ({
 							kg: s.kg ?? kg,
 							reps: s.reps,
+							rir: logged,
 							targetReps: s.reps,
 						})),
 						{
