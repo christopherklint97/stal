@@ -19,6 +19,12 @@ import {
 import { PrescriptionText } from "#/components/exercise-line.tsx";
 import { GoalPrompt, HealthToday } from "#/components/health.tsx";
 import {
+	liftWeekOf,
+	runDays,
+	TodayStatus,
+	WeekStrip,
+} from "#/components/lift-week.tsx";
+import {
 	CheckinPrompts,
 	dayLabel,
 	GateBanner,
@@ -60,6 +66,10 @@ function Today() {
 	const ui = useUi();
 	const start = useStartWorkout();
 	const now = useNow(30_000);
+	// The run plan, for today's run and the week strip.
+	const running = useFetch<RunningDto>(
+		ui.running && boot && boot.goal !== "health" ? "/api/running" : null,
+	);
 	// Routine starts go through the readiness check-in first.
 	const [checkFor, setCheckFor] = useState<{
 		routine: RoutineDto;
@@ -122,6 +132,8 @@ function Today() {
 								now={now}
 								canStart={!active}
 								onStart={(r) => begin(r, r.name)}
+								running={ui.running ? running.data : null}
+								onMoved={running.reload}
 							/>
 						) : boot.goal == null ? (
 							<GoalPrompt />
@@ -141,7 +153,9 @@ function Today() {
 								</EmptyState>
 							</Card>
 						)}
-						{ui.running && <RunToday />}
+						{ui.running && (
+							<RunToday s={running.data} reload={running.reload} />
+						)}
 						{!active && (
 							<section aria-labelledby="quick-start" className="space-y-2">
 								<h2
@@ -217,9 +231,8 @@ function Today() {
 }
 
 /** Today's run after the lifting (lift first on a shared day), check-ins and the pain gate. */
-function RunToday() {
+function RunToday({ s, reload }: { s: RunningDto | null; reload: () => void }) {
 	const t = useT();
-	const { data: s, reload } = useFetch<RunningDto>("/api/running");
 	if (!s?.plan) return null;
 	return (
 		<>
@@ -279,15 +292,20 @@ function ProgrammeToday({
 	now,
 	canStart,
 	onStart,
+	running,
+	onMoved,
 }: {
 	boot: Bootstrap;
 	programme: ProgrammeDto;
 	now: number;
 	canStart: boolean;
 	onStart: (r: ProgrammeDto["sessions"][number]) => void;
+	running: RunningDto | null;
+	onMoved: () => void;
 }) {
 	const t = useT();
 	const exercises = useExerciseMap();
+	const [anyway, setAnyway] = useState(false);
 	const next = programme.sessions.find((s) => !s.doneSessionId);
 	const lastWeek = programme.weeks.at(-1)?.week ?? 1;
 	if (!next)
@@ -309,70 +327,93 @@ function ProgrammeToday({
 	const thisWeek = programme.sessions.filter((s) => s.week === next.week);
 	// What the logger will prefill, computed the same way (readiness may trim it at start).
 	const ctx = ctxFor(boot, next.id, now);
+	// The plan's days: done today or a rest day shows that, and the session only on request.
+	const liftWeek = liftWeekOf(programme, now);
+	const due = liftWeek.today.status === "planned";
 	return (
 		<>
-			<Card>
-				<div className="flex items-center justify-between gap-2 text-sm">
-					<Link to="/programme" className="font-semibold text-primary-ink">
-						{format(t.today.weekOf, { week: next.week, weeks: lastWeek })} ·{" "}
-						{week?.reactiveDeload
-							? t.today.reactiveDeload
-							: week
-								? t.phase[phaseKey[week.phase]]
-								: ""}
-					</Link>
-					<span className="text-muted-foreground">
-						{format(t.today.dayOf, {
-							day: next.day,
-							days: programme.daysPerWeek,
+			{!due && (
+				<TodayStatus
+					week={liftWeek}
+					programme={programme}
+					runToday={running?.todayRun != null}
+					onTrainAnyway={
+						canStart && !anyway && liftWeek.today.status === "rest"
+							? () => setAnyway(true)
+							: null
+					}
+				/>
+			)}
+			{(due || anyway) && (
+				<Card>
+					<div className="flex items-center justify-between gap-2 text-sm">
+						<Link to="/programme" className="font-semibold text-primary-ink">
+							{format(t.today.weekOf, { week: next.week, weeks: lastWeek })} ·{" "}
+							{week?.reactiveDeload
+								? t.today.reactiveDeload
+								: week
+									? t.phase[phaseKey[week.phase]]
+									: ""}
+						</Link>
+						<span className="text-muted-foreground">
+							{format(t.today.dayOf, {
+								day: next.day,
+								days: programme.daysPerWeek,
+							})}
+						</span>
+					</div>
+					<h2 className="mt-2 font-bold text-2xl">{next.name}</h2>
+					{programme.shiftDays > 0 && (
+						<p className="mt-1 text-muted-foreground text-sm">
+							{format(t.today.behind, { n: programme.shiftDays })}
+						</p>
+					)}
+					<ul className="mt-3 space-y-3">
+						{next.exercises.map((e) => {
+							const p = prescriptionFor(ctx, e.exerciseId, e);
+							const ghost = ghostText(p);
+							return (
+								<li key={e.id} className="min-w-0">
+									<span className="block truncate font-medium">
+										{e.supersetGroup && (
+											<span className="mr-1.5 rounded bg-muted px-1.5 text-xs">
+												{e.supersetGroup}
+											</span>
+										)}
+										{exercises.get(e.exerciseId)?.name ?? e.exerciseId}
+									</span>
+									<span className="block text-muted-foreground text-sm">
+										<PrescriptionText e={e} />
+									</span>
+									<span className="mt-0.5 block text-sm">
+										{ghost && (
+											<span className="font-semibold tabular">{ghost} · </span>
+										)}
+										<span className="text-muted-foreground">{p.text}</span>
+									</span>
+								</li>
+							);
 						})}
-					</span>
-				</div>
-				<h2 className="mt-2 font-bold text-2xl">{next.name}</h2>
-				{programme.shiftDays > 0 && (
-					<p className="mt-1 text-muted-foreground text-sm">
-						{format(t.today.behind, { n: programme.shiftDays })}
-					</p>
-				)}
-				<ul className="mt-3 space-y-3">
-					{next.exercises.map((e) => {
-						const p = prescriptionFor(ctx, e.exerciseId, e);
-						const ghost = ghostText(p);
-						return (
-							<li key={e.id} className="min-w-0">
-								<span className="block truncate font-medium">
-									{e.supersetGroup && (
-										<span className="mr-1.5 rounded bg-muted px-1.5 text-xs">
-											{e.supersetGroup}
-										</span>
-									)}
-									{exercises.get(e.exerciseId)?.name ?? e.exerciseId}
-								</span>
-								<span className="block text-muted-foreground text-sm">
-									<PrescriptionText e={e} />
-								</span>
-								<span className="mt-0.5 block text-sm">
-									{ghost && (
-										<span className="font-semibold tabular">{ghost} · </span>
-									)}
-									<span className="text-muted-foreground">{p.text}</span>
-								</span>
-							</li>
-						);
-					})}
-				</ul>
-				{canStart && (
-					<Button
-						variant="primary"
-						size="lg"
-						className="mt-4 w-full"
-						onClick={() => onStart(next)}
-					>
-						<Play className="size-5" aria-hidden />
-						{t.today.start}
-					</Button>
-				)}
-			</Card>
+					</ul>
+					{canStart && (
+						<Button
+							variant="primary"
+							size="lg"
+							className="mt-4 w-full"
+							onClick={() => onStart(next)}
+						>
+							<Play className="size-5" aria-hidden />
+							{t.today.start}
+						</Button>
+					)}
+				</Card>
+			)}
+			<WeekStrip
+				week={liftWeek}
+				programme={programme}
+				runs={runDays(running, liftWeek.week)}
+				onMoved={onMoved}
+			/>
 			<section
 				aria-label={t.today.thisWeek}
 				className="rounded-2xl border bg-card"

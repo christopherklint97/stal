@@ -88,6 +88,8 @@ import {
 	comebackInput,
 	createProgramme,
 	dismissDeload,
+	moveDayInput,
+	moveLiftingDay,
 	startNextBlock,
 } from "./programme.ts";
 import {
@@ -368,6 +370,20 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 			const targets =
 				now >= from && now < to ? (programme?.targets ?? null) : null;
 			return { from, to, groups: weeklyVolume(from, to, targets) };
+		},
+	],
+	[
+		"PUT",
+		"/api/programme/schedule",
+		async ({ request }) => {
+			moveLiftingDay(await body(request, moveDayInput));
+			// The run plan places its runs around the new lifting days; what it still can't
+			// solve (a run he fixed on a day) is shown, the engine's rules re-checked.
+			const running = getUiPrefs().running ? runningState() : null;
+			const warnings = (running?.week?.collisions ?? [])
+				.filter((c) => c.severity === "hard")
+				.map((c) => c.text);
+			return { programme: activeProgramme(), warnings };
 		},
 	],
 	[

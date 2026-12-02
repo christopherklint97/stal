@@ -3,7 +3,7 @@
 // prescribed at session start from logged history (src/engine/progression.ts), falling back to
 // the setup baselines. The plan is completion-based: the next session is the first one not done,
 // so a missed day shifts the plan instead of skipping work.
-import { eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
+import { eq, gte, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db/index.ts";
 import {
@@ -11,6 +11,7 @@ import {
 	programmes,
 	routineExercises,
 	routines,
+	runPlans,
 	sessions,
 	setLogs,
 } from "#/db/schema/index.ts";
@@ -33,6 +34,12 @@ import {
 	type WeekSpec,
 } from "#/engine/comeback.ts";
 import type { SignalCode } from "#/engine/fatigue.ts";
+import {
+	defaultLiftWeekdays,
+	moveLiftDay,
+	validWeekdays,
+} from "#/engine/lift-week.ts";
+import { dayOf, isoOf, localDay, weekOf } from "#/engine/run/days.ts";
 import type { GroupSignals, VolumeChange } from "#/engine/volume.ts";
 import type {
 	ProgrammeDto,
@@ -42,6 +49,7 @@ import type {
 import { mineAnd, owned, uid } from "./context.ts";
 import { HttpError } from "./http.ts";
 import { loadRoutines } from "./routines.ts";
+import { userTz } from "./run/runs.ts";
 import { getSettings } from "./settings.ts";
 
 const DAY = 86_400_000;
@@ -73,6 +81,10 @@ export type Config = {
 	blocks?: { mesocycle: number; firstWeek: number; changes: VolumeChange[] }[];
 	reactiveDeloads?: { week: number; at: number; signals: SignalCode[] }[];
 	deloadDismissedAt?: number;
+	/** Lifting weekdays (Mon = 0) he set; none = the run plan's, or the default for his days. */
+	liftWeekdays?: number[];
+	/** One week's lifting weekdays after a move "this week only", by the week's Monday. */
+	weekLiftWeekdays?: Record<string, number[]>;
 };
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -224,6 +236,160 @@ function saveConfig(
 		.run();
 }
 
+type Row = NonNullable<ReturnType<typeof activeRow>>;
+
+/** His standing lifting weekdays: his own, else the run plan's, else the default for his days. */
+function standingWeekdays(p: Row): { weekdays: number[]; fixed: boolean } {
+	const own = validWeekdays((p.config as Config).liftWeekdays, p.daysPerWeek);
+	if (own) return { weekdays: own, fixed: true };
+	const run = db
+		.select({ config: runPlans.config })
+		.from(runPlans)
+		.where(mineAnd(runPlans, eq(runPlans.status, "active")))
+		.get();
+	const fromRun = validWeekdays(run?.config.liftWeekdays, p.daysPerWeek);
+	return fromRun
+		? { weekdays: fromRun, fixed: true }
+		: { weekdays: defaultLiftWeekdays(p.daysPerWeek), fixed: false };
+}
+
+const weekOverride = (p: Row, week: number) =>
+	validWeekdays(
+		(p.config as Config).weekLiftWeekdays?.[isoOf(week)],
+		p.daysPerWeek,
+	);
+
+/**
+ * The lifting weekdays (Mon = 0) of the week starting on `week`, for Today and the run
+ * scheduler alike. Null without a programme.
+ */
+export function liftWeekdaysFor(week: number): number[] | null {
+	const p = activeRow();
+	return p ? (weekOverride(p, week) ?? standingWeekdays(p).weekdays) : null;
+}
+
+export const moveDayInput = z.object({
+	from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+	to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+	/** Every week from now on, or this week only. */
+	every: z.boolean(),
+});
+
+/**
+ * Move this week's lifting session from one day to a free day (today on). "Every week" makes
+ * the new days his standing pattern; otherwise only this week changes.
+ */
+export function moveLiftingDay(
+	input: z.infer<typeof moveDayInput>,
+	now = Date.now(),
+): void {
+	const p = activeRow();
+	if (!p) throw new HttpError(409, "no programme");
+	const tz = userTz();
+	const today = localDay(now, tz);
+	const week = weekOf(today);
+	const from = dayOf(input.from);
+	const to = dayOf(input.to);
+	if ([from, to].some((d) => d < today || d >= week + 7))
+		throw new HttpError(400, "move within this week, from today on");
+	const trained = new Set(
+		db
+			.select({ at: sessions.startedAt, tz: sessions.tz })
+			.from(sessions)
+			.where(
+				mineAnd(
+					sessions,
+					isNull(sessions.deletedAt),
+					isNotNull(sessions.endedAt),
+					gte(sessions.startedAt, (week - 1) * DAY),
+				),
+			)
+			.all()
+			.map((x) => localDay(x.at, x.tz || tz)),
+	);
+	if (trained.has(from) || trained.has(to))
+		throw new HttpError(409, "that day already has a session done");
+	const moved = moveLiftDay(
+		weekOverride(p, week) ?? standingWeekdays(p).weekdays,
+		from,
+		to,
+	);
+	if (!moved)
+		throw new HttpError(400, "move a lifting day to a day without lifting");
+	const config = p.config as Config;
+	// Keep only this week's and later weeks' one-off moves.
+	const weeks = Object.fromEntries(
+		Object.entries(config.weekLiftWeekdays ?? {}).filter(
+			([k]) => dayOf(k) >= week && (!input.every || dayOf(k) !== week),
+		),
+	);
+	saveConfig(
+		db,
+		p.id,
+		input.every
+			? { ...config, liftWeekdays: moved, weekLiftWeekdays: weeks }
+			: {
+					...config,
+					weekLiftWeekdays: { ...weeks, [isoOf(week)]: moved },
+				},
+	);
+}
+
+/** Finished sessions of the last two weeks, for Today's week strip and "done today". */
+function recentSessions(now: number, tz: string): ProgrammeDto["recent"] {
+	const rows = db
+		.select({
+			id: sessions.id,
+			title: sessions.title,
+			startedAt: sessions.startedAt,
+			endedAt: sessions.endedAt,
+			tz: sessions.tz,
+		})
+		.from(sessions)
+		.where(
+			mineAnd(
+				sessions,
+				isNull(sessions.deletedAt),
+				isNotNull(sessions.endedAt),
+				gte(sessions.startedAt, now - 15 * DAY),
+			),
+		)
+		.all();
+	const sets = new Map<string, { sets: number; exercises: Set<string> }>();
+	if (rows.length)
+		for (const x of db
+			.select({ sessionId: setLogs.sessionId, exerciseId: setLogs.exerciseId })
+			.from(setLogs)
+			.where(
+				mineAnd(
+					setLogs,
+					inArray(
+						setLogs.sessionId,
+						rows.map((r) => r.id),
+					),
+					isNotNull(setLogs.completedAt),
+					isNull(setLogs.deletedAt),
+					ne(setLogs.setType, "warmup"),
+				),
+			)
+			.all()) {
+			const m = sets.get(x.sessionId) ?? { sets: 0, exercises: new Set() };
+			m.sets++;
+			m.exercises.add(x.exerciseId);
+			sets.set(x.sessionId, m);
+		}
+	return rows
+		.sort((a, b) => a.startedAt - b.startedAt)
+		.map((r) => ({
+			id: r.id,
+			title: r.title,
+			date: isoOf(localDay(r.startedAt, r.tz || tz)),
+			minutes: Math.round(((r.endedAt ?? r.startedAt) - r.startedAt) / 60_000),
+			sets: sets.get(r.id)?.sets ?? 0,
+			exercises: sets.get(r.id)?.exercises.size ?? 0,
+		}));
+}
+
 /** Monday-based nominal date offset of a planned session, in days from the start. */
 function nominalDay(week: number, day: number, days: number): number {
 	return (week - 1) * 7 + Math.floor(((day - 1) * 7) / days);
@@ -234,13 +400,14 @@ export function activeProgramme(now = Date.now()): ProgrammeDto | null {
 	if (!p) return null;
 	const config = p.config as Config;
 	const planned = loadRoutines({ programmeId: p.id });
-	const done = new Map<string, { id: string; startedAt: number }>();
+	const done = new Map<string, { id: string; startedAt: number; tz: string }>();
 	if (planned.length > 0)
 		for (const s of db
 			.select({
 				id: sessions.id,
 				routineId: sessions.routineId,
 				startedAt: sessions.startedAt,
+				tz: sessions.tz,
 			})
 			.from(sessions)
 			.where(
@@ -298,6 +465,8 @@ export function activeProgramme(now = Date.now()): ProgrammeDto | null {
 			(a, b) => (a.week ?? 0) - (b.week ?? 0) || (a.day ?? 0) - (b.day ?? 0),
 		)[0];
 	const currentWeek = next?.week ?? null;
+	const tz = userTz();
+	const week = weekOf(localDay(now, tz));
 	const start = Date.parse(`${p.startDate}T00:00:00Z`);
 	const shiftDays =
 		next && Number.isFinite(start)
@@ -327,12 +496,26 @@ export function activeProgramme(now = Date.now()): ProgrammeDto | null {
 		progress,
 		// The next block can be generated once the last week (the deload) is under way.
 		blockAvailable: currentWeek == null || currentWeek >= lastWeek,
-		sessions: planned.map((r) => ({
-			...r,
-			week: r.week as number,
-			day: r.day as number,
-			doneSessionId: done.get(r.id)?.id ?? null,
-		})),
+		sessions: planned.map((r) => {
+			const d = done.get(r.id);
+			return {
+				...r,
+				week: r.week as number,
+				day: r.day as number,
+				doneSessionId: d?.id ?? null,
+				doneOn: d ? isoOf(localDay(d.startedAt, d.tz || tz)) : null,
+			};
+		}),
+		schedule: {
+			...standingWeekdays(p),
+			weeks: Object.fromEntries(
+				[week, week + 7].flatMap((w) => {
+					const o = weekOverride(p, w);
+					return o ? [[isoOf(w), o]] : [];
+				}),
+			),
+		},
+		recent: recentSessions(now, tz),
 	};
 }
 

@@ -8,6 +8,7 @@ import { cn } from "#/lib/utils.ts";
 import { setModeOf } from "#/lib/workout.ts";
 import { PrescriptionText } from "../exercise-line.tsx";
 import { Chip } from "../ui.tsx";
+import { RestControl } from "./rest-control.tsx";
 import { SET_GRID, type SetPatch, SetRowView } from "./set-row.tsx";
 
 const setText = (s: { weightKg: number | null; reps: number | null }) =>
@@ -35,6 +36,7 @@ export function EntryCard({
 	onSetMenu,
 	onAddSet,
 	onMenu,
+	rest,
 	health,
 }: {
 	entry: EntryRow;
@@ -48,6 +50,8 @@ export function EntryCard({
 	onSetMenu: (setId: string) => void;
 	onAddSet: () => void;
 	onMenu: () => void;
+	/** Start rest by hand, and change this exercise's rest time. */
+	rest: { onStart: () => void; onChange: (seconds: number) => void };
 	health?: HealthEntry;
 }) {
 	const t = useT();
@@ -172,6 +176,7 @@ export function EntryCard({
 					<Plus className="size-5" aria-hidden />
 					{t.workout.addSet}
 				</button>
+				<RestControl seconds={entry.restSeconds} {...rest} />
 			</div>
 			{health && (
 				<fieldset className="px-3 pt-2">

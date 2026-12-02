@@ -1,0 +1,133 @@
+// The lifting week on the calendar: which days are lifting days, rest days, done or missed, and
+// when the next session is. The programme is completion-based (a missed session shifts, it is
+// never skipped), so the next sessions in order go on the open lifting days from today on.
+
+import { weekday, weekOf } from "./run/days.ts";
+import { DEFAULT_LIFT_WEEKDAYS } from "./run/schedule.ts";
+
+/** The lifting weekdays (Mon = 0) for a number of days a week, 3–6 (design choice). */
+export function defaultLiftWeekdays(daysPerWeek: number): number[] {
+	return DEFAULT_LIFT_WEEKDAYS[daysPerWeek] ?? DEFAULT_LIFT_WEEKDAYS[3];
+}
+
+/** A stored weekday pattern counts only when it matches the days-a-week setting. */
+export function validWeekdays(
+	days: readonly number[] | null | undefined,
+	daysPerWeek: number,
+): number[] | null {
+	if (!days) return null;
+	const set = [...new Set(days)]
+		.filter((d) => d >= 0 && d <= 6)
+		.sort((x, y) => x - y);
+	// At least one day off a week (02 §8.6).
+	return set.length === daysPerWeek && set.length < 7 ? set : null;
+}
+
+export type LiftWeekDay = {
+	day: number;
+	status: "done" | "planned" | "missed" | "rest";
+	/** Session title (done) or the programme session planned for it. */
+	name: string | null;
+	/** Done: the logged session. */
+	sessionId: string | null;
+	/** Planned: the programme session (routine) id. */
+	routineId: string | null;
+};
+
+export type LiftWeekInput = {
+	today: number;
+	/** First day of the programme: lifting days before it are neither missed nor planned. */
+	startDay: number;
+	/** The lifting weekdays of the week starting on `week` (Mon = 0). */
+	weekdaysFor: (week: number) => readonly number[];
+	/** Finished lifting sessions (any, with their local day). */
+	done: readonly { day: number; id: string; title: string }[];
+	/** Programme sessions not done yet, in order. */
+	next: readonly { id: string; name: string }[];
+};
+
+export type LiftWeek = {
+	week: number;
+	days: LiftWeekDay[];
+	today: LiftWeekDay;
+	/** The next session to do and its day (today when it is due today). */
+	next: { day: number; routineId: string; name: string } | null;
+};
+
+/** This week (Mon–Sun) and the next session, from the plan's lifting days. */
+export function liftWeek(input: LiftWeekInput): LiftWeek {
+	const { today } = input;
+	const week = weekOf(today);
+	const doneOn = (d: number) => input.done.filter((s) => s.day === d);
+	const liftOn = (d: number) =>
+		input.weekdaysFor(weekOf(d)).includes(weekday(d));
+	// The next sessions in order on the open lifting days from today (or the start) on.
+	const planned = new Map<number, { id: string; name: string }>();
+	let i = 0;
+	for (
+		let d = Math.max(today, input.startDay);
+		d < today + 21 && i < input.next.length;
+		d++
+	)
+		if (liftOn(d) && doneOn(d).length === 0) planned.set(d, input.next[i++]);
+	const days = Array.from({ length: 7 }, (_, k): LiftWeekDay => {
+		const day = week + k;
+		const done = doneOn(day);
+		if (done.length)
+			return {
+				day,
+				status: "done",
+				name: done.map((s) => s.title).join(" + "),
+				sessionId: done.at(-1)?.id ?? null,
+				routineId: null,
+			};
+		const p = planned.get(day);
+		if (p)
+			return {
+				day,
+				status: "planned",
+				name: p.name,
+				sessionId: null,
+				routineId: p.id,
+			};
+		if (liftOn(day) && day < today && day >= input.startDay)
+			return {
+				day,
+				status: "missed",
+				name: null,
+				sessionId: null,
+				routineId: null,
+			};
+		return {
+			day,
+			status: "rest",
+			name: null,
+			sessionId: null,
+			routineId: null,
+		};
+	});
+	const first = [...planned].sort((a, b) => a[0] - b[0])[0];
+	return {
+		week,
+		days,
+		today: days[today - week],
+		next: first
+			? { day: first[0], routineId: first[1].id, name: first[1].name }
+			: null,
+	};
+}
+
+/**
+ * Move a lifting day: the session on `from` goes to `to` (a day without lifting), as a new
+ * weekday pattern. Null when it isn't a move between a lifting day and a free day.
+ */
+export function moveLiftDay(
+	weekdays: readonly number[],
+	from: number,
+	to: number,
+): number[] | null {
+	const a = weekday(from);
+	const b = weekday(to);
+	if (!weekdays.includes(a) || weekdays.includes(b)) return null;
+	return [...weekdays.filter((d) => d !== a), b].sort((x, y) => x - y);
+}

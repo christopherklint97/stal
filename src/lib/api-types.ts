@@ -119,7 +119,28 @@ export type ProgrammeDto = {
 		week: number;
 		day: number;
 		doneSessionId: string | null;
+		/** The local day it was done, YYYY-MM-DD. */
+		doneOn?: string | null;
 	})[];
+	/**
+	 * Lifting weekdays (Mon = 0): his standing pattern (`fixed` once he or the run plan set it,
+	 * else the default for his days a week) and one-off moves by week (Monday, YYYY-MM-DD).
+	 * Optional: a copy cached by an older build has none.
+	 */
+	schedule?: {
+		weekdays: number[];
+		fixed: boolean;
+		weeks: Record<string, number[]>;
+	};
+	/** Finished sessions of the last two weeks, oldest first. */
+	recent?: {
+		id: string;
+		title: string;
+		date: string;
+		minutes: number;
+		sets: number;
+		exercises: number;
+	}[];
 };
 
 export type LastPerformance = {

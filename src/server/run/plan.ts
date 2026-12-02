@@ -72,7 +72,7 @@ import {
 	replanHealthWeek,
 } from "../goal.ts";
 import { HttpError } from "../http.ts";
-import { activeProgramme } from "../programme.ts";
+import { activeProgramme, liftWeekdaysFor } from "../programme.ts";
 import { garminStatus } from "./garmin.ts";
 import { allRuns, runDetail, syncGateFlag, userTz } from "./runs.ts";
 
@@ -613,9 +613,11 @@ function compute(now = Date.now(), planOverride?: RunPlanDto): Computed | null {
 		(health ? healthLiftDays(week) : null) ??
 		liftDays(
 			programme,
-			plan.config.liftWeekdays.length
-				? plan.config.liftWeekdays
-				: defaultLiftDays(programme),
+			// The programme's lifting days (his moves included), the same days Today shows.
+			liftWeekdaysFor(week) ??
+				(plan.config.liftWeekdays.length
+					? plan.config.liftWeekdays
+					: defaultLiftDays(programme)),
 			week,
 			today,
 			tz,

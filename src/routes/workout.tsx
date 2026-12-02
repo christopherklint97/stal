@@ -239,6 +239,20 @@ function WorkoutPage() {
 						onSetMenu={setSetMenu}
 						onAddSet={() => apply((s) => addSet(s, entry.id, Date.now()))}
 						onMenu={() => setEntryMenu(entry.id)}
+						rest={{
+							onStart: () => {
+								unlockAudio();
+								void startTimer(
+									entry.restSeconds,
+									name(entry.exerciseId),
+									active.session.id,
+								);
+							},
+							onChange: (restSeconds) =>
+								apply((s) =>
+									updateEntry(s, entry.id, { restSeconds }, Date.now()),
+								),
+						}}
 						health={healthOf(entry)}
 					/>
 				))}

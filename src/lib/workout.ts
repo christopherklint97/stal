@@ -25,6 +25,7 @@ import {
 	type PrSet,
 	prsForSet,
 } from "#/engine/records.ts";
+import { isoOf, localDay } from "#/engine/run/days.ts";
 import type { GymSettings, LoadType } from "#/engine/settings.ts";
 import type {
 	ActiveSession,
@@ -697,8 +698,10 @@ export function discardSession(s: ActiveSession, now: number): Step {
 }
 
 /**
- * Rest after completing a set. In a superset, go straight to the next exercise of the round
- * and rest after the last one.
+ * Rest after completing a set. In a superset going round by round (A1, B1, A2, B2), go straight
+ * to the next exercise of the round and rest after the last one. The round is read from what is
+ * done, not assumed: when the next exercise isn't behind, or the same exercise was just done
+ * twice in a row (straight sets in a superset), rest as usual.
  */
 export function restAfter(
 	s: ActiveSession,
@@ -707,19 +710,50 @@ export function restAfter(
 	const set = s.sets.find((x) => x.id === setId);
 	const entry = s.entries.find((e) => e.id === set?.sessionExerciseId);
 	if (!set || !entry) return { seconds: 0, nextLabel: null };
-	if (entry.supersetGroup) {
-		const group = s.entries
-			.filter((e) => e.supersetGroup === entry.supersetGroup)
-			.sort((a, b) => a.position - b.position);
-		if (group.at(-1)?.id !== entry.id) return { seconds: 0, nextLabel: null };
-	}
-	return {
-		seconds:
-			set.setType === "warmup"
-				? Math.min(60, entry.restSeconds)
-				: entry.restSeconds,
-		nextLabel: null,
-	};
+	if (set.setType === "warmup")
+		return { seconds: Math.min(60, entry.restSeconds), nextLabel: null };
+	if (entry.supersetGroup && supersetGoesOn(s, entry, set))
+		return { seconds: 0, nextLabel: null };
+	return { seconds: entry.restSeconds, nextLabel: null };
+}
+
+/** The next exercise of a superset round is still to do, and she is going round by round. */
+function supersetGoesOn(
+	s: ActiveSession,
+	entry: EntryRow,
+	set: SetRow,
+): boolean {
+	const group = s.entries
+		.filter((e) => e.supersetGroup === entry.supersetGroup)
+		.sort((a, b) => a.position - b.position);
+	const next = group[group.findIndex((e) => e.id === entry.id) + 1];
+	if (!next) return false;
+	const at = set.completedAt ?? Number.POSITIVE_INFINITY;
+	const working = (e: EntryRow) =>
+		s.sets.filter(
+			(x) => x.sessionExerciseId === e.id && x.setType !== "warmup",
+		);
+	const doneBy = (e: EntryRow) =>
+		working(e).filter(
+			(x) => x.id === set.id || (x.completedAt != null && x.completedAt <= at),
+		).length;
+	const behind =
+		doneBy(next) < doneBy(entry) &&
+		working(next).some((x) => x.completedAt == null);
+	// The set done just before this one in the group: the same exercise means straight sets.
+	const ids = new Set(group.map((e) => e.id));
+	const before = s.sets
+		.filter(
+			(x) =>
+				ids.has(x.sessionExerciseId) &&
+				x.id !== set.id &&
+				x.setType !== "warmup" &&
+				x.completedAt != null &&
+				x.completedAt <= at,
+		)
+		.sort((a, b) => (a.completedAt ?? 0) - (b.completedAt ?? 0))
+		.at(-1);
+	return behind && before?.sessionExerciseId !== entry.id;
 }
 
 /** PRs this set beats, against all history plus the sets already done this session. */
@@ -850,11 +884,30 @@ export function foldSession(boot: Bootstrap, s: ActiveSession): Bootstrap {
 					],
 				}
 			: boot.engine;
+	// Today's "done" and week strip read these, offline too.
+	const doneOn = isoOf(localDay(s.session.startedAt, s.session.tz));
+	const working = done.filter((x) => x.setType !== "warmup");
 	const programme = boot.programme && {
 		...boot.programme,
 		sessions: boot.programme.sessions.map((p) =>
-			p.id === s.session.routineId ? { ...p, doneSessionId: s.session.id } : p,
+			p.id === s.session.routineId
+				? { ...p, doneSessionId: s.session.id, doneOn }
+				: p,
 		),
+		recent: [
+			...(boot.programme.recent ?? []).filter((r) => r.id !== s.session.id),
+			{
+				id: s.session.id,
+				title: s.session.title,
+				date: doneOn,
+				minutes: Math.round(
+					((s.session.endedAt ?? s.session.startedAt) - s.session.startedAt) /
+						60_000,
+				),
+				sets: working.length,
+				exercises: new Set(working.map((x) => x.exerciseId)).size,
+			},
+		],
 	};
 	return {
 		...boot,
