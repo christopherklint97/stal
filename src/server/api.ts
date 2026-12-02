@@ -9,7 +9,9 @@ import { painFlags, users } from "#/db/schema/index.ts";
 import { REMINDER_KINDS } from "#/engine/health/reminders.ts";
 import { workoutName } from "#/engine/run/workout.ts";
 import { LOCALES } from "#/i18n/locale.ts";
+import type { SessionDetail } from "#/lib/api-types.ts";
 import { syncRequest } from "#/lib/sync-ops.ts";
+import { adaptStatus, decisionFor } from "./adapt.ts";
 import {
 	authenticate,
 	badOrigin,
@@ -294,7 +296,14 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 			return listHistory(before, 20);
 		},
 	],
-	["GET", "/api/sessions/:id", ({ params }) => sessionDetail(params.id)],
+	[
+		"GET",
+		"/api/sessions/:id",
+		({ params }): SessionDetail => ({
+			...sessionDetail(params.id),
+			decision: decisionFor(params.id),
+		}),
+	],
 	["GET", "/api/exercises/:id", ({ params }) => exerciseDetail(params.id)],
 	[
 		"POST",
@@ -549,6 +558,8 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 			return sendMessage(input);
 		},
 	],
+	// What the rules engine decided after the latest workout and when the AI coach runs.
+	["GET", "/api/adapt", () => adaptStatus()],
 	["GET", "/api/coach/review", () => latestReview()],
 	["POST", "/api/coach/review", () => createReview({ trigger: "manual" })],
 	// --- goal profile (Health & energy, research 05) ---

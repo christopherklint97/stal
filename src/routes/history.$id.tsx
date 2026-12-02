@@ -1,5 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Trophy, WifiOff } from "lucide-react";
+import { NextTimeCard } from "#/components/adapt.tsx";
 import { Button, Card, EmptyState, PageHeader } from "#/components/ui.tsx";
 import { PR_PRIORITY } from "#/engine/records.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
@@ -30,7 +31,7 @@ function SessionPage() {
 			</EmptyState>
 		);
 	if (!data) return null;
-	const { session, entries, prs } = data;
+	const { session, entries, prs, decision } = data;
 	// One badge per set: its headline record (e1RM first), plus how many more it set.
 	const prBySet = new Map<string, { kind: string; more: number }>();
 	for (const kind of PR_PRIORITY)
@@ -87,6 +88,9 @@ function SessionPage() {
 						<Trophy className="size-4" aria-hidden />
 						{format(t.history.prs, { n: prs.length })}
 					</p>
+				)}
+				{decision && decision.exercises.length > 0 && (
+					<NextTimeCard decision={decision} />
 				)}
 				{entries
 					.filter((e) => e.sets.length > 0)

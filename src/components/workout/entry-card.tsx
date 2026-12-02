@@ -7,6 +7,7 @@ import type { EntryRow, SetRow } from "#/lib/sync-ops.ts";
 import { cn } from "#/lib/utils.ts";
 import { setModeOf } from "#/lib/workout.ts";
 import { PrescriptionText } from "../exercise-line.tsx";
+import { SourceTag } from "../source.tsx";
 import { Chip } from "../ui.tsx";
 import { RestControl } from "./rest-control.tsx";
 import { SET_GRID, type SetPatch, SetRowView } from "./set-row.tsx";
@@ -108,6 +109,7 @@ export function EntryCard({
 					</p>
 					{entry.targetReason && (
 						<p className="mt-0.5 text-primary-ink text-xs">
+							<SourceTag kind="rules" className="mr-1.5" />
 							{health
 								? (t.health.progress[entry.targetReason] ?? null)
 								: entry.targetReason}

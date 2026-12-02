@@ -22,7 +22,7 @@ import type {
 	Targets,
 } from "#/engine/health/week.ts";
 import type { PlateauFix } from "#/engine/plateau.ts";
-import type { LiftState } from "#/engine/progression.ts";
+import type { LiftState, Progression, Reason } from "#/engine/progression.ts";
 import type { Checkin } from "#/engine/readiness.ts";
 import type { Bests } from "#/engine/records.ts";
 import type { Region } from "#/engine/red-flags.ts";
@@ -313,6 +313,8 @@ export type SessionDetail = {
 	session: SessionRow;
 	entries: (EntryRow & { name: string; sets: SetRow[] })[];
 	prs: { setLogId: string; kind: string; reps: number | null; value: number }[];
+	/** What the rules engine decided for next time when this session finished (lifting only). */
+	decision: EngineDecisionDto | null;
 };
 
 export type ExerciseDetail = {
@@ -506,4 +508,104 @@ export type GarminDto = {
 		latest: { date: string; value: number } | null;
 		series: { date: string; value: number }[];
 	}[];
+};
+
+// --- "How your plan adapts" (src/server/adapt.ts) -------------------------------------------
+
+/** One exercise: what this session did and what the rules engine set for next time. */
+export type ExerciseDecision = {
+	exerciseId: string;
+	/** The heaviest completed working set, and how many working sets were done. */
+	did: { kg: number | null; reps: number | null; sets: number };
+	/** Next time's prescription: top load, first-set reps, sets, and why. */
+	next: {
+		mode: Progression;
+		kg: number | null;
+		reps: number;
+		sets: number;
+		reason: Reason;
+	};
+};
+
+/** The rules engine's checks right after a session finished. */
+export type EngineChecks = {
+	/** The programme week the next session belongs to; null without a programme. */
+	week: number | null;
+	weeks: number | null;
+	phase: "ramp_in" | "build" | "deload" | null;
+	reactiveDeload: boolean;
+	/** Comeback ramp-in: the ramp week the next session is in, of how many. */
+	ramp: { week: number; of: number } | null;
+	deload: {
+		recommend: boolean;
+		agreeing: number;
+		/** How many signals there are (agreeing is out of these; it takes 2). */
+		of: number;
+		/** Signals agreed, but the user dismissed the suggestion in the last week. */
+		dismissed: boolean;
+		signals: DeloadCheck["signals"][number]["code"][];
+		blockedBy: DeloadCheck["blockedBy"];
+	};
+	/** Lifts the plateau check flagged (exercise ids). */
+	plateaus: string[];
+	/** This session's readiness check-in against the personal baseline; null when skipped. */
+	readiness: "low" | "normal" | null;
+};
+
+export type EngineDecision = {
+	exercises: ExerciseDecision[];
+	checks: EngineChecks;
+};
+
+export type EngineDecisionDto = EngineDecision & {
+	sessionId: string;
+	title: string;
+	finishedAt: number;
+	/** Exercise names by id (custom exercises included). */
+	names: Record<string, string>;
+	/** False: worked out now for the latest session (it finished before the log existed). */
+	recorded: boolean;
+};
+
+export type AdaptDto = {
+	goal: "strength" | "health";
+	rules: {
+		/** The latest finished lifting session's decision; null before the first one. */
+		last: EngineDecisionDto | null;
+	};
+	/** Health & energy: the week re-plans on every read, from these inputs. */
+	health: {
+		lastSessionAt: number | null;
+		lastCheckinDate: string | null;
+		lastActivityAt: number | null;
+	} | null;
+	ai: {
+		enabled: boolean;
+		keyMissing: boolean;
+		/** The weekly review reads lifting numbers: not part of the Health & energy goal. */
+		reviewAvailable: boolean;
+		weeklyReviewAuto: boolean;
+		/** The next automatic review (Sunday 18:00 in her time zone); due = runs within the hour. */
+		nextReview: { at: number; due: boolean } | null;
+		tz: string;
+		/** The latest model call (any task); null = the AI has never run for this account. */
+		lastCall: {
+			at: number;
+			task: string;
+			/** "running": reserved and not settled yet (a call in flight). */
+			state: "ok" | "running" | "failed";
+		} | null;
+		lastReview: {
+			at: number;
+			trigger: "manual" | "scheduled";
+			narrative: boolean;
+		} | null;
+		spend: {
+			costUsd: number;
+			capUsd: number;
+			calls: number;
+			globalCapReached: boolean;
+		};
+		pendingDrafts: number;
+	};
 };

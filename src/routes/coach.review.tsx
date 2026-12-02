@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { AlertTriangle, ChevronLeft, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { type Source, SourceTag } from "#/components/source.tsx";
 import { Button, Card, EmptyState, PageHeader } from "#/components/ui.tsx";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import { ApiError, api } from "#/lib/api.ts";
@@ -86,10 +87,14 @@ function Review({ review }: { review: ReviewDto }) {
 	const t = useT();
 	const f = review.facts;
 	const n = review.narrative;
-	const list = (title: string, items: string[]) =>
+	// With a narrative, the lists are the AI's wording of the engine's facts; without, the facts.
+	const list = (title: string, items: string[], source: Source) =>
 		items.length > 0 && (
 			<Card>
-				<h2 className="font-semibold text-muted-foreground text-sm">{title}</h2>
+				<h2 className="flex items-center gap-2 font-semibold text-muted-foreground text-sm">
+					{title}
+					<SourceTag kind={source} />
+				</h2>
 				<ul className="mt-2 list-disc space-y-1.5 pl-5">
 					{items.map((x) => (
 						<li key={x}>{x}</li>
@@ -102,6 +107,10 @@ function Review({ review }: { review: ReviewDto }) {
 		<>
 			{n ? (
 				<Card className="border-primary">
+					<p className="mb-1.5 flex items-center gap-2 text-muted-foreground text-xs">
+						<SourceTag kind="ai" />
+						{t.adapt.source.aiLabel}
+					</p>
 					<p className="font-medium text-lg leading-snug">{n.summary}</p>
 					{n.ungrounded.length > 0 && (
 						<p className="mt-2 flex items-start gap-1 text-muted-foreground text-xs">
@@ -111,7 +120,16 @@ function Review({ review }: { review: ReviewDto }) {
 					)}
 				</Card>
 			) : (
-				<p className="text-muted-foreground text-sm">{t.review.factsOnly}</p>
+				<p className="flex items-center gap-2 text-muted-foreground text-sm">
+					<SourceTag kind="rules" />
+					{t.review.factsOnly}
+				</p>
+			)}
+			{n && (
+				<p className="flex items-center gap-2 text-muted-foreground text-xs">
+					<SourceTag kind="rules" />
+					{t.adapt.source.review}
+				</p>
 			)}
 			<dl className="grid grid-cols-3 gap-2">
 				<Stat
@@ -124,13 +142,14 @@ function Review({ review }: { review: ReviewDto }) {
 					value={f.readinessAvg == null ? "–" : `${fmt.kg(f.readinessAvg)}/5`}
 				/>
 			</dl>
-			{list(t.review.improved, n?.improved ?? f.improved)}
-			{list(t.review.stalled, n?.stalled ?? f.stalled)}
-			{list(t.review.focus, n?.focus ?? f.focus)}
+			{list(t.review.improved, n?.improved ?? f.improved, n ? "ai" : "rules")}
+			{list(t.review.stalled, n?.stalled ?? f.stalled, n ? "ai" : "rules")}
+			{list(t.review.focus, n?.focus ?? f.focus, n ? "ai" : "rules")}
 			{lifts.length > 0 && (
 				<Card>
-					<h2 className="font-semibold text-muted-foreground text-sm">
+					<h2 className="flex items-center gap-2 font-semibold text-muted-foreground text-sm">
 						{t.review.projected}
+						<SourceTag kind="rules" />
 					</h2>
 					<table className="mt-2 w-full text-sm">
 						<thead className="text-left text-muted-foreground text-xs">

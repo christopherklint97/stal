@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Download, RefreshCw } from "lucide-react";
+import { ChevronRight, Download, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { saveHealthProfile } from "#/components/health.tsx";
@@ -723,7 +723,14 @@ function CoachSettings() {
 	}
 	const usd = (n: number) => `$${n.toFixed(2)}`;
 	return (
-		<Section title={t.settings.coach}>
+		<Section id="coach" title={t.settings.coach}>
+			<Link
+				to="/adapt"
+				className="flex min-h-11 items-center gap-1 font-semibold text-primary-ink text-sm"
+			>
+				{t.adapt.title}
+				<ChevronRight className="size-4" aria-hidden />
+			</Link>
 			{data?.keyMissing && !data.fixtures && (
 				<p className="text-muted-foreground text-sm">
 					{t.settings.coachKeyMissing}
