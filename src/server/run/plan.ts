@@ -800,26 +800,15 @@ function strengthOf(c: Computed): RunningDto["strength"] {
 	};
 }
 
-export type HardClash = { sig: string; text: string; pinned: boolean };
+export type HardClash = { sig: string; text: string };
 
-/**
- * This week's hard clashes between lifting and running; `pinned` when a run kept on its day
- * (done, or moved there by him) is in it, which the scheduler can't move away. Empty without a
- * run plan.
- */
+/** This week's hard clashes between lifting and running. Empty without a run plan. */
 export function hardClashes(now = Date.now()): HardClash[] {
 	const c = compute(now);
 	if (!c) return [];
-	const kept = new Set(
-		c.weekly.runs.filter((r) => r.day != null).map((r) => r.key),
-	);
 	return c.schedule.collisions
 		.filter((x) => x.severity === "hard")
-		.map((x) => ({
-			sig: `${x.code}:${x.day}:${x.runKey}`,
-			text: x.text,
-			pinned: x.runKey != null && kept.has(x.runKey),
-		}));
+		.map((x) => ({ sig: `${x.code}:${x.day}:${x.runKey}`, text: x.text }));
 }
 
 export function runningState(now = Date.now()): RunningDto {

@@ -382,24 +382,31 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 		"/api/programme/schedule",
 		async ({ request }) => {
 			const input = await body(request, moveDayInput);
-			// The run plan's rules are checked whenever there is one, shown or not. Only the hard
-			// clashes this move creates count; one with a run kept on its day (done, or moved
-			// there) the scheduler can't solve, so that move waits for his confirm.
+			// The run plan's rules are checked whenever there is one, shown or not. A move that
+			// creates a hard clash waits for his confirm of exactly those clashes: a change made
+			// elsewhere in between holds it again with the new list. A hold is a 409, so an older
+			// app shows an error, never a move that didn't happen.
 			const before = new Set(hardClashes().map((c) => c.sig));
 			let created: HardClash[] = [];
 			try {
 				db.transaction(() => {
 					moveLiftingDay(input);
 					created = hardClashes().filter((c) => !before.has(c.sig));
-					if (!input.confirm && created.some((c) => c.pinned)) throw HELD;
+					const sigs = created.map((c) => c.sig).sort();
+					const seen = [...new Set(input.confirm ?? [])].sort();
+					if (sigs.length && sigs.join("|") !== seen.join("|")) throw HELD;
 				});
 			} catch (e) {
 				if (e !== HELD) throw e;
-				return {
-					programme: activeProgramme(),
-					moved: false,
-					warnings: created.filter((c) => c.pinned).map((c) => c.text),
-				};
+				return json(
+					{
+						error: "this move creates a hard clash with the run plan",
+						held: true,
+						clashes: created.map((c) => c.text),
+						signatures: created.map((c) => c.sig),
+					},
+					{ status: 409 },
+				);
 			}
 			return {
 				programme: activeProgramme(),

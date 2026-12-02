@@ -4,6 +4,8 @@ export class ApiError extends Error {
 	constructor(
 		readonly status: number,
 		message: string,
+		/** The error response's body, for errors that carry more than a message. */
+		readonly data: unknown = null,
 	) {
 		super(message);
 	}
@@ -53,6 +55,7 @@ export async function api<T>(
 		error?: string;
 	} | null;
 	if (res.status === 401 && init.redirectOn401 !== false) toLogin();
-	if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText);
+	if (!res.ok)
+		throw new ApiError(res.status, data?.error ?? res.statusText, data);
 	return data as T;
 }

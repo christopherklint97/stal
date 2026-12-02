@@ -152,7 +152,7 @@ await send("PUT", "/api/programme/schedule", {
 	every: false,
 });
 await both(async () => {
-	await openMove(today, monday + 3);
+	await openMove(today, monday + 6);
 	await page.getByText(m.today.moveOneOff).waitFor();
 	await shot(page, "08-move-one-off");
 	await page.keyboard.press("Escape");

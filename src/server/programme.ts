@@ -39,7 +39,7 @@ import {
 	moveLiftDay,
 	validWeekdays,
 } from "#/engine/lift-week.ts";
-import { dayOf, isoOf, localDay, weekOf } from "#/engine/run/days.ts";
+import { dayOf, isoOf, localDay, weekday, weekOf } from "#/engine/run/days.ts";
 import type { GroupSignals, VolumeChange } from "#/engine/volume.ts";
 import type {
 	ProgrammeDto,
@@ -158,10 +158,16 @@ export function createProgramme(input: z.infer<typeof comebackInput>): string {
 		const v = plan.startE1rm[lift];
 		if (v != null) baselineE1rm[MAIN_LIFT_EXERCISE[lift]] = v;
 	}
+	// His own lifting days carry over to the new programme, fitted to its days a week.
+	const prev = activeRow();
+	const own =
+		prev &&
+		validWeekdays((prev.config as Config).liftWeekdays, prev.daysPerWeek);
 	const config: Config = {
 		input,
 		weeks: plan.weeks.map(metaOf),
 		baselineE1rm,
+		...(own ? { liftWeekdays: fitWeekdays(own, plan.daysPerWeek) } : {}),
 	};
 	const userId = uid();
 	db.transaction((tx) => {
@@ -272,8 +278,8 @@ export const moveDayInput = z.object({
 	to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 	/** Every week from now on, or this week only. */
 	every: z.boolean(),
-	/** Move even if it puts a run kept on its day in a hard clash. */
-	confirm: z.boolean().optional(),
+	/** The hard clashes he confirmed (their signatures from the held reply). */
+	confirm: z.array(z.string().max(100)).max(50).optional(),
 });
 
 /**
@@ -335,7 +341,9 @@ export function moveLiftingDay(
 	if (!every)
 		throw new HttpError(
 			400,
-			"that day is only moved this week; move it for this week only",
+			standing.includes(weekday(to))
+				? "that day is already a lifting day in his usual week"
+				: "that day is only moved this week; move it for this week only",
 		);
 	delete weeks[isoOf(week)];
 	if (override && !sameDays(moved, every)) weeks[isoOf(week)] = moved;
