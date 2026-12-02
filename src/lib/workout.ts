@@ -3,7 +3,12 @@
 
 import type { SetMode } from "#/components/workout/set-row.tsx";
 import type { Phase } from "#/engine/comeback.ts";
-import { e1rmOfSet, round1 } from "#/engine/e1rm.ts";
+import { e1rmOfSet, rirOf, round1 } from "#/engine/e1rm.ts";
+import {
+	estimateE1rm,
+	type StrengthRef,
+	strengthRefs,
+} from "#/engine/estimate.ts";
 import type { SessionPlan } from "#/engine/health/session.ts";
 import { nextUp } from "#/engine/health/week.ts";
 import { LOWER_BODY } from "#/engine/muscles.ts";
@@ -11,6 +16,7 @@ import {
 	type LiftState,
 	type Prescription,
 	prescribe,
+	type StartEstimate,
 } from "#/engine/progression.ts";
 import {
 	type Checkin,
@@ -121,6 +127,75 @@ type Plan = Pick<
 	"sets" | "repMin" | "repMax" | "targetRir" | "targetLoadKg"
 > & { role?: RoutineExerciseDto["role"] };
 
+/** Logged at least once (or a baseline was entered): the engine has something to go on. */
+export function hasHistory(ctx: Ctx, exerciseId: string): boolean {
+	return (
+		(ctx.liftStates[exerciseId]?.exposures.length ?? 0) > 0 ||
+		lastWorking(ctx, exerciseId).length > 0 ||
+		(ctx.recentE1rms[exerciseId]?.length ?? 0) > 0 ||
+		ctx.baselineE1rm[exerciseId] != null
+	);
+}
+
+const refCache = new WeakMap<Ctx, StrengthRef[]>();
+
+/** Every logged lift's current strength, once per context. */
+function refsOf(ctx: Ctx): StrengthRef[] {
+	const cached = refCache.get(ctx);
+	if (cached) return cached;
+	const refs = strengthRefs({
+		exposures: Object.fromEntries(
+			Object.entries(ctx.liftStates).map(([id, st]) => [id, st.exposures]),
+		),
+		lastSessions: Object.fromEntries(
+			Object.entries(ctx.lastPerformance).map(([id, p]) => [
+				id,
+				{
+					at: p.startedAt,
+					sets: p.sets.map((x) => ({
+						setType: x.setType,
+						kg: x.weightKg,
+						reps: x.reps,
+						rir: rirOf(x),
+					})),
+				},
+			]),
+		),
+		recentE1rms: ctx.recentE1rms,
+		baselines: ctx.baselineE1rm,
+	});
+	refCache.set(ctx, refs);
+	return refs;
+}
+
+/**
+ * Starting point for an exercise never logged (src/engine/estimate.ts): from the closest related
+ * lift, or the lightest load when nothing related is logged. Null once there is history.
+ */
+export function startEstimate(
+	ctx: Ctx,
+	exerciseId: string,
+): StartEstimate | null {
+	if (hasHistory(ctx, exerciseId)) return null;
+	const target = ctx.exercises.get(exerciseId);
+	if (!target) return null;
+	const refs = refsOf(ctx).flatMap((r) => {
+		const exercise = ctx.exercises.get(r.exerciseId);
+		return exercise ? [{ ...r, exercise }] : [];
+	});
+	const est = estimateE1rm(target, refs);
+	if (!est) return { e1rm: null, from: null };
+	return {
+		e1rm: est.e1rm,
+		from: {
+			id: est.fromId,
+			name: ctx.exercises.get(est.fromId)?.name ?? est.fromId,
+		},
+		fromE1rm: est.fromE1rm,
+		factor: est.factor,
+	};
+}
+
 /** The engine's prescription for a planned exercise in this context. */
 export function prescriptionFor(
 	ctx: Ctx,
@@ -146,30 +221,86 @@ export function prescriptionFor(
 		baselineE1rm: ctx.baselineE1rm[exerciseId] ?? null,
 		readiness: ctx.readiness,
 		settings: ctx.settings,
+		estimate: startEstimate(ctx, exerciseId),
 	});
 }
 
-/** Ghost values for the working sets of a planned exercise, with the reason. */
+/**
+ * Where a ghost weight came from, in priority order: the engine ("engine", or for a lift never
+ * logged "estimate:<source lift id>" / "lightest"), the same set last session ("last"), the
+ * previous set in this session ("previous").
+ */
+export type GhostSource =
+	| "engine"
+	| "last"
+	| "previous"
+	| "lightest"
+	| `estimate:${string}`;
+
+export type Ghost = {
+	weightKg: number | null;
+	reps: number | null;
+	source?: GhostSource | null;
+};
+
+/** The source of a prescription's loads. */
+export function engineSource(p: Prescription): GhostSource {
+	if (p.reason.code !== "estimate") return "engine";
+	return p.reason.fromId ? `estimate:${p.reason.fromId}` : "lightest";
+}
+
+/** A stored source, read back (older rows and other writers may hold anything). */
+export function parseSource(v: string | null | undefined):
+	| { kind: "engine" | "last" | "previous" | "lightest" }
+	| {
+			kind: "estimate";
+			fromId: string;
+	  }
+	| null {
+	if (v === "engine" || v === "last" || v === "previous" || v === "lightest")
+		return { kind: v };
+	if (v?.startsWith("estimate:") && v.length > 9)
+		return { kind: "estimate", fromId: v.slice(9) };
+	return null;
+}
+
+/**
+ * Ghost values for the working sets of a planned exercise, with the reason. Every set gets a
+ * weight where one can be found: the engine's load, else the same set last session, else the
+ * set before it.
+ */
 export function plannedSets(
 	ctx: Ctx,
 	exerciseId: string,
 	plan: Plan,
 ): {
-	sets: { weightKg: number | null; reps: number | null }[];
+	sets: Ghost[];
 	prescription: Prescription;
 } {
 	const p = prescriptionFor(ctx, exerciseId, plan);
 	const last = lastWorking(ctx, exerciseId);
-	return {
-		prescription: p,
-		sets: p.sets.map((s, i) => {
-			const prev = last[Math.min(i, last.length - 1)];
-			// No computable load (calibration): last time's weight is the best hint.
-			if (s.kg == null && prev?.weightKg != null)
-				return { weightKg: prev.weightKg, reps: prev.reps ?? s.reps };
-			return { weightKg: s.kg, reps: s.reps };
-		}),
-	};
+	const source = engineSource(p);
+	const sets: Ghost[] = [];
+	for (const [i, s] of p.sets.entries()) {
+		const prev = last[Math.min(i, last.length - 1)];
+		const before = sets.at(-1);
+		if (s.kg != null) sets.push({ weightKg: s.kg, reps: s.reps, source });
+		// No computable load (calibration): last time's weight is the best hint.
+		else if (prev?.weightKg != null)
+			sets.push({
+				weightKg: prev.weightKg,
+				reps: prev.reps ?? s.reps,
+				source: "last",
+			});
+		else if (before?.weightKg != null)
+			sets.push({
+				weightKg: before.weightKg,
+				reps: s.reps,
+				source: "previous",
+			});
+		else sets.push({ weightKg: null, reps: s.reps, source: null });
+	}
+	return { prescription: p, sets };
 }
 
 function newEntry(
@@ -204,7 +335,7 @@ function newEntry(
 function newSet(
 	entry: EntryRow,
 	position: number,
-	ghost: { weightKg: number | null; reps: number | null },
+	ghost: Ghost,
 	now: number,
 	setType: SetType = "working",
 ): SetRow {
@@ -224,6 +355,7 @@ function newSet(
 		targetReps: ghost.reps,
 		targetWeightKg: ghost.weightKg,
 		targetRir: setType === "warmup" ? null : entry.targetRir,
+		targetSource: ghost.weightKg == null ? null : (ghost.source ?? null),
 		updatedAt: now,
 		deletedAt: null,
 	};
@@ -395,24 +527,41 @@ export function addExercise(
 		ctx.exercises.get(exerciseId)?.mechanic === "isolation"
 			? ctx.settings.rest.accessory
 			: ctx.settings.rest.secondary;
+	const last = lastWorking(ctx, exerciseId);
+	const loadType = loadTypeIn(ctx, exerciseId);
+	// Never logged and loaded in kg: start from an estimate (a Health & energy session keeps
+	// its own plain behaviour).
+	const fresh =
+		last.length === 0 &&
+		!s.session.planItem &&
+		loadType !== "bodyweight" &&
+		loadType !== "band" &&
+		!hasHistory(ctx, exerciseId);
+	const planned = fresh
+		? plannedSets(ctx, exerciseId, { ...DEFAULT_PLAN, role: "accessory" })
+		: null;
 	const entry = newEntry(
 		s.session.id,
 		exerciseId,
 		position,
 		{ ...DEFAULT_PLAN, restSeconds },
 		ctx.now,
+		planned?.prescription,
 	);
-	const last = lastWorking(ctx, exerciseId);
-	const count = Math.max(1, Math.min(last.length || DEFAULT_PLAN.sets, 6));
-	const sets = Array.from({ length: count }, (_, i) => {
-		const prev = last[Math.min(i, last.length - 1)];
-		return newSet(
-			entry,
-			i,
-			{ weightKg: prev?.weightKg ?? null, reps: prev?.reps ?? null },
-			ctx.now,
+	const ghosts: Ghost[] =
+		planned?.sets ??
+		Array.from(
+			{ length: Math.max(1, Math.min(last.length || DEFAULT_PLAN.sets, 6)) },
+			(_, i) => {
+				const prev = last[Math.min(i, last.length - 1)];
+				return {
+					weightKg: prev?.weightKg ?? null,
+					reps: prev?.reps ?? null,
+					source: "last" as const,
+				};
+			},
 		);
-	});
+	const sets = ghosts.map((g, i) => newSet(entry, i, g, ctx.now));
 	return {
 		state: { ...s, entries: [...s.entries, entry], sets: [...s.sets, ...sets] },
 		changes: [
@@ -429,9 +578,18 @@ export function addSet(s: ActiveSession, entryId: string, now: number): Step {
 	const existing = setsOf(s, entryId);
 	const last =
 		existing.filter((x) => x.setType !== "warmup").at(-1) ?? existing.at(-1);
-	const ghost = {
+	const ghost: Ghost = {
 		weightKg: last?.weightKg ?? last?.targetWeightKg ?? entry.targetLoadKg,
 		reps: last?.reps ?? last?.targetReps ?? entry.targetRepMax,
+		// Copied from the set before; its own ghost keeps the label it had.
+		source:
+			entry.progression === "health"
+				? null
+				: last?.weightKg != null
+					? "previous"
+					: last?.targetWeightKg != null
+						? (parseSourceRaw(last.targetSource) ?? "previous")
+						: "engine",
 	};
 	const position = existing.reduce((m, x) => Math.max(m, x.position + 1), 0);
 	const row: SetRow = {
@@ -483,6 +641,11 @@ export function addWarmups(
 	};
 }
 
+/**
+ * Edit a set. A new weight also becomes the ghost of the later sets of that exercise that are
+ * not done and have no weight typed, unless they were planned at a different load (back-off
+ * sets). Health & energy entries keep their planned loads.
+ */
 export function updateSet(
 	s: ActiveSession,
 	setId: string,
@@ -504,8 +667,52 @@ export function updateSet(
 	const cur = s.sets.find((x) => x.id === setId);
 	if (!cur) return { state: s, changes: [] };
 	const row = { ...cur, ...patch, updatedAt: now };
-	return { state: replaceSet(s, row), changes: [{ kind: "set", row }] };
+	let state = replaceSet(s, row);
+	const changes: Change[] = [{ kind: "set", row }];
+	const entry = s.entries.find((e) => e.id === cur.sessionExerciseId);
+	const before = cur.weightKg ?? cur.targetWeightKg;
+	const after = row.weightKg ?? row.targetWeightKg;
+	if (
+		"weightKg" in patch &&
+		entry &&
+		entry.progression !== "health" &&
+		row.setType !== "warmup" &&
+		after !== before
+	) {
+		// Cleared back to its own ghost: the followers take that ghost's label too.
+		const source: GhostSource | null =
+			after == null
+				? null
+				: row.weightKg == null
+					? (parseSourceRaw(row.targetSource) ?? "previous")
+					: "previous";
+		for (const x of setsOf(s, entry.id)) {
+			if (
+				x.position <= cur.position ||
+				x.setType === "warmup" ||
+				x.completedAt != null ||
+				x.weightKg != null ||
+				(x.targetWeightKg != null && x.targetWeightKg !== before)
+			)
+				continue;
+			const next = {
+				...x,
+				targetWeightKg: after,
+				targetSource: source,
+				updatedAt: now,
+			};
+			state = replaceSet(state, next);
+			changes.push({ kind: "set", row: next });
+		}
+	}
+	return { state, changes };
 }
+
+const parseSourceRaw = (v: string | null | undefined): GhostSource | null => {
+	const p = parseSource(v);
+	if (!p) return null;
+	return p.kind === "estimate" ? `estimate:${p.fromId}` : p.kind;
+};
 
 /** One tap: done, with the ghost values when nothing was typed. Tapping again undoes it. */
 export function toggleComplete(

@@ -129,7 +129,7 @@ const routine: RoutineDto = {
 };
 
 describe("workout", () => {
-	test("start: ghost values from the baseline, last time, or nothing", () => {
+	test("start: ghost values from the baseline, last time, or an estimate", () => {
 		const { state, changes } = startSession(ctx(), {
 			routine,
 			title: "Upper",
@@ -139,25 +139,40 @@ describe("workout", () => {
 		const [bench, curl, push] = state.entries;
 		// 100 e1RM, 8 reps at 3 RIR: 100 / 1.3667 = 73.2 → rounded down to 72.5
 		expect(
-			setsOf(state, bench.id).map((s) => [s.targetWeightKg, s.targetReps]),
+			setsOf(state, bench.id).map((s) => [
+				s.targetWeightKg,
+				s.targetReps,
+				s.targetSource,
+			]),
 		).toEqual([
-			[72.5, 8],
-			[72.5, 8],
-			[72.5, 8],
+			[72.5, 8, "engine"],
+			[72.5, 8, "engine"],
+			[72.5, 8, "engine"],
 		]);
 		// no e1RM history: last session's sets
 		expect(
-			setsOf(state, curl.id).map((s) => [s.targetWeightKg, s.targetReps]),
+			setsOf(state, curl.id).map((s) => [
+				s.targetWeightKg,
+				s.targetReps,
+				s.targetSource,
+			]),
 		).toEqual([
-			[12, 12],
-			[12, 10],
+			[12, 12, "last"],
+			[12, 10, "last"],
 		]);
+		// never logged: estimated from the bench baseline (pushdown ≈ 0.4 × bench, × 0.8 and a
+		// further 0.9 for the link): 100 × 0.288 = 28.8 e1RM, 12 reps at RIR 3 → 19.2 → 17.5
 		expect(
-			setsOf(state, push.id).map((s) => [s.targetWeightKg, s.targetReps]),
+			setsOf(state, push.id).map((s) => [
+				s.targetWeightKg,
+				s.targetReps,
+				s.targetSource,
+			]),
 		).toEqual([
-			[null, 12],
-			[null, 12],
+			[17.5, 12, "estimate:Bench"],
+			[17.5, 12, "estimate:Bench"],
 		]);
+		expect(push.targetReason).toStartWith("Estimate from Bench");
 	});
 
 	test("one tap completes with the ghost values; again undoes; typed values win", () => {

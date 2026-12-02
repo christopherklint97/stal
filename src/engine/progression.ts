@@ -14,11 +14,15 @@
 //              drop to the bottom (Plotkin et al. 2022 [M]; the rule itself is a coaching model
 //              [W]; §8.2 DOUBLE).
 // - deload:    half the sets, ~95 % load, RIR ≥ 3 (02 §2.4 volume deload, §8.4 DELOAD_FORMATS).
-// - calibrate: no history and no baseline: find a weight at the target effort.
+// - calibrate: no history and no baseline: find a weight at the target effort. The ghost load is
+//              a conservative estimate from related lifts the lifter has logged, or the lightest
+//              load the equipment makes (src/engine/estimate.ts); ramp-in and deload weeks with
+//              no history use it the same way.
 
-import type { Role } from "./comeback.ts";
+import { loadFromE1rm, type Role } from "./comeback.ts";
 import { e1rmOfSet, rirOf, round1, smoothedE1rm } from "./e1rm.ts";
-import { loadStep, roundLoad } from "./plates.ts";
+import { ESTIMATE_MIN_RIR } from "./estimate.ts";
+import { loadStep, minLoad, roundLoad } from "./plates.ts";
 import {
 	READINESS_LOAD_FACTOR,
 	READINESS_MAX_SET_CUT,
@@ -154,7 +158,19 @@ export type Reason =
 	| { code: "dp_add_reps"; reps: number[] }
 	| { code: "dp_hold"; dropped: number }
 	| { code: "deload"; kind: "planned" | "reactive" }
-	| { code: "bodyweight"; reps: number[] };
+	| { code: "bodyweight"; reps: number[] }
+	/** No history: a load estimated from a related lift, or the lightest load (`from` null). */
+	| {
+			code: "estimate";
+			/** Source lift id and name; null = nothing related, the lightest load. */
+			fromId: string | null;
+			from: string | null;
+			fromE1rm: number | null;
+			factor: number | null;
+			perDumbbell: boolean;
+			reps: number;
+			rir: number;
+	  };
 
 export type Prescription = {
 	mode: Progression;
@@ -165,6 +181,19 @@ export type Prescription = {
 	readiness: { setsCut: number; loadFactor: number } | null;
 	text: string;
 };
+
+/**
+ * Starting point for an exercise with no history and no baseline (src/engine/estimate.ts):
+ * a conservative e1RM from a related lift, or `e1rm: null` when nothing related is logged.
+ */
+export type StartEstimate =
+	| {
+			e1rm: number;
+			from: { id: string; name: string };
+			fromE1rm: number;
+			factor: number;
+	  }
+	| { e1rm: null; from: null };
 
 export type PrescribeInput = {
 	plan: {
@@ -187,6 +216,8 @@ export type PrescribeInput = {
 	baselineE1rm: number | null;
 	readiness?: ReadinessLevel | null;
 	settings: GymSettings;
+	/** Only for an exercise with no history at all; ignored once anything is logged. */
+	estimate?: StartEstimate | null;
 };
 
 const kgText = (n: number) => num(Number(n.toFixed(2)));
@@ -266,6 +297,16 @@ export function reasonText(r: Reason): string {
 			return tr({
 				en: `Bodyweight: aim for ${r.reps.join(", ")}`,
 				sv: `Kroppsvikt: sikta på ${r.reps.join(", ")}`,
+			});
+		case "estimate":
+			if (r.from == null || r.fromE1rm == null || r.factor == null)
+				return tr({
+					en: `First time, nothing related logged: start at the lightest load and work up to ${r.reps} reps at RIR ${r.rir}`,
+					sv: `Första gången, inget liknande loggat: börja på lättaste vikten och arbeta upp dig till ${r.reps} reps på RIR ${num(r.rir)}`,
+				});
+			return tr({
+				en: `Estimate from ${r.from} (e1RM ${kgText(r.fromE1rm)} kg × ${r.factor.toFixed(2)}${r.perDumbbell ? ", per dumbbell" : ""}): ${r.reps} reps at RIR ${r.rir}, kept light. Your first session calibrates it.`,
+				sv: `Uppskattat från ${r.from} (e1RM ${kgText(r.fromE1rm)} kg × ${num(r.factor.toFixed(2))}${r.perDumbbell ? ", per hantel" : ""}): ${r.reps} reps på RIR ${num(r.rir)}, i underkant. Första passet kalibrerar.`,
 			});
 	}
 }
@@ -374,6 +415,52 @@ function e1rmBased(
 	};
 }
 
+/**
+ * Ghost load from the start estimate (no history, no baseline): the load for `reps` at RPE 6–7
+ * or easier, rounded down; the lightest load when nothing related is logged. Null for
+ * bodyweight and band work and without an estimate.
+ */
+function estimated(
+	input: PrescribeInput,
+	reps: number,
+	rir: number,
+	multiplier = 1,
+): number | null {
+	const est = input.estimate;
+	const { loadType, settings } = input;
+	if (!est || loadType === "bodyweight" || loadType === "band") return null;
+	if (est.e1rm == null) {
+		const min = minLoad(loadType, settings);
+		return min > 0 ? min : null;
+	}
+	return loadFromE1rm(
+		est.e1rm,
+		reps,
+		Math.max(rir, ESTIMATE_MIN_RIR),
+		loadType,
+		settings,
+		multiplier,
+	);
+}
+
+function estimateReason(
+	input: PrescribeInput,
+	reps: number,
+	rir: number,
+): Reason {
+	const est = input.estimate;
+	return {
+		code: "estimate",
+		fromId: est?.from?.id ?? null,
+		from: est?.from?.name ?? null,
+		fromE1rm: est?.e1rm != null ? round1(est.fromE1rm) : null,
+		factor: est?.e1rm != null ? est.factor : null,
+		perDumbbell: input.loadType === "dumbbell",
+		reps,
+		rir: Math.max(rir, ESTIMATE_MIN_RIR),
+	};
+}
+
 export function prescribe(input: PrescribeInput): Prescription {
 	const { plan, settings, loadType } = input;
 	const rir = plan.targetRir ?? DEFAULT_RIR;
@@ -402,21 +489,23 @@ export function prescribe(input: PrescribeInput): Prescription {
 				: plan.sets;
 		const last = lastComparable(input.state, plan.repMin, plan.repMax);
 		const lastTop = last ? topKg(last) : null;
+		const deloadRir = Math.max(rir, DELOAD_MIN_RIR);
 		const kg =
 			loadType === "bodyweight" || loadType === "band"
 				? null
 				: lastTop != null
 					? roundLoad(lastTop * DELOAD_LOAD, loadType, settings, "down")
-					: e1rmBased(
-							input,
-							plan.repMax,
-							Math.max(rir, DELOAD_MIN_RIR),
-							DELOAD_LOAD,
-						).kg;
-		return finish(input, "deload", repeat(sets, kg, plan.repMax), {
-			code: "deload",
-			kind: deload,
-		});
+					: e1rmBased(input, plan.repMax, deloadRir, DELOAD_LOAD).kg;
+		const est =
+			kg == null ? estimated(input, plan.repMax, deloadRir, DELOAD_LOAD) : null;
+		return finish(
+			input,
+			"deload",
+			repeat(sets, kg ?? est, plan.repMax),
+			est != null
+				? estimateReason(input, plan.repMax, deloadRir)
+				: { code: "deload", kind: deload },
+		);
 	}
 
 	if (input.phase === "ramp_in") {
@@ -426,6 +515,17 @@ export function prescribe(input: PrescribeInput): Prescription {
 			rir,
 			input.loadMultiplier ?? 1,
 		);
+		const est =
+			kg == null
+				? estimated(input, plan.repMax, rir, input.loadMultiplier ?? 1)
+				: null;
+		if (est != null)
+			return finish(
+				input,
+				"ramp",
+				repeat(plan.sets, est, plan.repMax),
+				estimateReason(input, plan.repMax, rir),
+			);
 		return finish(input, "ramp", repeat(plan.sets, kg, plan.repMax), {
 			code: "ramp",
 			e1rm: kg == null ? null : e1rm,
@@ -529,11 +629,15 @@ function mainLift(input: PrescribeInput, rir: number): Prescription {
 }
 
 function calibrate(input: PrescribeInput, rir: number): Prescription {
+	const reps = input.plan.repMax;
+	const est = estimated(input, reps, rir);
 	return finish(
 		input,
 		"calibrate",
-		repeat(input.plan.sets, null, input.plan.repMax),
-		{ code: "calibrate", reps: input.plan.repMax, rir },
+		repeat(input.plan.sets, est, reps),
+		est != null
+			? estimateReason(input, reps, rir)
+			: { code: "calibrate", reps, rir },
 	);
 }
 
