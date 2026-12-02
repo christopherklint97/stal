@@ -241,7 +241,10 @@ const FAMILY_OF_ID = new Map<string, Family>(
 
 // Name keywords, English and Swedish, checked before muscles (a leg curl and a biceps curl
 // share "curl"; a row and a pulldown both train the lats).
-const NAME_RULES: readonly [RegExp, Family | ((p: Set<string>) => Family)][] = [
+const NAME_RULES: readonly [
+	RegExp,
+	Family | ((p: Set<string>) => Family | null),
+][] = [
 	[/calf|vad/i, "calf"],
 	[/leg ?ext|benspark|knäspark/i, "leg_ext"],
 	[
@@ -250,18 +253,21 @@ const NAME_RULES: readonly [RegExp, Family | ((p: Set<string>) => Family)][] = [
 	],
 	[/deadlift|\brdl\b|good ?morning|hip ?thrust|marklyft|höftlyft/i, "hinge"],
 	[/squat|leg ?press|lunge|knäböj|benpress|utfall|hack/i, "squat"],
-	[/pulldown|pull-?up|chin|latsdrag|chins/i, "pull_v"],
+	[/pulldown|pull-?up|\bchin|latsdrag/i, "pull_v"],
 	[
 		/row|rodd/i,
 		(p) =>
 			p.has("middle back") || p.has("lats") || p.size === 0 ? "row" : "raise",
 	],
-	[/face ?pull|lateral|raise|sidlyft|framlyft/i, "raise"],
+	[/face ?pull|raise|sidlyft|framlyft/i, "raise"],
 	[
 		/fly|flye|butterfly|crossover|pec ?deck/i,
 		(p) => (p.has("shoulders") && !p.has("chest") ? "raise" : "fly"),
 	],
-	[/push ?down|pushdown|skull|kickback|triceps ?ext|french/i, "triceps"],
+	[
+		/push ?down|skull|kickback|triceps ?ext|french/i,
+		(p) => (p.has("triceps") || p.size === 0 ? "triceps" : null),
+	],
 	[/overhead press|military|shoulder press|axelpress|militärpress/i, "press_v"],
 	[/bench|chest press|bänkpress|bröstpress/i, "press_h"],
 ];
