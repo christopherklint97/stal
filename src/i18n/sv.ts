@@ -43,6 +43,10 @@ export const sv: Messages = {
 		skip: "Hoppa över",
 		pushBestEffort: "Reservavisering på",
 		pushOff: "Håll appen öppen",
+		start: "Starta vila",
+		resting: "Vilar",
+		shorter: "Vila 15 sekunder kortare",
+		longer: "Vila 15 sekunder längre",
 	},
 	pr: {
 		title: "Nytt personbästa",

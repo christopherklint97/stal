@@ -41,6 +41,10 @@ export const en = {
 		skip: "Skip",
 		pushBestEffort: "Backup alert on",
 		pushOff: "Keep the app open",
+		start: "Start rest",
+		resting: "Resting",
+		shorter: "Rest 15 seconds shorter",
+		longer: "Rest 15 seconds longer",
 	},
 	pr: {
 		title: "New personal record",
