@@ -51,14 +51,14 @@ async function send(method: "PUT" | "POST", url: string, data: unknown) {
 	if (!r.ok()) throw new Error(`${url}: ${r.status()} ${await r.text()}`);
 	return r.json();
 }
-async function useLang(locale: "en" | "sv") {
+async function switchLang(locale: "en" | "sv") {
 	lang = locale;
 	m = locale === "en" ? en : sv;
 	await send("PUT", "/api/me", { locale });
 }
 async function both(fn: () => Promise<void>) {
 	for (const locale of ["en", "sv"] as const) {
-		await useLang(locale);
+		await switchLang(locale);
 		await fn();
 	}
 }
@@ -118,7 +118,7 @@ await send("POST", "/api/programme", {
 });
 
 // ---- The logger: all working sets of an exercise done, then one tap. --------------------
-await useLang("en");
+await switchLang("en");
 await page.goto("/");
 const train = page.getByRole("button", { name: m.today.trainAnyway });
 const start = page.getByRole("button", { name: m.today.start }).first();
@@ -134,7 +134,7 @@ for (const [i, locale, pick] of [
 	[0, "en", "good"],
 	[1, "sv", "hard"],
 ] as const) {
-	await useLang(locale);
+	await switchLang(locale);
 	await page.goto("/workout");
 	const card = cards().nth(i);
 	await card.waitFor({ timeout: 120_000 });
@@ -148,7 +148,7 @@ for (const [i, locale, pick] of [
 	await shot(page, "02-logger-quick-rated");
 }
 // A third exercise done but not rated, to rate later from history.
-await useLang("en");
+await switchLang("en");
 await page.goto("/workout");
 await cards().nth(2).waitFor({ timeout: 120_000 });
 await doAll(cards().nth(2));
@@ -173,7 +173,7 @@ await both(async () => {
 });
 
 // Edit in English: the first set was heavier and harder, the unrated exercise was hard.
-await useLang("en");
+await switchLang("en");
 await page.goto(`/history/${id}`);
 await page
 	.getByRole("button", { name: m.history.edit })
