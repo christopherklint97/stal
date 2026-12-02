@@ -28,6 +28,12 @@ behind a Cloudflare tunnel, and speaks English and Swedish.
   summaries; any plan change is a draft the engine validates against hard limits and you apply
   or reject. Pain and warning signs are caught by a fixed check before any model call. Weekly
   review on demand or on Sunday evenings, with a monthly spend cap.
+- **How your plan adapts:** a card on Today and a page (`/adapt`) show which layer does what and
+  when: the rules engine after every workout (what it set for next time, with its deload,
+  plateau, readiness and ramp-in checks), and the AI coach (on or off, the next automatic review,
+  its last run and this month's spend). A finished workout shows "What changed for next time".
+  Numbers carry a subtle Rules or AI tag. The engine's decision after each finished workout is
+  kept in `engine_decision` as a record; nothing reads it back to decide.
 - **Running (deterministic, knee-first):** a return-to-running plan from a walk-run ladder to
   30 minutes, 5K, 10K, half and marathon, with realistic timelines. Hard limits nothing can
   exceed, coach drafts included: a single run at most 8 % longer than the longest in the last
@@ -107,6 +113,7 @@ SHOTS_SCRIPT=scripts/shots-engine.ts COACH_FIXTURES=1 ./scripts/shots.sh <out-di
 GARMIN_API_KEY=shots-fake-key GARMIN_API_BASE_URL=http://127.0.0.1:3298 \
   SHOTS_SCRIPT=scripts/shots-run.ts COACH_FIXTURES=1 ./scripts/shots.sh <out-dir>  # running
 SHOTS_SCRIPT=scripts/shots-health.ts COACH_FIXTURES=1 ./scripts/shots.sh <out-dir>  # Health & energy, EN + SV
+SHOTS_SCRIPT=scripts/shots-adapt.ts COACH_FIXTURES=1 ./scripts/shots.sh <out-dir>  # how the plan adapts, EN + SV
 ```
 
 The running screenshots use synthetic FIT files and a local fake of the Garmin API on port 3298;

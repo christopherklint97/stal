@@ -7,6 +7,7 @@ import {
 	type DraftView,
 	StatusPill,
 } from "#/components/drafts.tsx";
+import { SourceTag } from "#/components/source.tsx";
 import { Button, Card, EmptyState, PageHeader } from "#/components/ui.tsx";
 import { fmt, useT } from "#/i18n/index.ts";
 import { ApiError, api } from "#/lib/api.ts";
@@ -77,6 +78,7 @@ function DraftPage() {
 			<div className="space-y-4 px-4 pb-4">
 				<div className="flex items-center gap-2">
 					<StatusPill status={data.status} />
+					<SourceTag kind={data.source === "coach" ? "ai" : "rules"} />
 				</div>
 				{data.rationale && (
 					<Card>
@@ -122,7 +124,10 @@ function DraftPage() {
 				)}
 				<p className="flex items-start gap-2 text-muted-foreground text-xs">
 					<ShieldCheck className="size-4 shrink-0" aria-hidden />
-					{t.draft.checked}
+					<span>
+						<SourceTag kind="rules" className="mr-1.5" />
+						{t.draft.checked}
+					</span>
 				</p>
 				{pending && (
 					<div className="flex gap-2">

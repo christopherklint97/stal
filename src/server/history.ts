@@ -116,7 +116,7 @@ function loadSession(id: string): ActiveSession {
 	return { session: session as SessionRow, entries, sets };
 }
 
-export function sessionDetail(id: string): SessionDetail {
+export function sessionDetail(id: string): Omit<SessionDetail, "decision"> {
 	const { session, entries, sets } = loadSession(id);
 	if (session.deletedAt) throw new HttpError(404, "not found");
 	const names = new Map(

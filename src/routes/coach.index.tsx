@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { DraftCard, type DraftView } from "#/components/drafts.tsx";
+import { SourceTag } from "#/components/source.tsx";
 import {
 	Button,
 	Card,
@@ -231,6 +232,7 @@ function Chat({
 				)}
 			</div>
 			<p className="text-muted-foreground text-xs">
+				<SourceTag kind="ai" className="mr-1.5" />
 				{t.coach.disclaimer}
 				{status.fixtures && ` ${t.coach.fixtures}`}
 				{status.garminData && ` ${t.run.garmin.coachAttribution}`}
@@ -348,6 +350,7 @@ function Message({ m }: { m: MessageDto }) {
 				<p className="flex items-center gap-2 font-semibold text-destructive">
 					<AlertTriangle className="size-5" aria-hidden />
 					{t.coach.redFlag}
+					<SourceTag kind="rules" className="ml-auto" />
 				</p>
 				<p className="mt-1.5 whitespace-pre-wrap text-sm">{m.content}</p>
 			</div>

@@ -543,6 +543,7 @@ export function wantsLoginRedirect(request: Request, pathname: string) {
  * auth.test.ts checks this list against the route files.
  */
 export const APP_SECTIONS = new Set([
+	"adapt",
 	"coach",
 	"exercises",
 	"history",

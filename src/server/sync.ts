@@ -15,6 +15,7 @@ import {
 	type SyncOp,
 	syncOp,
 } from "#/lib/sync-ops.ts";
+import { recordDecision } from "./adapt.ts";
 import { mine, mineAnd, owned, uid } from "./context.ts";
 import { rebuildRecords } from "./records.ts";
 
@@ -53,7 +54,11 @@ function exerciseVisible(id: string): boolean {
 	);
 }
 
-function applyOp(op: SyncOp, touched: Set<string>): void {
+function applyOp(
+	op: SyncOp,
+	touched: Set<string>,
+	finished: Set<string>,
+): void {
 	const userId = uid();
 	if (op.kind === "session") {
 		const r = op.row;
@@ -72,6 +77,7 @@ function applyOp(op: SyncOp, touched: Set<string>): void {
 				setWhere: mine(sessions),
 			})
 			.run();
+		if (r.endedAt != null && r.deletedAt == null) finished.add(r.id);
 		// Deleting or restoring a session changes which sets count.
 		for (const s of db
 			.selectDistinct({ exerciseId: setLogs.exerciseId })
@@ -171,6 +177,7 @@ export function applyOps(raw: readonly unknown[]): OpResult[] {
 	});
 	const results = new Map<string, OpResult>();
 	const touched = new Set<string>();
+	const finished = new Set<string>();
 	const valid: { opId: string; i: number; op: SyncOp }[] = [];
 	for (const p of parsed) {
 		if ("op" in p) valid.push(p);
@@ -186,7 +193,7 @@ export function applyOps(raw: readonly unknown[]): OpResult[] {
 	);
 	for (const { opId, op } of valid) {
 		try {
-			db.transaction(() => applyOp(op, touched));
+			db.transaction(() => applyOp(op, touched, finished));
 			results.set(opId, { opId, status: "ok" });
 		} catch (err) {
 			if (err instanceof Rejected) {
@@ -198,5 +205,13 @@ export function applyOps(raw: readonly unknown[]): OpResult[] {
 		}
 	}
 	for (const exerciseId of touched) rebuildRecords(exerciseId);
+	// After the whole batch (sets arrive with or before their session's finish): log what the
+	// rules engine decided for next time, once per session. A failure here never fails the sync.
+	for (const sessionId of finished)
+		try {
+			recordDecision(sessionId);
+		} catch (err) {
+			console.error("[sync] engine decision log failed", err);
+		}
 	return parsed.map((p) => results.get(p.opId) as OpResult);
 }

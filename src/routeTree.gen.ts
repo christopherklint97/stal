@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AdaptRouteImport } from './routes/adapt'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as WorkoutRouteImport } from './routes/workout'
@@ -33,6 +34,11 @@ import { Route as CoachDraftsIdRouteImport } from './routes/coach.drafts.$id'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdaptRoute = AdaptRouteImport.update({
+  id: '/adapt',
+  path: '/adapt',
   getParentRoute: () => rootRouteImport,
 } as any)
 const OnboardingRoute = OnboardingRouteImport.update({
@@ -133,6 +139,7 @@ const CoachDraftsIdRoute = CoachDraftsIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/adapt': typeof AdaptRoute
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
   '/workout': typeof WorkoutRoute
@@ -155,6 +162,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/adapt': typeof AdaptRoute
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
   '/workout': typeof WorkoutRoute
@@ -178,6 +186,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/adapt': typeof AdaptRoute
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
   '/workout': typeof WorkoutRoute
@@ -202,6 +211,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/adapt'
     | '/onboarding'
     | '/settings'
     | '/workout'
@@ -224,6 +234,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/adapt'
     | '/onboarding'
     | '/settings'
     | '/workout'
@@ -246,6 +257,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/adapt'
     | '/onboarding'
     | '/settings'
     | '/workout'
@@ -269,6 +281,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AdaptRoute: typeof AdaptRoute
   OnboardingRoute: typeof OnboardingRoute
   SettingsRoute: typeof SettingsRoute
   WorkoutRoute: typeof WorkoutRoute
@@ -297,6 +310,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/adapt': {
+      id: '/adapt'
+      path: '/adapt'
+      fullPath: '/adapt'
+      preLoaderRoute: typeof AdaptRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/onboarding': {
@@ -437,6 +457,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AdaptRoute: AdaptRoute,
   OnboardingRoute: OnboardingRoute,
   SettingsRoute: SettingsRoute,
   WorkoutRoute: WorkoutRoute,

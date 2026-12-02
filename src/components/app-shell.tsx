@@ -26,7 +26,10 @@ export function AppShell({ children }: { children: ReactNode }) {
 			label: t.nav.today,
 			icon: CalendarDays,
 			match: (p: string) =>
-				p === "/" || p.startsWith("/workout") || p.startsWith("/programme"),
+				p === "/" ||
+				p.startsWith("/workout") ||
+				p.startsWith("/programme") ||
+				p.startsWith("/adapt"),
 		},
 		{
 			to: "/routines",

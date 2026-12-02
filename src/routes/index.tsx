@@ -11,6 +11,7 @@ import {
 	Sparkles,
 } from "lucide-react";
 import { useState } from "react";
+import { AdaptCard } from "#/components/adapt.tsx";
 import {
 	DeloadBanner,
 	PlateauCard,
@@ -30,6 +31,7 @@ import {
 	GateBanner,
 	PlannedRunCard,
 } from "#/components/run.tsx";
+import { SourceTag } from "#/components/source.tsx";
 import { SyncStatus } from "#/components/sync-status.tsx";
 import {
 	Button,
@@ -191,6 +193,9 @@ function Today() {
 					boot.engine.plateaus
 						.slice(0, 2)
 						.map((p) => <PlateauCard key={p.exerciseId} plateau={p} />)}
+				{/* Which layer adjusts the plan and when it runs next: the rules after every workout,
+				    the AI coach only on request or on Sunday evenings. */}
+				<AdaptCard now={now} />
 				<nav className="grid gap-2 pb-4">
 					{boot.engine.coach.pendingDrafts > 0 && (
 						<Link to="/coach" className={rowLink}>
@@ -401,6 +406,10 @@ function ProgrammeToday({
 							);
 						})}
 					</ul>
+					<p className="mt-3 flex items-center gap-2 text-muted-foreground text-xs">
+						<SourceTag kind="rules" />
+						{t.adapt.source.loads}
+					</p>
 					{canStart && (
 						<Button
 							variant="primary"

@@ -316,7 +316,10 @@ export async function createReview(opts: {
 }
 
 /** Local hour and weekday in a time zone. */
-function localTime(now: number, tz: string): { weekday: number; hour: number } {
+export function localTime(
+	now: number,
+	tz: string,
+): { weekday: number; hour: number } {
 	try {
 		const parts = new Intl.DateTimeFormat("en-GB", {
 			timeZone: tz,

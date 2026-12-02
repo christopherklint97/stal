@@ -7,6 +7,7 @@ import {
 	real,
 	sqliteTable,
 	text,
+	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { exercises } from "./catalogue.ts";
 import { createdAt, json, ms } from "./helpers.ts";
@@ -174,5 +175,31 @@ export const personalRecords = sqliteTable(
 	(t) => [
 		index("personal_record_exercise_idx").on(t.exerciseId, t.kind),
 		index("personal_record_user_idx").on(t.userId, t.exerciseId),
+	],
+);
+
+/**
+ * What the rules engine decided when a session finished (src/server/adapt.ts): next time's load
+ * and reps per exercise with the reason, plus the deload, plateau, readiness and ramp-in checks.
+ * Written once per finished session, for the "How your plan adapts" screens. It is a record of
+ * the decision only: the engine never reads it back.
+ */
+export const engineDecisions = sqliteTable(
+	"engine_decision",
+	{
+		userId: userId(),
+		id: text("id").primaryKey(),
+		sessionId: text("session_id")
+			.notNull()
+			.references(() => sessions.id, { onDelete: "cascade" }),
+		/** The session's end time. */
+		finishedAt: ms("finished_at").notNull(),
+		/** { exercises[], checks } (src/server/adapt.ts, `EngineDecision`). */
+		decision: json<Record<string, unknown>>("decision").notNull(),
+		createdAt: createdAt(),
+	},
+	(t) => [
+		uniqueIndex("engine_decision_session_idx").on(t.sessionId),
+		index("engine_decision_user_finished_idx").on(t.userId, t.finishedAt),
 	],
 );

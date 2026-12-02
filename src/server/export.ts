@@ -56,6 +56,11 @@ export function exportJson() {
 			.from(s.personalRecords)
 			.where(mine(s.personalRecords))
 			.all(),
+		engineDecisions: db
+			.select()
+			.from(s.engineDecisions)
+			.where(mine(s.engineDecisions))
+			.all(),
 		runPlans: db.select().from(s.runPlans).where(mine(s.runPlans)).all(),
 		runs: db.select().from(s.runs).where(mine(s.runs)).all(),
 		painCheckins: db

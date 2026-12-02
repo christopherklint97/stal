@@ -21,6 +21,7 @@ import { NONE, refresh, useApp } from "#/lib/app-store.ts";
 import { useExerciseMap, useFetch } from "#/lib/hooks.ts";
 import { cn } from "#/lib/utils.ts";
 import type { VolumeRow } from "#/server/engine.ts";
+import { SourceTag } from "./source.tsx";
 import { Button, Card, Segmented, Sheet } from "./ui.tsx";
 
 // --- readiness check-in -----------------------------------------------------------------
@@ -142,7 +143,10 @@ export function DeloadBanner({ deload }: { deload: EngineDto["deload"] }) {
 					aria-hidden
 				/>
 				<div className="min-w-0">
-					<h2 className="font-bold">{t.deload.title}</h2>
+					<h2 className="flex flex-wrap items-center gap-2 font-bold">
+						{t.deload.title}
+						<SourceTag kind="rules" />
+					</h2>
 					<p className="mt-1 text-muted-foreground text-sm">
 						{format(t.deload.body, { n: deload.agreeing })}
 					</p>
@@ -214,8 +218,9 @@ export function PlateauCard({ plateau }: { plateau: PlateauDto }) {
 	}
 	return (
 		<Card>
-			<h2 className="font-bold">
+			<h2 className="flex flex-wrap items-center gap-2 font-bold">
 				{format(t.plateau.title, { name: name(plateau.exerciseId) })}
+				<SourceTag kind="rules" />
 			</h2>
 			<p className="mt-1 text-muted-foreground text-sm">
 				{format(t.plateau.body, {
