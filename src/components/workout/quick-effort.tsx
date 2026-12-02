@@ -8,7 +8,8 @@ import { Chip } from "../ui.tsx";
 /**
  * "How hard was it?" in one tap, once an exercise's working sets are all done. It never blocks
  * logging: it can be dismissed, and it only rates sets that have no rating yet. A second tap
- * corrects the sets the first one rated.
+ * corrects the sets that still carry the first tap's value and rates any ticked since
+ * (src/lib/workout.ts rateEntry); ratings set by hand stay.
  */
 export function QuickEffort({
 	sets,
@@ -16,27 +17,26 @@ export function QuickEffort({
 }: {
 	/** The exercise's sets (warm-ups are ignored). */
 	sets: SetRow[];
-	/** Put `rir` on these sets. */
-	onRate: (rir: number, setIds: string[]) => void;
+	/** Rate the unrated sets, and those still at `last` (the previous tap's RIR, if any). */
+	onRate: (rir: number, last: number | null) => void;
 }) {
 	const t = useT();
-	const [batch, setBatch] = useState<string[] | null>(null);
 	const [picked, setPicked] = useState<number | null>(null);
 	const [dismissed, setDismissed] = useState(false);
 	const work = sets.filter((s) => s.setType !== "warmup");
 	const done = work.filter((s) => s.completedAt != null);
 	const unrated = done.filter((s) => s.rir == null && s.rpe == null);
 	if (dismissed || done.length === 0 || done.length < work.length) return null;
-	if (batch == null && unrated.length === 0) return null;
+	if (picked == null && unrated.length === 0) return null;
 	return (
 		<fieldset className="relative mx-2 mt-2 rounded-xl bg-muted/60 px-2.5 pt-2.5 pb-2.5">
-			<legend className="float-left mb-1.5 w-full pr-10 font-semibold text-sm">
+			<legend className="float-left mb-1.5 w-full pr-11 font-semibold text-sm">
 				{t.workout.quick.q}
 			</legend>
 			<button
 				type="button"
 				aria-label={t.workout.quick.dismiss}
-				className="absolute top-0 right-0 flex size-10 items-center justify-center rounded-xl text-muted-foreground"
+				className="absolute top-0 right-0 flex size-11 items-center justify-center rounded-xl text-muted-foreground"
 				onClick={() => setDismissed(true)}
 			>
 				<X className="size-5" aria-hidden />
@@ -46,12 +46,10 @@ export function QuickEffort({
 					<Chip
 						key={q.key}
 						active={picked === q.rir}
-						className="min-h-10 px-3"
+						className="px-3"
 						onClick={() => {
-							const ids = batch ?? unrated.map((s) => s.id);
-							setBatch(ids);
+							onRate(q.rir, picked);
 							setPicked(q.rir);
-							onRate(q.rir, ids);
 						}}
 					>
 						{t.workout.quick[q.key]}

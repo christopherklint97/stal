@@ -139,7 +139,6 @@ export function DecisionChecks({ d }: { d: EngineDecisionDto }) {
 	);
 }
 
-/** After a workout (the session page): what the engine set for next time. */
 /** Why a decision isn't simply the log written at the finish (null when it is). */
 export function decisionNote(t: Messages, d: EngineDecisionDto): string | null {
 	if (d.edited)
@@ -147,6 +146,7 @@ export function decisionNote(t: Messages, d: EngineDecisionDto): string | null {
 	return d.recorded ? null : t.adapt.rules.live;
 }
 
+/** After a workout (the session page): what the engine set for next time. */
 export function NextTimeCard({ decision }: { decision: EngineDecisionDto }) {
 	const t = useT();
 	const note = decisionNote(t, decision);

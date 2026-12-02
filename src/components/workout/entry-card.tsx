@@ -40,6 +40,7 @@ export function EntryCard({
 	onMenu,
 	rest,
 	health,
+	plainEffort = false,
 	onRate,
 }: {
 	entry: EntryRow;
@@ -56,8 +57,10 @@ export function EntryCard({
 	/** Start rest by hand, and change this exercise's rest time. */
 	rest: { onStart: () => void; onChange: (seconds: number) => void };
 	health?: HealthEntry;
-	/** Strength entries: rate the exercise in one tap once its sets are done. */
-	onRate?: (rir: number, setIds: string[]) => void;
+	/** No RPE/RIR scale on this entry's sets (src/lib/workout.ts showsEffortScale). */
+	plainEffort?: boolean;
+	/** Rate the exercise in one tap once its sets are done (strength only: canQuickRate). */
+	onRate?: (rir: number, last: number | null) => void;
 }) {
 	const t = useT();
 	const mode = setModeOf(sets, exercise, health != null);
@@ -165,7 +168,7 @@ export function EntryCard({
 							last={prev && mode !== "time" ? setText(prev) : null}
 							mode={mode}
 							bands={health?.bands}
-							plain={health?.plain}
+							plain={plainEffort}
 							onChange={(patch) => onSetChange(s.id, patch)}
 							onToggle={() => onToggle(s.id)}
 							onMenu={() => onSetMenu(s.id)}
@@ -173,7 +176,7 @@ export function EntryCard({
 					);
 				})}
 			</ul>
-			{!health && onRate && <QuickEffort sets={sets} onRate={onRate} />}
+			{onRate && <QuickEffort sets={sets} onRate={onRate} />}
 			<div className="flex items-center gap-2 px-2 pt-1">
 				<button
 					type="button"

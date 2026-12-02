@@ -415,6 +415,8 @@ export const sv: Messages = {
 		editHelp:
 			"Ändra vikt, reps eller ansträngning. Rekord och nästa gångs vikter uppdateras när det har synkats.",
 		editOffline: "Sparat i telefonen. Det synkas när du är online.",
+		editStale:
+			"Några av seten ändrades eller togs bort på en annan enhet först, så här visas det senaste.",
 	},
 	exercises: {
 		title: "Övningar",

@@ -412,6 +412,8 @@ export const en = {
 		editHelp:
 			"Change weight, reps or effort. Records and next time's loads update once it syncs.",
 		editOffline: "Saved on this phone. It syncs when you're online.",
+		editStale:
+			"Some of these sets were changed or deleted on another device first, so this shows the latest.",
 	},
 	exercises: {
 		title: "Exercises",

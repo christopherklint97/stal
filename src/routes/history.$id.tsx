@@ -14,16 +14,19 @@ import {
 	outbox,
 	refresh,
 	scheduleFlush,
+	takeStale,
 	useApp,
 } from "#/lib/app-store.ts";
 import { useExerciseMap, useFetch } from "#/lib/hooks.ts";
-import type { EntryRow, SetRow } from "#/lib/sync-ops.ts";
+import type { SetRow } from "#/lib/sync-ops.ts";
 import {
 	canQuickRate,
 	deleteSet,
+	effortUserOf,
 	rateEntry,
 	type Step,
 	setModeOf,
+	showsEffortScale,
 	updateSet,
 } from "#/lib/workout.ts";
 
@@ -48,7 +51,8 @@ function SessionPage() {
 		`/api/sessions/${id}`,
 	);
 	const exercises = useExerciseMap();
-	const plain = !useApp((s) => s.boot?.health?.profile.detailed);
+	const boot = useApp((s) => s.boot);
+	const effortUser = effortUserOf(boot ?? { goal: null, health: null });
 	// Editing a finished workout: the same set transitions and outbox as the logger. The draft
 	// stays on screen until the server has the edits (offline: until they sync).
 	const [editing, setEditing] = useState(false);
@@ -56,6 +60,9 @@ function SessionPage() {
 	const draftRef = useRef<ActiveSession | null>(null);
 	const [menuSet, setMenuSet] = useState<string | null>(null);
 	const [offline, setOffline] = useState(false);
+	// Rows edited here, to tell if the server kept a newer or deleted copy instead.
+	const editedRef = useRef(new Set<string>());
+	const [stale, setStale] = useState(false);
 	const setDraft = (d: ActiveSession | null) => {
 		draftRef.current = d;
 		setDraftState(d);
@@ -95,7 +102,10 @@ function SessionPage() {
 		const step = fn(cur);
 		if (step.changes.length === 0) return;
 		setDraft(step.state);
-		for (const c of step.changes) void outbox.enqueue(c.kind, c.row);
+		for (const c of step.changes) {
+			editedRef.current.add(c.row.id);
+			void outbox.enqueue(c.kind, c.row);
+		}
 		scheduleFlush();
 	}
 
@@ -106,7 +116,12 @@ function SessionPage() {
 		await refresh();
 		const pending = getState().sync.pending > 0;
 		setOffline(pending);
-		if (!pending) setDraft(null);
+		// Changed or deleted on another device first: the server's copy wins, and we say so.
+		setStale(takeStale(editedRef.current));
+		if (!pending) {
+			editedRef.current.clear();
+			setDraft(null);
+		}
 		reload();
 	}
 	// One badge per set: its headline record (e1RM first), plus how many more it set.
@@ -183,6 +198,7 @@ function SessionPage() {
 							onClick={() => {
 								setDraft(draft ?? asSession(data));
 								setOffline(false);
+								setStale(false);
 								setEditing(true);
 							}}
 						>
@@ -195,13 +211,17 @@ function SessionPage() {
 						{t.history.editOffline}
 					</p>
 				)}
+				{stale && !editing && (
+					<p role="status" className="text-muted-foreground text-sm">
+						{t.history.editStale}
+					</p>
+				)}
 				{entries
 					.filter((e) => e.sets.length > 0)
 					.map((e) =>
 						editing ? (
 							<EditEntry
 								key={e.id}
-								entry={e}
 								name={e.name}
 								sets={e.sets}
 								mode={setModeOf(
@@ -213,10 +233,11 @@ function SessionPage() {
 									edit((s) => updateSet(s, setId, patch, Date.now()))
 								}
 								onMenu={setMenuSet}
+								plainEffort={!showsEffortScale(e, effortUser)}
 								onRate={
-									canQuickRate(e)
-										? (rir, ids) =>
-												edit((s) => rateEntry(s, e.id, rir, Date.now(), ids))
+									canQuickRate(e, effortUser)
+										? (rir, last) =>
+												edit((s) => rateEntry(s, e.id, rir, Date.now(), last))
 										: undefined
 								}
 							/>
@@ -296,7 +317,9 @@ function SessionPage() {
 				key={selectedSet?.id ?? "none"}
 				set={selectedSet}
 				// Health & energy in plain words: her effort chips, no RPE/RIR scale.
-				plain={selectedEntry?.progression === "health" && plain}
+				plain={
+					selectedEntry != null && !showsEffortScale(selectedEntry, effortUser)
+				}
 				open={editing && selectedSet != null}
 				onOpenChange={(o) => !o && setMenuSet(null)}
 				onChange={(patch) =>
@@ -315,15 +338,14 @@ function SessionPage() {
 
 /** One exercise of a finished workout, editable: weight, reps, effort (set menu), quick rating. */
 function EditEntry({
-	entry,
 	name,
 	sets,
 	mode,
 	onSet,
 	onMenu,
+	plainEffort,
 	onRate,
 }: {
-	entry: EntryRow;
 	name: string;
 	sets: SetRow[];
 	mode: ReturnType<typeof setModeOf>;
@@ -332,7 +354,9 @@ function EditEntry({
 		patch: Partial<Pick<SetRow, "weightKg" | "reps">>,
 	) => void;
 	onMenu: (setId: string) => void;
-	onRate?: (rir: number, setIds: string[]) => void;
+	/** No RPE/RIR scale (src/lib/workout.ts showsEffortScale). */
+	plainEffort: boolean;
+	onRate?: (rir: number, last: number | null) => void;
 }) {
 	const t = useT();
 	let n = 0;
@@ -350,7 +374,6 @@ function EditEntry({
 							: s.rpe != null
 								? format(t.common.rpe, { n: s.rpe })
 								: null;
-					const health = entry.progression === "health";
 					return (
 						<li
 							key={s.id}
@@ -365,7 +388,7 @@ function EditEntry({
 								<span className="leading-none">
 									{t.setTypeShort[s.setType] || index}
 								</span>
-								{!health && (
+								{!plainEffort && (
 									<span
 										className={
 											effort

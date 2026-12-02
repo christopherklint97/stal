@@ -28,6 +28,21 @@ function isNewer(incoming: number, stored: number | undefined) {
 	return stored === undefined || incoming >= stored;
 }
 
+/**
+ * Whether an incoming row may replace the stored one: it's at least as new, and it doesn't bring
+ * back a row deleted here. Ops carry the whole row, so an edit made before (or without seeing) a
+ * delete from another device would otherwise undo the delete; nothing in the app restores a
+ * deleted row on purpose.
+ */
+function replaces(
+	incoming: { updatedAt: number; deletedAt: number | null },
+	stored: { u: number; deletedAt: number | null } | undefined,
+) {
+	if (!stored) return true;
+	if (stored.deletedAt != null && incoming.deletedAt == null) return false;
+	return isNewer(incoming.updatedAt, stored.u);
+}
+
 /** The id exists, but under another user: refuse without saying so. */
 function takenByOther(
 	table: typeof sessions | typeof sessionExercises | typeof setLogs,
@@ -54,21 +69,26 @@ function exerciseVisible(id: string): boolean {
 	);
 }
 
+/** Applies one op; false when it was skipped because the server's copy is newer or deleted. */
 function applyOp(
 	op: SyncOp,
 	touched: Set<string>,
 	finished: Set<string>,
-): void {
+): boolean {
 	const userId = uid();
 	if (op.kind === "session") {
 		const r = op.row;
 		const cur = db
-			.select({ u: sessions.updatedAt, endedAt: sessions.endedAt })
+			.select({
+				u: sessions.updatedAt,
+				endedAt: sessions.endedAt,
+				deletedAt: sessions.deletedAt,
+			})
 			.from(sessions)
 			.where(owned(sessions, r.id))
 			.get();
 		if (!cur && takenByOther(sessions, r.id)) throw new Rejected("not found");
-		if (!isNewer(r.updatedAt, cur?.u)) return;
+		if (!replaces(r, cur)) return false;
 		db.insert(sessions)
 			.values({ ...r, userId })
 			.onConflictDoUpdate({
@@ -80,14 +100,14 @@ function applyOp(
 		// This op finished it (not a replay or a later edit of a finished session).
 		if (r.endedAt != null && r.deletedAt == null && cur?.endedAt == null)
 			finished.add(r.id);
-		// Deleting or restoring a session changes which sets count.
+		// Deleting a session changes which sets count.
 		for (const s of db
 			.selectDistinct({ exerciseId: setLogs.exerciseId })
 			.from(setLogs)
 			.where(mineAnd(setLogs, eq(setLogs.sessionId, r.id)))
 			.all())
 			touched.add(s.exerciseId);
-		return;
+		return true;
 	}
 	if (op.kind === "entry") {
 		const r = op.row;
@@ -102,6 +122,7 @@ function applyOp(
 			.select({
 				u: sessionExercises.updatedAt,
 				sessionId: sessionExercises.sessionId,
+				deletedAt: sessionExercises.deletedAt,
 			})
 			.from(sessionExercises)
 			.where(owned(sessionExercises, r.id))
@@ -110,7 +131,7 @@ function applyOp(
 			throw new Rejected("not found");
 		if (cur && cur.sessionId !== r.sessionId)
 			throw new Rejected("entry moved session");
-		if (!isNewer(r.updatedAt, cur?.u)) return;
+		if (!replaces(r, cur)) return false;
 		db.insert(sessionExercises)
 			.values({ ...r, userId })
 			.onConflictDoUpdate({
@@ -120,7 +141,7 @@ function applyOp(
 			})
 			.run();
 		touched.add(r.exerciseId);
-		return;
+		return true;
 	}
 	const r = op.row;
 	const entry = db
@@ -135,12 +156,16 @@ function applyOp(
 	if (entry.sessionId !== r.sessionId || entry.exerciseId !== r.exerciseId)
 		throw new Rejected("set does not match its entry");
 	const cur = db
-		.select({ u: setLogs.updatedAt, exerciseId: setLogs.exerciseId })
+		.select({
+			u: setLogs.updatedAt,
+			exerciseId: setLogs.exerciseId,
+			deletedAt: setLogs.deletedAt,
+		})
 		.from(setLogs)
 		.where(owned(setLogs, r.id))
 		.get();
 	if (!cur && takenByOther(setLogs, r.id)) throw new Rejected("not found");
-	if (!isNewer(r.updatedAt, cur?.u)) return;
+	if (!replaces(r, cur)) return false;
 	const est =
 		r.completedAt != null && r.setType !== "warmup" ? e1rmOfSet(r) : null;
 	const row = { ...r, e1rmKg: est == null ? null : round1(est) };
@@ -154,6 +179,7 @@ function applyOp(
 		.run();
 	touched.add(r.exerciseId);
 	if (cur) touched.add(cur.exerciseId);
+	return true;
 }
 
 type Parsed = { opId: string; i: number } & (
@@ -195,8 +221,13 @@ export function applyOps(raw: readonly unknown[]): OpResult[] {
 	);
 	for (const { opId, op } of valid) {
 		try {
-			db.transaction(() => applyOp(op, touched, finished));
-			results.set(opId, { opId, status: "ok" });
+			const applied = db.transaction(() => applyOp(op, touched, finished));
+			// Done with this op either way; `stale` tells the phone its write lost to a newer or
+			// deleted row here, so it can show the server's copy instead of reverting silently.
+			results.set(
+				opId,
+				applied ? { opId, status: "ok" } : { opId, status: "ok", stale: true },
+			);
 		} catch (err) {
 			if (err instanceof Rejected) {
 				results.set(opId, { opId, status: "rejected", error: err.message });

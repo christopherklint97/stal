@@ -41,8 +41,10 @@ import {
 	addExercise,
 	addSet,
 	addWarmups,
+	canQuickRate,
 	deleteSet,
 	discardSession,
+	effortUserOf,
 	finishSession,
 	prsFor,
 	rateEntry,
@@ -50,6 +52,7 @@ import {
 	restAfter,
 	type Step,
 	setsOf,
+	showsEffortScale,
 	swapExercise,
 	toggleComplete,
 	updateEntry,
@@ -139,6 +142,7 @@ function WorkoutPage() {
 	const warmupEntry = active.entries.find((e) => e.id === warmupFor) ?? null;
 	const profile = boot.health?.profile;
 	const plain = !profile?.detailed;
+	const effortUser = effortUserOf(boot);
 	const healthOf = (
 		entry: (typeof entries)[number],
 	): HealthEntry | undefined =>
@@ -156,11 +160,14 @@ function WorkoutPage() {
 						apply((s) => updateEntry(s, entry.id, { effort }, Date.now())),
 				}
 			: undefined;
+	// No RPE/RIR scale in the set menu: Health & energy in plain words, including exercises
+	// she added or swapped in (they get a strength mode).
+	const selectedEntryOfSet = active.entries.find(
+		(e) => e.id === selectedSet?.sessionExerciseId,
+	);
 	const selectedHealth =
-		selectedSet != null &&
-		plain &&
-		active.entries.find((e) => e.id === selectedSet.sessionExerciseId)
-			?.progression === "health";
+		selectedEntryOfSet != null &&
+		!showsEffortScale(selectedEntryOfSet, effortUser);
 
 	function complete(setId: string) {
 		unlockAudio();
@@ -255,8 +262,12 @@ function WorkoutPage() {
 								),
 						}}
 						health={healthOf(entry)}
-						onRate={(rir, ids) =>
-							apply((s) => rateEntry(s, entry.id, rir, Date.now(), ids))
+						plainEffort={!showsEffortScale(entry, effortUser)}
+						onRate={
+							canQuickRate(entry, effortUser)
+								? (rir, last) =>
+										apply((s) => rateEntry(s, entry.id, rir, Date.now(), last))
+								: undefined
 						}
 					/>
 				))}

@@ -1,17 +1,26 @@
 import { describe, expect, test } from "bun:test";
 import { emptyBests } from "#/engine/records.ts";
 import { DEFAULT_SETTINGS } from "#/engine/settings.ts";
-import type { ExerciseSummary, RoutineDto } from "./api-types.ts";
+import type {
+	ActiveSession,
+	Bootstrap,
+	ExerciseSummary,
+	RoutineDto,
+} from "./api-types.ts";
 import {
+	addExercise,
 	addSet,
 	addWarmups,
 	type Ctx,
+	canQuickRate,
+	effortUserOf,
 	finishSession,
 	foldSession,
 	prsFor,
 	rateEntry,
 	restAfter,
 	setsOf,
+	showsEffortScale,
 	startPlanned,
 	startSession,
 	swapExercise,
@@ -504,7 +513,7 @@ describe("workout", () => {
 		expect(band.sets.at(-1)?.band).toBe("medium");
 	});
 
-	test("quick effort: one tap rates only the unrated working sets, a second tap corrects them", () => {
+	const benchDone = () => {
 		let { state } = startSession(ctx(), {
 			routine,
 			title: "Upper",
@@ -523,8 +532,18 @@ describe("workout", () => {
 		for (const x of setsOf(state, bench.id))
 			state = toggleComplete(state, x.id, tick()).state;
 		const sets = setsOf(state, bench.id);
-		const warmups = sets.filter((x) => x.setType === "warmup");
-		const work = sets.filter((x) => x.setType !== "warmup");
+		return {
+			state,
+			bench,
+			warmups: sets.filter((x) => x.setType === "warmup"),
+			work: sets.filter((x) => x.setType !== "warmup"),
+		};
+	};
+	const effortOf = (st: ActiveSession, entryId: string) =>
+		setsOf(st, entryId).map((x): unknown[] => [x.setType, x.rir, x.rpe]);
+
+	test("quick effort: one tap rates only the unrated working sets, a second tap corrects them", () => {
+		let { state, bench, warmups, work } = benchDone();
 		expect(warmups.length).toBeGreaterThan(0);
 		// The second working set was rated by hand.
 		state = updateSet(state, work[1].id, { rir: 0 }, tick()).state;
@@ -532,34 +551,41 @@ describe("workout", () => {
 			work[0].id,
 			work[2].id,
 		]);
-
 		const tap = rateEntry(state, bench.id, 2.5, tick());
 		expect(tap.changes.map((c) => c.row.id)).toEqual([work[0].id, work[2].id]);
-		const rated = (st: typeof state) =>
-			setsOf(st, bench.id).map((x): unknown[] => [x.setType, x.rir, x.rpe]);
-		expect(rated(tap.state)).toEqual([
+		expect(effortOf(tap.state, bench.id)).toEqual([
 			...warmups.map(() => ["warmup", null, null]),
 			["working", 2.5, null],
 			["working", 0, null],
 			["working", 2.5, null],
 		]);
-		expect(unratedDone(tap.state, bench.id)).toEqual([]);
-
-		// A second tap on the same batch corrects it; the hand-rated set and warm-ups stay.
-		const fix = rateEntry(tap.state, bench.id, 1, tick(), [
-			work[0].id,
-			work[2].id,
-		]);
-		expect(rated(fix.state).slice(warmups.length)).toEqual([
+		// A second tap corrects what the first one set; the hand-rated set and warm-ups stay.
+		const fix = rateEntry(tap.state, bench.id, 1, tick(), 2.5);
+		expect(effortOf(fix.state, bench.id).slice(warmups.length)).toEqual([
 			["working", 1, null],
 			["working", 0, null],
 			["working", 1, null],
 		]);
-		// Nothing left to rate: no changes.
+		// Nothing unrated and no earlier tap: no changes.
 		expect(rateEntry(fix.state, bench.id, 4, tick()).changes).toEqual([]);
 	});
 
-	test("quick effort: sets not done yet are left alone", () => {
+	test("quick effort: a rating set by hand between two taps is kept", () => {
+		let { state, bench, warmups, work } = benchDone();
+		state = rateEntry(state, bench.id, 2.5, tick()).state;
+		// After "Good": set 2 rated RPE 9.5 by hand, set 3 RIR 3 by hand.
+		state = updateSet(state, work[1].id, { rpe: 9.5, rir: null }, tick()).state;
+		state = updateSet(state, work[2].id, { rir: 3, rpe: null }, tick()).state;
+		const hard = rateEntry(state, bench.id, 1, tick(), 2.5);
+		expect(hard.changes.map((c) => c.row.id)).toEqual([work[0].id]);
+		expect(effortOf(hard.state, bench.id).slice(warmups.length)).toEqual([
+			["working", 1, null],
+			["working", null, 9.5],
+			["working", 3, null],
+		]);
+	});
+
+	test("quick effort: sets ticked after the first tap are rated by the next", () => {
 		let { state } = startSession(ctx(), {
 			routine,
 			title: "Upper",
@@ -568,39 +594,76 @@ describe("workout", () => {
 		const curl = state.entries[1];
 		const [first, second] = setsOf(state, curl.id);
 		state = toggleComplete(state, first.id, tick()).state;
-		const step = rateEntry(state, curl.id, 1, tick());
-		expect(step.changes.map((c) => c.row.id)).toEqual([first.id]);
-		expect(
-			setsOf(step.state, curl.id).find((x) => x.id === second.id)?.rir,
-		).toBeNull();
+		// Sets not done yet are left alone.
+		const good = rateEntry(state, curl.id, 2.5, tick());
+		expect(good.changes.map((c) => c.row.id)).toEqual([first.id]);
+		state = toggleComplete(good.state, second.id, tick()).state;
+		const hard = rateEntry(state, curl.id, 1, tick(), 2.5);
+		expect(hard.changes.map((c) => c.row.id)).toEqual([first.id, second.id]);
+		expect(setsOf(hard.state, curl.id).map((x) => x.rir)).toEqual([1, 1]);
 	});
 
-	test("quick effort: Health & energy entries never get an RIR rating", () => {
-		let { state } = startSession(ctx(), {
+	test("quick effort: an edit is always stamped after the copy it edits", () => {
+		let { state, bench, work } = benchDone();
+		// A row last written by a device whose clock is ahead.
+		const ahead = now + 3_600_000;
+		state = {
+			...state,
+			sets: state.sets.map((x) =>
+				x.id === work[0].id ? { ...x, updatedAt: ahead } : x,
+			),
+		};
+		const tap = rateEntry(state, bench.id, 1, tick());
+		expect(tap.changes[0].row.updatedAt).toBe(ahead + 1);
+		const edit = updateSet(tap.state, work[0].id, { reps: 7 }, tick());
+		expect(edit.changes[0].row.updatedAt).toBe(ahead + 2);
+	});
+
+	test("the Health & energy goal never sees the RIR scale or the quick row, added or swapped exercises included", () => {
+		const health = ctx({ healthGoal: true });
+		let { state } = startSession(health, {
 			routine,
 			title: "Upper",
 			programmeId: null,
 		});
-		const curl = state.entries[1];
-		state = {
+		state = addExercise(state, health, "DB_Press").state;
+		state = swapExercise(state, health, state.entries[0].id, "Pushdown").state;
+		const added = state.entries.find((e) => e.exerciseId === "DB_Press");
+		const swapped = state.entries.find((e) => e.exerciseId === "Pushdown");
+		// Exercises she adds or swaps in don't get the "health" mode...
+		expect(added?.progression).not.toBe("health");
+		expect(swapped?.progression).not.toBe("health");
+		const her = effortUserOf({
+			goal: "health",
+			health: { profile: { detailed: false } } as Bootstrap["health"],
+		});
+		// ...and still show no scale, no "RIR?" hint (plainEffort) and no quick row.
+		for (const e of state.entries) {
+			expect(showsEffortScale(e, her)).toBe(false);
+			expect(canQuickRate(e, her)).toBe(false);
+		}
+		// Detailed mode on her goal: the scale, still no quick row.
+		const detailed = { healthGoal: true, plain: false };
+		expect(showsEffortScale(state.entries[0], detailed)).toBe(true);
+		expect(canQuickRate(state.entries[0], detailed)).toBe(false);
+		// The strength goal: both.
+		const strength = effortUserOf({ goal: "strength", health: null });
+		expect(showsEffortScale(state.entries[0], strength)).toBe(true);
+		expect(canQuickRate(state.entries[0], strength)).toBe(true);
+		// A Health & energy entry can't be rated even if asked.
+		let planned: ActiveSession = {
 			...state,
-			entries: state.entries.map((e) =>
-				e.id === curl.id ? { ...e, progression: "health" as const } : e,
-			),
+			entries: state.entries.map((e) => ({
+				...e,
+				progression: "health" as const,
+			})),
 		};
-		for (const x of setsOf(state, curl.id))
-			state = toggleComplete(state, x.id, tick()).state;
-		const step = rateEntry(state, curl.id, 0, tick());
+		const first = planned.entries[0].id;
+		for (const x of setsOf(planned, first))
+			planned = toggleComplete(planned, x.id, tick()).state;
+		expect(unratedDone(planned, first).length).toBeGreaterThan(0);
+		const step = rateEntry(planned, first, 0, tick());
 		expect(step.changes).toEqual([]);
-		expect(step.state).toBe(state);
-		expect(
-			rateEntry(
-				state,
-				curl.id,
-				0,
-				tick(),
-				setsOf(state, curl.id).map((x) => x.id),
-			).changes,
-		).toEqual([]);
+		expect(step.state).toBe(planned);
 	});
 });

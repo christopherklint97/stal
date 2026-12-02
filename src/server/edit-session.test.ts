@@ -39,8 +39,9 @@ async function call<T>(
 	};
 }
 
+type OpResultBody = { status: string; stale?: boolean; error?: string };
 const sync = (user: RequestUser, ops: unknown[]) =>
-	call<{ results: { status: string }[] }>(user, "POST", "/api/sync", {
+	call<{ results: OpResultBody[] }>(user, "POST", "/api/sync", {
 		userId: user.id,
 		ops,
 	});
@@ -229,5 +230,111 @@ describe("editing a finished workout", () => {
 		});
 		const peek = await call(other, "GET", `/api/sessions/${w.session}`);
 		expect(peek.status).toBe(404);
+	});
+});
+
+describe("edits that lose or don't fit", () => {
+	test("an edit that lowers the best takes the record away again", async () => {
+		const u = createTestUser();
+		await sync(u, benchOps(Date.now() - 4 * DAY, 80).ops);
+		const w = benchOps(Date.now() - DAY, 80);
+		await sync(u, w.ops);
+		const prsOf = () =>
+			asUser(u, () =>
+				db
+					.select()
+					.from(personalRecords)
+					.where(eq(personalRecords.userId, u.id))
+					.all(),
+			).filter((p) => p.setLogId === w.sets[0].id);
+		const t1 = Date.now();
+		await sync(u, [editOp(w.sets[0], { weightKg: 90, rir: 1 }, t1)]);
+		expect(prsOf().length).toBeGreaterThan(0);
+		// Typo fixed: it was 70, not 90.
+		await sync(u, [editOp(w.sets[0], { weightKg: 70, rir: 1 }, t1 + 1)]);
+		expect(prsOf()).toEqual([]);
+		const d = await call<SessionDetail>(u, "GET", `/api/sessions/${w.session}`);
+		expect(d.data.prs).toEqual([]);
+	});
+
+	test("an older write is skipped and reported, not applied silently", async () => {
+		const u = createTestUser();
+		const w = benchOps(Date.now() - DAY, 80);
+		await sync(u, w.ops);
+		const t = Date.now();
+		await sync(u, [editOp(w.sets[0], { reps: 6 }, t)]);
+		// A phone with a slow clock edits the same set "earlier".
+		const res = await sync(u, [editOp(w.sets[0], { reps: 9 }, t - 60_000)]);
+		expect(res.data.results[0]).toMatchObject({ status: "ok", stale: true });
+		expect(stored(u, w.sets[0].id)?.reps).toBe(6);
+		// A write that lands has no flag.
+		const ok = await sync(u, [editOp(w.sets[0], { reps: 7 }, t + 1)]);
+		expect(ok.data.results[0].status).toBe("ok");
+		expect(ok.data.results[0].stale).toBeUndefined();
+	});
+
+	test("an edit never brings back a set deleted on another device", async () => {
+		const u = createTestUser();
+		const w = benchOps(Date.now() - DAY, 80);
+		await sync(u, w.ops);
+		const t = Date.now();
+		await sync(u, [editOp(w.sets[1], { deletedAt: t }, t)]);
+		// The other device's whole-row edit, newer but without the delete.
+		const res = await sync(u, [
+			editOp(w.sets[1], { weightKg: 85, rir: 2 }, t + 5_000),
+		]);
+		expect(res.data.results[0]).toMatchObject({ status: "ok", stale: true });
+		expect(stored(u, w.sets[1].id)).toMatchObject({
+			deletedAt: t,
+			weightKg: 80,
+		});
+		// Same for a deleted workout.
+		const del = Date.now();
+		const session = w.ops[0] as { row: Record<string, unknown> };
+		await sync(u, [
+			{
+				opId: randomUUID(),
+				kind: "session",
+				row: { ...session.row, deletedAt: del, updatedAt: del },
+			},
+		]);
+		const back = await sync(u, [
+			{
+				opId: randomUUID(),
+				kind: "session",
+				row: { ...session.row, notes: "late", updatedAt: del + 1 },
+			},
+		]);
+		expect(back.data.results[0]).toMatchObject({ status: "ok", stale: true });
+		const peek = await call(u, "GET", `/api/sessions/${w.session}`);
+		expect(peek.status).toBe(404);
+	});
+
+	test("effort stays on the logger's scales: RIR 0–5, RPE 6–10, not both", async () => {
+		const u = createTestUser();
+		const w = benchOps(Date.now() - DAY, 80);
+		await sync(u, w.ops);
+		const t = Date.now();
+		const res = await sync(u, [
+			editOp(w.sets[0], { rir: 6 }, t),
+			editOp(w.sets[0], { rpe: 5 }, t),
+			editOp(w.sets[0], { rpe: 10.5 }, t),
+			editOp(w.sets[0], { rir: -1 }, t),
+			editOp(w.sets[0], { rir: 2, rpe: 8 }, t),
+		]);
+		expect(res.data.results.map((r) => r.status)).toEqual([
+			"rejected",
+			"rejected",
+			"rejected",
+			"rejected",
+			"rejected",
+		]);
+		expect(stored(u, w.sets[0].id)).toMatchObject({ rir: null, rpe: null });
+		const ok = await sync(u, [
+			editOp(w.sets[0], { rir: 2.5 }, t + 1),
+			editOp(w.sets[1], { rpe: 9.5 }, t + 1),
+			editOp(w.sets[2], { rir: 0 }, t + 1),
+		]);
+		expect(ok.data.results.map((r) => r.status)).toEqual(["ok", "ok", "ok"]);
 	});
 });
