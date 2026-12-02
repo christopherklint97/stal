@@ -25,6 +25,7 @@ import {
 	type PrSet,
 	prsForSet,
 } from "#/engine/records.ts";
+import { isoOf, localDay } from "#/engine/run/days.ts";
 import type { GymSettings, LoadType } from "#/engine/settings.ts";
 import type {
 	ActiveSession,
@@ -883,11 +884,30 @@ export function foldSession(boot: Bootstrap, s: ActiveSession): Bootstrap {
 					],
 				}
 			: boot.engine;
+	// Today's "done" and week strip read these, offline too.
+	const doneOn = isoOf(localDay(s.session.startedAt, s.session.tz));
+	const working = done.filter((x) => x.setType !== "warmup");
 	const programme = boot.programme && {
 		...boot.programme,
 		sessions: boot.programme.sessions.map((p) =>
-			p.id === s.session.routineId ? { ...p, doneSessionId: s.session.id } : p,
+			p.id === s.session.routineId
+				? { ...p, doneSessionId: s.session.id, doneOn }
+				: p,
 		),
+		recent: [
+			...(boot.programme.recent ?? []).filter((r) => r.id !== s.session.id),
+			{
+				id: s.session.id,
+				title: s.session.title,
+				date: doneOn,
+				minutes: Math.round(
+					((s.session.endedAt ?? s.session.startedAt) - s.session.startedAt) /
+						60_000,
+				),
+				sets: working.length,
+				exercises: new Set(working.map((x) => x.exerciseId)).size,
+			},
+		],
 	};
 	return {
 		...boot,
