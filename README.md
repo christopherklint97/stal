@@ -19,7 +19,9 @@ behind a Cloudflare tunnel, and speaks English and Swedish.
   volume rising towards 10–12 sets per muscle per week.
 - **Adaptive engine (deterministic):** double progression for accessories; linear progression
   for the main lifts until two stalls, then an RPE top set with back-off sets. Each prescription
-  comes with a short reason ("+2.5 kg: hit 3×8 at RIR 2"). Weekly hard sets per muscle start at
+  comes with a short reason ("+2.5 kg: hit 3×8 at RIR 2"). Unrated sets that hit their target
+  reps count at the planned RIR, and a session done as prescribed never makes the next load
+  lighter for the same reps (more reps next time says so). Weekly hard sets per muscle start at
   10–12 and move by up to 2 a block within 8–20; blocks run 4–6 weeks and end in a deload. A
   reactive deload is suggested only when at least two signals agree (flat e1RM, rep drop-off,
   missed reps, low readiness). Plateaus come with fixes you review as drafts. A pre-workout

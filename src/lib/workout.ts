@@ -8,11 +8,13 @@ import {
 	estimateE1rm,
 	type StrengthRef,
 	strengthRefs,
+	TRANSFER_MAX_REPS,
 } from "#/engine/estimate.ts";
 import type { SessionPlan } from "#/engine/health/session.ts";
 import { nextUp } from "#/engine/health/week.ts";
 import { LOWER_BODY } from "#/engine/muscles.ts";
 import {
+	exposureSetRir,
 	type LiftState,
 	type Prescription,
 	prescribe,
@@ -147,8 +149,18 @@ function refsOf(ctx: Ctx): StrengthRef[] {
 	const cached = refCache.get(ctx);
 	if (cached) return cached;
 	const refs = strengthRefs({
+		// Unrated sets that hit their target read at the planned RIR, as in the engine.
 		exposures: Object.fromEntries(
-			Object.entries(ctx.liftStates).map(([id, st]) => [id, st.exposures]),
+			Object.entries(ctx.liftStates).map(([id, st]) => [
+				id,
+				st.exposures.map((e) => ({
+					at: e.at,
+					sets: e.sets.map((s) => ({
+						...s,
+						rir: exposureSetRir(e, s, TRANSFER_MAX_REPS).rir,
+					})),
+				})),
+			]),
 		),
 		lastSessions: Object.fromEntries(
 			Object.entries(ctx.lastPerformance).map(([id, p]) => [

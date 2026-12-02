@@ -3,6 +3,9 @@
 // - RPE is converted to reps in reserve with the RIR-based RPE scale (Zourdos et al. 2016;
 //   Helms et al. 2016): RIR = 10 − RPE. With RPE or RIR, the estimate uses reps + RIR
 //   ("reps to failure"); without either, the set is taken as done to failure (plain Epley).
+// - Stored e1RMs, PRs and charts keep that honest reading. Prescriptions read unrated sets with
+//   the plan's target RIR when the target reps were hit (effectiveRir below), so a session done
+//   exactly as planned but not rated doesn't lower the next load.
 
 /** Sets with more reps to failure than this give no estimate (§8.1: r > 12 → None). */
 export const MAX_REPS_TO_FAILURE = 12;
@@ -17,6 +20,51 @@ export function rirOf(effort: {
 	if (effort.rpe != null && Number.isFinite(effort.rpe))
 		return Math.max(0, 10 - effort.rpe);
 	return null;
+}
+
+/**
+ * Most reps in reserve an unrated set is assumed to have had: RPE 6, the easiest the ramp-in
+ * plans (RAMP_RIR in src/engine/comeback.ts). Design choice: an assumption never goes further.
+ */
+export const ASSUMED_RIR_MAX = 4;
+/**
+ * An unrated set short of its target reps is assumed taken to failure (RIR 0). Design choice:
+ * missing reps is the best sign the set was hard, and RIR 0 reads the set exactly as plain Epley
+ * did before, so a missed set can never raise the estimate.
+ */
+export const ASSUMED_MISSED_RIR = 0;
+
+export type EffectiveRir = {
+	rir: number | null;
+	/** How the RIR was found: logged, assumed from the plan, or nothing to go on. */
+	source: "logged" | "assumed_met" | "assumed_missed" | "none";
+};
+
+/**
+ * Reps in reserve the engine estimates from, for a set whose logged effort may be missing.
+ * - A logged RIR or RPE (already folded into `set.rir`) wins.
+ * - Unrated, with a target RIR, at or past the target reps: the target was met, so the planned
+ *   RIR (at most ASSUMED_RIR_MAX).
+ * - Unrated and short of the target reps: ASSUMED_MISSED_RIR.
+ * - No target: null, i.e. plain Epley as before.
+ * An assumption never pushes reps + RIR past `maxReps` (Epley's valid range), so it can't remove
+ * an estimate the set gives on its own; there it falls back towards plain Epley (conservative).
+ */
+export function effectiveRir(
+	set: { reps: number | null; rir: number | null },
+	target: { rir: number | null; reps: number | null },
+	maxReps = MAX_REPS_TO_FAILURE,
+): EffectiveRir {
+	if (set.rir != null) return { rir: set.rir, source: "logged" };
+	if (target.rir == null || target.reps == null || set.reps == null)
+		return { rir: null, source: "none" };
+	if (set.reps < target.reps)
+		return { rir: ASSUMED_MISSED_RIR, source: "assumed_missed" };
+	const planned = Math.min(Math.max(0, target.rir), ASSUMED_RIR_MAX);
+	return {
+		rir: Math.max(0, Math.min(planned, maxReps - set.reps)),
+		source: "assumed_met",
+	};
 }
 
 /** e1RM in kg, or null when the set can't give a valid estimate. */

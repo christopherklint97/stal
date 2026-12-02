@@ -20,7 +20,15 @@
 //              no history use it the same way.
 
 import { loadFromE1rm, type Role } from "./comeback.ts";
-import { e1rmOfSet, rirOf, round1, smoothedE1rm } from "./e1rm.ts";
+import {
+	ASSUMED_RIR_MAX,
+	e1rm,
+	effectiveRir,
+	MAX_REPS_TO_FAILURE,
+	rirOf,
+	round1,
+	smoothedE1rm,
+} from "./e1rm.ts";
 import { ESTIMATE_MIN_RIR } from "./estimate.ts";
 import { loadStep, minLoad, roundLoad } from "./plates.ts";
 import {
@@ -116,18 +124,50 @@ export function advanceLiftState(state: LiftState, e: Exposure): LiftState {
 	};
 }
 
-/** Session-best e1RM per exposure (warm-ups never count). */
+/**
+ * Reps in reserve the engine reads a logged set with: the logged rating, else the exposure's
+ * target RIR when the set hit its target reps (the plan's rep floor when the set has no target),
+ * else plain Epley (src/engine/e1rm.ts effectiveRir).
+ */
+export function exposureSetRir(
+	e: Exposure,
+	s: ExposureSet,
+	maxReps = MAX_REPS_TO_FAILURE,
+) {
+	return effectiveRir(
+		{ reps: s.reps, rir: s.rir },
+		{ rir: e.targetRir, reps: s.targetReps ?? e.repMin },
+		maxReps,
+	);
+}
+
+/**
+ * Session-best e1RM per exposure (warm-ups never count), as the engine reads it: unrated sets
+ * that hit their target count at the planned RIR (exposureSetRir). Stored e1RMs, PRs and charts
+ * keep the honest rated or plain-Epley value (src/server/sync.ts).
+ */
 export function e1rmPoints(state: LiftState | undefined): Point[] {
 	return (state?.exposures ?? []).flatMap((e) => {
 		const best = working(e).reduce<number | null>((m, s) => {
-			const v = e1rmOfSet({ weightKg: s.kg, reps: s.reps, rir: s.rir });
+			const v = e1rm(s.kg, s.reps, exposureSetRir(e, s).rir);
 			return v == null ? m : Math.max(m ?? 0, v);
 		}, null);
 		return best == null ? [] : [{ at: e.at, e1rm: round1(best) }];
 	});
 }
 
-export type Reason =
+/** Extra lines after a reason, so the next load never changes without saying why. */
+export type ReasonNote =
+	/** Last time's sets had no effort rating: what the engine assumed instead. */
+	| { code: "assumed_rir"; rir: number; met: boolean }
+	/** Last time's sets were all done as planned: not lighter for the same reps. */
+	| { code: "held"; kg: number }
+	/** The rep target rose, so the load is lighter than last time. */
+	| { code: "more_reps"; from: number; to: number };
+
+export type Reason = ReasonCode & { notes?: ReasonNote[] };
+
+type ReasonCode =
 	| { code: "planned_load" }
 	| { code: "ramp"; e1rm: number | null; reps: number; rir: number }
 	| { code: "calibrate"; reps: number; rir: number }
@@ -226,8 +266,41 @@ const kgText = (n: number) => num(Number(n.toFixed(2)));
 const rirText = (r: number | null) =>
 	r == null ? "" : tr({ en: ` at RIR ${r}`, sv: ` på RIR ${num(r)}` });
 
+/** One note as text. */
+export function noteText(n: ReasonNote): string {
+	switch (n.code) {
+		case "assumed_rir":
+			return n.met
+				? tr({
+						en: `No effort rating: assumed about ${n.rir} reps in reserve as planned`,
+						sv: `Ingen ansträngning angiven: räknade med ungefär ${num(n.rir)} reps kvar enligt planen`,
+					})
+				: tr({
+						en: "No effort rating and reps short: assumed close to failure",
+						sv: "Ingen ansträngning angiven och reps under målet: räknade med nära max",
+					});
+		case "held":
+			return tr({
+				en: `kept at ${kgText(n.kg)} kg: every set done as planned last time`,
+				sv: `behåller ${kgText(n.kg)} kg: alla set gjordes som planerat förra gången`,
+			});
+		case "more_reps":
+			return tr({
+				en: `More reps next time (${n.to} vs ${n.from}), so slightly lighter`,
+				sv: `Fler reps nästa gång (${n.to} mot ${n.from}), därför lite lättare`,
+			});
+	}
+}
+
 /** The reason as the short line the logger and the coach show. */
 export function reasonText(r: Reason): string {
+	const notes = (r.notes ?? []).map((n) => ` · ${noteText(n)}`).join("");
+	return reasonBody(r) + notes;
+}
+
+const held = (r: Reason) => r.notes?.some((n) => n.code === "held") ?? false;
+
+function reasonBody(r: Reason): string {
 	switch (r.code) {
 		case "planned_load":
 			return tr({
@@ -235,6 +308,12 @@ export function reasonText(r: Reason): string {
 				sv: "Vikten är låst i rutinen",
 			});
 		case "ramp":
+			// Held at last time's load: the e1RM didn't set it, so don't quote it.
+			if (held(r))
+				return tr({
+					en: `Ramp-in: ${r.reps} reps at RIR ${r.rir}`,
+					sv: `Upptrappning: ${r.reps} reps på RIR ${num(r.rir)}`,
+				});
 			return r.e1rm != null
 				? tr({
 						en: `Ramp-in: ${r.reps} reps at RIR ${r.rir} from e1RM ${kgText(r.e1rm)} kg`,
@@ -250,6 +329,11 @@ export function reasonText(r: Reason): string {
 				sv: `Första gången: välj en vikt för ${r.reps} reps på RIR ${num(r.rir)}`,
 			});
 		case "from_e1rm":
+			if (held(r))
+				return tr({
+					en: `${r.reps} reps at RIR ${r.rir}`,
+					sv: `${r.reps} reps på RIR ${num(r.rir)}`,
+				});
 			return tr({
 				en: `${r.reps} reps at RIR ${r.rir} from e1RM ${kgText(r.e1rm)} kg`,
 				sv: `${r.reps} reps på RIR ${num(r.rir)} utifrån e1RM ${kgText(r.e1rm)} kg`,
@@ -387,6 +471,85 @@ function stepUp(
 		: roundLoad(from + loadStep(type, settings), type, settings, "nearest");
 }
 
+/**
+ * The exposure was done as prescribed: every planned set done at its target reps (the plan's rep
+ * floor for a set without one), and no logged rating more than one rep harder than planned.
+ */
+export function doneAsPrescribed(e: Exposure): boolean {
+	const work = working(e);
+	if (work.length === 0 || work.length < (e.targetSets ?? 1)) return false;
+	if (!work.every((s) => (s.reps ?? 0) >= (s.targetReps ?? e.repMin ?? 0)))
+		return false;
+	const hardest = hardestRir(work);
+	return hardest == null || e.targetRir == null || hardest >= e.targetRir - 1;
+}
+
+/** Last time's rep target: the highest per-set target (the top of the range without any). */
+function repTarget(e: Exposure): number | null {
+	const ts = working(e).flatMap((s) =>
+		s.targetReps == null ? [] : [s.targetReps],
+	);
+	return ts.length ? Math.max(...ts) : e.repMax;
+}
+
+/** What the engine assumed for last time's unrated sets, as a note (null if all were rated). */
+function assumedNote(e: Exposure | null): ReasonNote | null {
+	if (!e || e.targetRir == null) return null;
+	const sources = working(e).map((s) => exposureSetRir(e, s).source);
+	if (!sources.some((x) => x === "assumed_met" || x === "assumed_missed"))
+		return null;
+	return {
+		code: "assumed_rir",
+		rir: Math.min(Math.max(0, e.targetRir), ASSUMED_RIR_MAX),
+		met: !sources.includes("assumed_missed"),
+	};
+}
+
+function withNotes(
+	reason: Reason,
+	...notes: (ReasonNote | null | undefined)[]
+): Reason {
+	const all = [...(reason.notes ?? []), ...notes.filter((n) => n != null)];
+	return all.length ? { ...reason, notes: all } : reason;
+}
+
+/**
+ * No-surprise rule for e1RM-based loads (ramp-in, the first LP load, RPE top sets). After a
+ * session done exactly as prescribed, the next load for the same or fewer reps is never below
+ * the load just done: the e1RM behind it may be conservative (an unrated set, a high-rep set
+ * past Epley's range), but the lifter just showed the load is right. Not when the plan eases off
+ * (a higher target RIR than last time, a load multiplier below 1; deloads never get here). When
+ * the rep target rises, a lighter load is expected, and the note says so.
+ */
+function guardLoad(
+	input: PrescribeInput,
+	kg: number | null,
+	reps: number,
+	rir: number,
+): { kg: number | null; notes: ReasonNote[] } {
+	const { loadType, plan } = input;
+	if (loadType === "bodyweight" || loadType === "band")
+		return { kg, notes: [] };
+	const last = lastComparable(input.state, plan.repMin, plan.repMax);
+	const lastKg = last ? topKg(last) : null;
+	const target = last ? repTarget(last) : null;
+	if (!last || lastKg == null || target == null) return { kg, notes: [] };
+	if (reps > target)
+		return {
+			kg,
+			notes:
+				kg != null && kg < lastKg
+					? [{ code: "more_reps", from: target, to: reps }]
+					: [],
+		};
+	const eases =
+		(last.targetRir != null && rir > last.targetRir) ||
+		(input.loadMultiplier ?? 1) < 1;
+	if (eases || !doneAsPrescribed(last) || (kg != null && kg >= lastKg))
+		return { kg, notes: [] };
+	return { kg: lastKg, notes: [{ code: "held", kg: lastKg }] };
+}
+
 function e1rmBased(
 	input: PrescribeInput,
 	reps: number,
@@ -513,14 +676,9 @@ export function prescribe(input: PrescribeInput): Prescription {
 	}
 
 	if (input.phase === "ramp_in") {
-		const { kg, e1rm } = e1rmBased(
-			input,
-			plan.repMax,
-			rir,
-			input.loadMultiplier ?? 1,
-		);
+		const base = e1rmBased(input, plan.repMax, rir, input.loadMultiplier ?? 1);
 		const est =
-			kg == null
+			base.kg == null
 				? estimated(input, plan.repMax, rir, input.loadMultiplier ?? 1)
 				: null;
 		if (est != null)
@@ -530,12 +688,23 @@ export function prescribe(input: PrescribeInput): Prescription {
 				repeat(plan.sets, est, plan.repMax),
 				estimateReason(input, plan.repMax, rir),
 			);
-		return finish(input, "ramp", repeat(plan.sets, kg, plan.repMax), {
-			code: "ramp",
-			e1rm: kg == null ? null : e1rm,
-			reps: plan.repMax,
-			rir,
-		});
+		const { kg, notes } = guardLoad(input, base.kg, plan.repMax, rir);
+		const last = lastComparable(input.state, plan.repMin, plan.repMax);
+		return finish(
+			input,
+			"ramp",
+			repeat(plan.sets, kg, plan.repMax),
+			withNotes(
+				{
+					code: "ramp",
+					e1rm: base.kg == null ? null : base.e1rm,
+					reps: plan.repMax,
+					rir,
+				},
+				assumedNote(last),
+				...notes,
+			),
+		);
 	}
 
 	if (loadType === "bodyweight" || loadType === "band")
@@ -569,41 +738,62 @@ function mainLift(input: PrescribeInput, rir: number): Prescription {
 		// RPE mode: top set at the bottom of the range, back-offs −10 % (§8.2 "RPE").
 		const top = e1rmBased(input, plan.repMin, rir);
 		if (top.kg == null || top.e1rm == null) return calibrate(input, rir);
-		const back = roundLoad(top.kg * BACKOFF_FACTOR, loadType, settings, "down");
+		const guard = guardLoad(input, top.kg, plan.repMin, rir);
+		const topLoad = guard.kg ?? top.kg;
+		const back = roundLoad(
+			topLoad * BACKOFF_FACTOR,
+			loadType,
+			settings,
+			"down",
+		);
 		const switching = last?.mode === "lp";
 		return finish(
 			input,
 			"rpe",
 			[
-				{ kg: top.kg, reps: plan.repMin },
+				{ kg: topLoad, reps: plan.repMin },
 				...Array.from({ length: Math.max(0, plan.sets - 1) }, () => ({
 					kg: back,
 					reps: plan.repMin,
 				})),
 			],
-			switching
-				? {
-						code: "lp_to_rpe",
-						stalls: state.stalls,
-						e1rm: round1(top.e1rm),
-						reps: plan.repMin,
-						rir,
-					}
-				: { code: "rpe_top", e1rm: round1(top.e1rm), reps: plan.repMin, rir },
+			withNotes(
+				switching
+					? {
+							code: "lp_to_rpe",
+							stalls: state.stalls,
+							e1rm: round1(top.e1rm),
+							reps: plan.repMin,
+							rir,
+						}
+					: { code: "rpe_top", e1rm: round1(top.e1rm), reps: plan.repMin, rir },
+				assumedNote(last),
+				...guard.notes,
+			),
 		);
 	}
 
 	// Linear progression. The first exposure after the ramp (or after a role change) starts
 	// from the e1RM; later ones add a fixed step when the last one met its target.
 	if (last?.mode !== "lp") {
-		const { kg, e1rm } = e1rmBased(input, plan.repMax, rir);
-		if (kg == null || e1rm == null) return calibrate(input, rir);
-		return finish(input, "lp", repeat(plan.sets, kg, plan.repMax), {
-			code: "from_e1rm",
-			e1rm: round1(e1rm),
-			reps: plan.repMax,
-			rir,
-		});
+		const base = e1rmBased(input, plan.repMax, rir);
+		if (base.kg == null || base.e1rm == null) return calibrate(input, rir);
+		const { kg, notes } = guardLoad(input, base.kg, plan.repMax, rir);
+		return finish(
+			input,
+			"lp",
+			repeat(plan.sets, kg, plan.repMax),
+			withNotes(
+				{
+					code: "from_e1rm",
+					e1rm: round1(base.e1rm),
+					reps: plan.repMax,
+					rir,
+				},
+				assumedNote(last),
+				...notes,
+			),
+		);
 	}
 	const lastTop = topKg(last) ?? 0;
 	const work = working(last);
@@ -612,13 +802,21 @@ function mainLift(input: PrescribeInput, rir: number): Prescription {
 		const capped = Math.min(step, lastTop * MAX_JUMP);
 		const kg = stepUp(lastTop, Math.max(capped, 0), loadType, settings);
 		const reps = Math.min(...work.map((s) => s.reps ?? 0));
-		return finish(input, "lp", repeat(plan.sets, kg, plan.repMax), {
-			code: "lp_add",
-			addKg: round1(kg - lastTop),
-			sets: work.length,
-			reps,
-			rir: hardestRir(work),
-		});
+		return finish(
+			input,
+			"lp",
+			repeat(plan.sets, kg, plan.repMax),
+			withNotes(
+				{
+					code: "lp_add",
+					addKg: round1(kg - lastTop),
+					sets: work.length,
+					reps,
+					rir: hardestRir(work),
+				},
+				assumedNote(last),
+			),
+		);
 	}
 	const short = work.reduce(
 		(n, s) =>
@@ -675,13 +873,21 @@ function doubleProgression(input: PrescribeInput, rir: number): Prescription {
 	) {
 		const add = Math.max(loadStep(loadType, settings), DP_MIN_PCT * load);
 		const kg = stepUp(load, add, loadType, settings);
-		return finish(input, "double", repeat(plan.sets, kg, lo), {
-			code: "dp_add_load",
-			addKg: round1(kg - load),
-			sets: work.length,
-			reps: hi,
-			rir: hardest,
-		});
+		return finish(
+			input,
+			"double",
+			repeat(plan.sets, kg, lo),
+			withNotes(
+				{
+					code: "dp_add_load",
+					addKg: round1(kg - load),
+					sets: work.length,
+					reps: hi,
+					rir: hardest,
+				},
+				assumedNote(last),
+			),
+		);
 	}
 	// §8.2 DP_REGRESSION_FLAG: total reps fell by more than one per set → hold at the bottom.
 	const prev = exposures.filter((e) => e !== last).at(-1);
