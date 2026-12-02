@@ -118,6 +118,12 @@ export const en = {
 		moveEvery: "Every week",
 		moveFailed: "Couldn't move it. Try again when you're online.",
 		moveCheck: "Check this:",
+		moveClash:
+			"This move clashes with a run that stays on its day. Move that run first, or:",
+		moveKeep: "Keep the day",
+		moveAnyway: "Move anyway",
+		moveOneOff:
+			"This day is only moved this week, so it can only move again this week.",
 	},
 	readiness: {
 		title: "How are you today?",

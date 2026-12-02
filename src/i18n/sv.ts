@@ -122,6 +122,12 @@ export const sv: Messages = {
 		moveEvery: "Varje vecka",
 		moveFailed: "Det gick inte att flytta. Försök igen när du är online.",
 		moveCheck: "Kolla det här:",
+		moveClash:
+			"Flytten krockar med ett löppass som ligger kvar på sin dag. Flytta passet först, eller:",
+		moveKeep: "Behåll dagen",
+		moveAnyway: "Flytta ändå",
+		moveOneOff:
+			"Den här dagen är bara flyttad den här veckan, så den kan bara flyttas igen den här veckan.",
 	},
 	readiness: {
 		title: "Hur känns det i dag?",

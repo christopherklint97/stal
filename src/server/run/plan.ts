@@ -72,7 +72,11 @@ import {
 	replanHealthWeek,
 } from "../goal.ts";
 import { HttpError } from "../http.ts";
-import { activeProgramme, liftWeekdaysFor } from "../programme.ts";
+import {
+	activeConfig,
+	activeProgramme,
+	liftWeekdaysFor,
+} from "../programme.ts";
 import { garminStatus } from "./garmin.ts";
 import { allRuns, runDetail, syncGateFlag, userTz } from "./runs.ts";
 
@@ -234,7 +238,11 @@ export function updateRunSettings(
 ): RunPlanDto {
 	const p = activeRunPlan();
 	if (!p) throw new HttpError(409, "no run plan");
-	const { goal = p.goal, raceDate = p.raceDate, ...config } = patch;
+	const { goal = p.goal, raceDate = p.raceDate, ...rest } = patch;
+	// With a programme its lifting days are the only ones (moved from Today's week strip); the
+	// plan's own are kept for running without one.
+	const { liftWeekdays, ...others } = rest;
+	const config = activeConfig() ? others : rest;
 	const extra: Partial<PlanRow> = {};
 	// A goal or race change keeps the progress so far and passes the same checks as a coach draft.
 	if (goal !== p.goal || raceDate !== p.raceDate) {
@@ -790,6 +798,28 @@ function strengthOf(c: Computed): RunningDto["strength"] {
 		missing: Object.values(cov).filter((v) => !v).length,
 		draftId: open?.id ?? null,
 	};
+}
+
+export type HardClash = { sig: string; text: string; pinned: boolean };
+
+/**
+ * This week's hard clashes between lifting and running; `pinned` when a run kept on its day
+ * (done, or moved there by him) is in it, which the scheduler can't move away. Empty without a
+ * run plan.
+ */
+export function hardClashes(now = Date.now()): HardClash[] {
+	const c = compute(now);
+	if (!c) return [];
+	const kept = new Set(
+		c.weekly.runs.filter((r) => r.day != null).map((r) => r.key),
+	);
+	return c.schedule.collisions
+		.filter((x) => x.severity === "hard")
+		.map((x) => ({
+			sig: `${x.code}:${x.day}:${x.runKey}`,
+			text: x.text,
+			pinned: x.runKey != null && kept.has(x.runKey),
+		}));
 }
 
 export function runningState(now = Date.now()): RunningDto {

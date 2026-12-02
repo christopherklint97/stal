@@ -131,3 +131,22 @@ export function moveLiftDay(
 	if (!weekdays.includes(a) || weekdays.includes(b)) return null;
 	return [...weekdays.filter((d) => d !== a), b].sort((x, y) => x - y);
 }
+
+/**
+ * His own weekday pattern fitted to a new number of days a week: his days stay where they can,
+ * and the default pattern for the new count decides which go first and which come in.
+ */
+export function fitWeekdays(
+	own: readonly number[],
+	daysPerWeek: number,
+): number[] {
+	const def = defaultLiftWeekdays(daysPerWeek);
+	const order = (x: number, y: number) =>
+		Number(def.includes(y)) - Number(def.includes(x)) || x - y;
+	const fill = [...def, 0, 1, 2, 3, 4, 5, 6].filter((d) => !own.includes(d));
+	const days =
+		own.length >= daysPerWeek
+			? [...own].sort(order).slice(0, daysPerWeek)
+			: [...own, ...new Set(fill)].slice(0, daysPerWeek);
+	return days.sort((x, y) => x - y);
+}

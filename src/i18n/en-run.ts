@@ -250,6 +250,9 @@ export const run = {
 		hrMax: "Max heart rate (optional)",
 		hrMaxHint: "Sets the easy heart-rate range. Leave empty to use your runs.",
 		liftDays: "Lifting days",
+		liftDaysProgramme:
+			"Your lifting programme sets these. Move a session in Today's week to change them.",
+		liftDaysChange: "Change on Today",
 		runDays: "Preferred run days (optional)",
 		runDaysHint:
 			"The plan picks days around heavy leg sessions. Lifting comes first on a shared day.",

@@ -11,7 +11,6 @@ import {
 	programmes,
 	routineExercises,
 	routines,
-	runPlans,
 	sessions,
 	setLogs,
 } from "#/db/schema/index.ts";
@@ -36,6 +35,7 @@ import {
 import type { SignalCode } from "#/engine/fatigue.ts";
 import {
 	defaultLiftWeekdays,
+	fitWeekdays,
 	moveLiftDay,
 	validWeekdays,
 } from "#/engine/lift-week.ts";
@@ -238,26 +238,25 @@ function saveConfig(
 
 type Row = NonNullable<ReturnType<typeof activeRow>>;
 
-/** His standing lifting weekdays: his own, else the run plan's, else the default for his days. */
+/**
+ * His standing lifting weekdays: his own, else the default for his days a week. The programme
+ * owns them; the run plan schedules around them and only keeps days of its own without one.
+ */
 function standingWeekdays(p: Row): { weekdays: number[]; fixed: boolean } {
 	const own = validWeekdays((p.config as Config).liftWeekdays, p.daysPerWeek);
-	if (own) return { weekdays: own, fixed: true };
-	const run = db
-		.select({ config: runPlans.config })
-		.from(runPlans)
-		.where(mineAnd(runPlans, eq(runPlans.status, "active")))
-		.get();
-	const fromRun = validWeekdays(run?.config.liftWeekdays, p.daysPerWeek);
-	return fromRun
-		? { weekdays: fromRun, fixed: true }
+	return own
+		? { weekdays: own, fixed: true }
 		: { weekdays: defaultLiftWeekdays(p.daysPerWeek), fixed: false };
 }
 
-const weekOverride = (p: Row, week: number) =>
-	validWeekdays(
-		(p.config as Config).weekLiftWeekdays?.[isoOf(week)],
-		p.daysPerWeek,
-	);
+/**
+ * A one-off pattern for one week. It may hold another count than his days a week: the week a
+ * days-a-week change was made in keeps the days it was planned with.
+ */
+const weekOverride = (p: Row, week: number) => {
+	const days = (p.config as Config).weekLiftWeekdays?.[isoOf(week)];
+	return validWeekdays(days, days?.length ?? 0);
+};
 
 /**
  * The lifting weekdays (Mon = 0) of the week starting on `week`, for Today and the run
@@ -273,6 +272,8 @@ export const moveDayInput = z.object({
 	to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 	/** Every week from now on, or this week only. */
 	every: z.boolean(),
+	/** Move even if it puts a run kept on its day in a hard clash. */
+	confirm: z.boolean().optional(),
 });
 
 /**
@@ -309,31 +310,44 @@ export function moveLiftingDay(
 	);
 	if (trained.has(from) || trained.has(to))
 		throw new HttpError(409, "that day already has a session done");
-	const moved = moveLiftDay(
-		weekOverride(p, week) ?? standingWeekdays(p).weekdays,
-		from,
-		to,
-	);
+	const standing = standingWeekdays(p).weekdays;
+	const override = weekOverride(p, week);
+	const moved = moveLiftDay(override ?? standing, from, to);
 	if (!moved)
 		throw new HttpError(400, "move a lifting day to a day without lifting");
 	const config = p.config as Config;
-	// Keep only this week's and later weeks' one-off moves.
+	// Only this week's and later weeks' one-off moves are kept.
 	const weeks = Object.fromEntries(
 		Object.entries(config.weekLiftWeekdays ?? {}).filter(
-			([k]) => dayOf(k) >= week && (!input.every || dayOf(k) !== week),
+			([k]) => dayOf(k) >= week,
 		),
 	);
-	saveConfig(
-		db,
-		p.id,
-		input.every
-			? { ...config, liftWeekdays: moved, weekLiftWeekdays: weeks }
-			: {
-					...config,
-					weekLiftWeekdays: { ...weeks, [isoOf(week)]: moved },
-				},
-	);
+	if (!input.every) {
+		saveConfig(db, p.id, {
+			...config,
+			weekLiftWeekdays: { ...weeks, [isoOf(week)]: moved },
+		});
+		return;
+	}
+	// Every week: the move is made on his standing days, so this week's one-off move isn't
+	// baked in; it stays on top for this week.
+	const every = moveLiftDay(standing, from, to);
+	if (!every)
+		throw new HttpError(
+			400,
+			"that day is only moved this week; move it for this week only",
+		);
+	delete weeks[isoOf(week)];
+	if (override && !sameDays(moved, every)) weeks[isoOf(week)] = moved;
+	saveConfig(db, p.id, {
+		...config,
+		liftWeekdays: every,
+		weekLiftWeekdays: weeks,
+	});
 }
+
+const sameDays = (a: readonly number[], b: readonly number[]) =>
+	a.length === b.length && a.every((d, i) => d === b[i]);
 
 /** Finished sessions of the last two weeks, for Today's week strip and "done today". */
 function recentSessions(now: number, tz: string): ProgrammeDto["recent"] {
@@ -630,6 +644,9 @@ export function changeDaysPerWeek(days: number): void {
 		.all();
 	const mesoId = (idx: number) =>
 		metas.find((m) => m.idx === idx)?.id ?? metas[0].id;
+	const own = validWeekdays(config.liftWeekdays, p.daysPerWeek);
+	const standing = standingWeekdays(p).weekdays;
+	const week = weekOf(localDay(Date.now(), userTz()));
 	const stale = dto.sessions
 		.filter((s) => s.week >= from && !s.doneSessionId)
 		.map((s) => s.id);
@@ -643,7 +660,18 @@ export function changeDaysPerWeek(days: number): void {
 		saveConfig(
 			tx,
 			p.id,
-			{ ...config, specs, input: { ...config.input, daysPerWeek: d } },
+			{
+				...config,
+				specs,
+				input: { ...config.input, daysPerWeek: d },
+				// His days fitted to the new count (never a silent fall back to the default),
+				// and this week keeps the days it was planned with.
+				liftWeekdays: own ? fitWeekdays(own, d) : undefined,
+				weekLiftWeekdays: {
+					...config.weekLiftWeekdays,
+					[isoOf(week)]: weekOverride(p, week) ?? standing,
+				},
+			},
 			{ daysPerWeek: d },
 		);
 	});
