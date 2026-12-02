@@ -337,7 +337,11 @@ function ProgrammeToday({
 					week={liftWeek}
 					programme={programme}
 					runToday={running?.todayRun != null}
-					onTrainAnyway={canStart && !anyway ? () => setAnyway(true) : null}
+					onTrainAnyway={
+						canStart && !anyway && liftWeek.today.status === "rest"
+							? () => setAnyway(true)
+							: null
+					}
 				/>
 			)}
 			{(due || anyway) && (

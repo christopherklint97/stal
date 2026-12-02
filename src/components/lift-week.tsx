@@ -67,7 +67,7 @@ export function runDays(
 	return out;
 }
 
-/** Done today, or a rest day: what's next, and a way to train anyway. */
+/** Done today, or a rest day: what's next, and on a rest day a way to train anyway. */
 export function TodayStatus({
 	week,
 	programme,
@@ -347,7 +347,7 @@ function MoveSheet({
 					{failed && (
 						<p className="text-destructive text-sm">{t.today.moveFailed}</p>
 					)}
-					<div className="grid grid-cols-2 gap-2">
+					<div className="grid gap-2">
 						<Button
 							disabled={to == null || busy}
 							onClick={() => void move(false)}
