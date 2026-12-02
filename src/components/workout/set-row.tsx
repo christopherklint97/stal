@@ -64,7 +64,11 @@ export function SetRowView({
 			? null
 			: source.kind === "estimate"
 				? format(t.workout.ghost.estimate, {
-						lift: exercises.get(source.fromId)?.name ?? source.fromId,
+						// Catalogue names carry a variant after " - " ("… - Medium Grip"): the
+						// reason above has the full name, the hint keeps it short.
+						lift: (exercises.get(source.fromId)?.name ?? source.fromId).split(
+							" - ",
+						)[0],
 					})
 				: source.kind === "last"
 					? last

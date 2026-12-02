@@ -306,7 +306,7 @@ export function reasonText(r: Reason): string {
 				});
 			return tr({
 				en: `Estimate from ${r.from} (e1RM ${kgText(r.fromE1rm)} kg × ${r.factor.toFixed(2)}${r.perDumbbell ? ", per dumbbell" : ""}): ${r.reps} reps at RIR ${r.rir}, kept light. Your first session calibrates it.`,
-				sv: `Uppskattat från ${r.from} (e1RM ${kgText(r.fromE1rm)} kg × ${num(r.factor.toFixed(2))}${r.perDumbbell ? ", per hantel" : ""}): ${r.reps} reps på RIR ${num(r.rir)}, i underkant. Första passet kalibrerar.`,
+				sv: `Uppskattad från ${r.from} (e1RM ${kgText(r.fromE1rm)} kg × ${num(r.factor.toFixed(2))}${r.perDumbbell ? ", per hantel" : ""}): ${r.reps} reps på RIR ${num(r.rir)}, i underkant. Första passet kalibrerar.`,
 			});
 	}
 }
