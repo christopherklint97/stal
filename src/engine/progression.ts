@@ -192,6 +192,8 @@ export type StartEstimate =
 			from: { id: string; name: string };
 			fromE1rm: number;
 			factor: number;
+			/** Never above this load (the source's working load, scaled), kg. */
+			maxKg?: number | null;
 	  }
 	| { e1rm: null; from: null };
 
@@ -433,7 +435,7 @@ function estimated(
 		const min = minLoad(loadType, settings);
 		return min > 0 ? min : null;
 	}
-	return loadFromE1rm(
+	const load = loadFromE1rm(
 		est.e1rm,
 		reps,
 		Math.max(rir, ESTIMATE_MIN_RIR),
@@ -441,6 +443,8 @@ function estimated(
 		settings,
 		multiplier,
 	);
+	if (est.maxKg == null) return load;
+	return Math.min(load, roundLoad(est.maxKg, loadType, settings, "down"));
 }
 
 function estimateReason(

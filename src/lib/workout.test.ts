@@ -129,7 +129,7 @@ const routine: RoutineDto = {
 };
 
 describe("workout", () => {
-	test("start: ghost values from the baseline, last time, or an estimate", () => {
+	test("start: ghost values from the baseline, last time, or the lightest load", () => {
 		const { state, changes } = startSession(ctx(), {
 			routine,
 			title: "Upper",
@@ -160,8 +160,8 @@ describe("workout", () => {
 			[12, 12, "last"],
 			[12, 10, "last"],
 		]);
-		// never logged: estimated from the bench baseline (pushdown ≈ 0.4 × bench, × 0.8 and a
-		// further 0.9 for the link): 100 × 0.288 = 28.8 e1RM, 12 reps at RIR 3 → 19.2 → 17.5
+		// never logged, nothing in its family logged: the lightest load (no estimate from the
+		// bench baseline; estimates never cross families)
 		expect(
 			setsOf(state, push.id).map((s) => [
 				s.targetWeightKg,
@@ -169,10 +169,10 @@ describe("workout", () => {
 				s.targetSource,
 			]),
 		).toEqual([
-			[17.5, 12, "estimate:Bench"],
-			[17.5, 12, "estimate:Bench"],
+			[2.5, 12, "lightest"],
+			[2.5, 12, "lightest"],
 		]);
-		expect(push.targetReason).toStartWith("Estimate from Bench");
+		expect(push.targetReason).toStartWith("First time, nothing related logged");
 	});
 
 	test("one tap completes with the ghost values; again undoes; typed values win", () => {

@@ -69,12 +69,14 @@ export type Ctx = {
 	reactiveDeload: boolean;
 	/** Today's readiness check-in level, if one was given. */
 	readiness: ReadinessLevel | null;
+	/** On the Health & energy goal: no start estimates anywhere (plain loads only). */
+	healthGoal?: boolean;
 };
 
 type CtxSource = Pick<
 	Bootstrap,
 	"settings" | "exercises" | "lastPerformance" | "recentE1rms" | "programme"
-> & { liftStates?: Bootstrap["liftStates"] };
+> & { liftStates?: Bootstrap["liftStates"]; goal?: Bootstrap["goal"] };
 
 /** Workout context for a routine (its programme week decides phase and load factor). */
 export function ctxFor(
@@ -98,6 +100,7 @@ export function ctxFor(
 		phase: week?.phase ?? null,
 		reactiveDeload: Boolean(week?.reactiveDeload),
 		readiness: opts.readiness ?? null,
+		healthGoal: boot.goal === "health",
 	};
 }
 
@@ -176,7 +179,7 @@ export function startEstimate(
 	ctx: Ctx,
 	exerciseId: string,
 ): StartEstimate | null {
-	if (hasHistory(ctx, exerciseId)) return null;
+	if (ctx.healthGoal || hasHistory(ctx, exerciseId)) return null;
 	const target = ctx.exercises.get(exerciseId);
 	if (!target) return null;
 	const refs = refsOf(ctx).flatMap((r) => {
@@ -193,6 +196,7 @@ export function startEstimate(
 		},
 		fromE1rm: est.fromE1rm,
 		factor: est.factor,
+		maxKg: est.maxKg,
 	};
 }
 
@@ -534,6 +538,7 @@ export function addExercise(
 	const fresh =
 		last.length === 0 &&
 		!s.session.planItem &&
+		!ctx.healthGoal &&
 		loadType !== "bodyweight" &&
 		loadType !== "band" &&
 		!hasHistory(ctx, exerciseId);
@@ -677,7 +682,8 @@ export function updateSet(
 		entry &&
 		entry.progression !== "health" &&
 		row.setType !== "warmup" &&
-		after !== before
+		after !== before &&
+		!typo(row.weightKg, cur.targetWeightKg)
 	) {
 		// Cleared back to its own ghost: the followers take that ghost's label too.
 		const source: GhostSource | null =
@@ -692,7 +698,9 @@ export function updateSet(
 				x.setType === "warmup" ||
 				x.completedAt != null ||
 				x.weightKg != null ||
-				(x.targetWeightKg != null && x.targetWeightKg !== before)
+				(x.targetWeightKg != null &&
+					x.targetWeightKg !== before &&
+					x.targetWeightKg !== cur.targetWeightKg)
 			)
 				continue;
 			const next = {
@@ -706,6 +714,15 @@ export function updateSet(
 		}
 	}
 	return { state, changes };
+}
+
+/**
+ * A typed weight far from the set's own ghost (over 1.5× or under half) is likely a slip or a
+ * number still being typed: it stays on this set and is not carried down.
+ */
+function typo(typed: number | null, ghost: number | null): boolean {
+	if (typed == null || ghost == null || !(ghost > 0)) return false;
+	return typed > ghost * 1.5 || typed < ghost * 0.5;
 }
 
 const parseSourceRaw = (v: string | null | undefined): GhostSource | null => {

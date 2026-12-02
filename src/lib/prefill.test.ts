@@ -8,6 +8,7 @@ import {
 	addExercise,
 	addSet,
 	type Ctx,
+	ctxFor,
 	parseSource,
 	plannedSets,
 	setsOf,
@@ -44,7 +45,7 @@ const EXERCISES = [
 	ex("Side_Lateral_Raise", "dumbbell", ["shoulders"], "isolation"),
 	ex("Barbell_Squat", "barbell", ["quadriceps"]),
 	ex("Pullups", "bodyweight", ["lats"]),
-	ex("custom-press", "machine", ["chest"], "compound", "Hammer chest press"),
+	ex("custom-press", "barbell", ["chest"], "compound", "Paused bench press"),
 ];
 
 let now = 1_000_000;
@@ -184,7 +185,7 @@ describe("prefill priority and labels", () => {
 		]);
 	});
 
-	test("a custom exercise estimates from its pattern and equipment", () => {
+	test("a custom exercise estimates from a listed lift on its equipment", () => {
 		const p = plannedSets(ctx(), "custom-press", {
 			sets: 2,
 			repMin: 8,
@@ -192,7 +193,7 @@ describe("prefill priority and labels", () => {
 			targetRir: 3,
 			targetLoadKg: null,
 		});
-		// 63.3 × 0.8 (machine press) × 0.8 = 40.5; 12 reps at RIR 4 → 26.4 → 25 (5 kg stack).
+		// 63.3 × 0.8 (unlisted barbell press) × 0.8 = 40.5; 12 reps at RIR 4 → 26.4 → 25.
 		expect(p.sets).toEqual(
 			Array(2).fill({ weightKg: 25, reps: 12, source: `estimate:${BENCH}` }),
 		);
@@ -347,6 +348,26 @@ describe("editing a weight carries over to the later sets", () => {
 		});
 	});
 
+	test("a weight far from the ghost stays on its set until it looks right", () => {
+		let s = start();
+		const incline = s.entries[2].id;
+		const first = setsOf(s, incline)[0];
+		const untouched = Array(2).fill([10, `estimate:${BENCH}`]);
+		const later = (x: typeof s) =>
+			setsOf(x, incline)
+				.slice(1)
+				.map((y) => [y.targetWeightKg, y.targetSource]);
+		// 100 for 10 (a slip) and 4 (under half) are not carried down.
+		let step = updateSet(s, first.id, { weightKg: 100 }, 5);
+		expect(step.changes).toHaveLength(1);
+		expect(later(step.state)).toEqual(untouched);
+		s = updateSet(step.state, first.id, { weightKg: 4 }, 6).state;
+		expect(later(s)).toEqual(untouched);
+		// 15 (1.5×) is: the followers still show the ghost, so they take it.
+		step = updateSet(s, first.id, { weightKg: 15 }, 7);
+		expect(later(step.state)).toEqual(Array(2).fill([15, "previous"]));
+	});
+
 	test("Health & energy entries keep their planned loads and get no labels", () => {
 		const { state } = startPlanned(ctx(), {
 			title: "Strength A",
@@ -387,5 +408,44 @@ describe("editing a weight carries over to the later sets", () => {
 		// An exercise added to her session keeps the plain behaviour: no estimate.
 		const added = addExercise(state, ctx(), "Barbell_Squat").state;
 		expect(setsOf(added, added.entries[1].id)[0].targetWeightKg).toBeNull();
+	});
+});
+
+describe("the Health & energy goal", () => {
+	test("gets no start estimates, in planned or free sessions", () => {
+		const c = ctx({ healthGoal: true });
+		expect(startEstimate(c, "Incline_Dumbbell_Press")).toBeNull();
+		expect(startEstimate(c, "Barbell_Squat")).toBeNull();
+		const p = plannedSets(c, "Incline_Dumbbell_Press", {
+			sets: 2,
+			repMin: 8,
+			repMax: 12,
+			targetRir: 3,
+			targetLoadKg: null,
+		});
+		expect(p.sets.map((x) => x.weightKg)).toEqual([null, null]);
+		const { state } = startSession(c, {
+			routine: null,
+			title: "Free",
+			programmeId: null,
+		});
+		const added = addExercise(state, c, "Incline_Dumbbell_Press").state;
+		expect(
+			setsOf(added, added.entries[0].id).map((x) => x.targetWeightKg),
+		).toEqual(Array(3).fill(null));
+	});
+
+	test("the context knows the goal from the bootstrap", () => {
+		const boot = {
+			settings: DEFAULT_SETTINGS,
+			exercises: [],
+			lastPerformance: {},
+			recentE1rms: {},
+			programme: null,
+		};
+		expect(ctxFor({ ...boot, goal: "health" }, null, 0).healthGoal).toBe(true);
+		expect(ctxFor({ ...boot, goal: "strength" }, null, 0).healthGoal).toBe(
+			false,
+		);
 	});
 });
