@@ -15,8 +15,8 @@ import { asUser, createTestUser, headersFor } from "#/test/users.ts";
 import { handleApi } from "./api.ts";
 import type { RequestUser } from "./context.ts";
 import { ensureExercises } from "./exercise-seed.ts";
-import { liftWeekdaysFor } from "./programme.ts";
-import { runningState } from "./run/plan.ts";
+import { changeDaysPerWeek, liftWeekdaysFor } from "./programme.ts";
+import { activeRunPlan, hardClashes, runningState } from "./run/plan.ts";
 
 beforeAll(() => ensureExercises(db));
 afterEach(() => setSystemTime());
@@ -103,13 +103,13 @@ describe("the programme's lifting days", () => {
 
 	test("moving a session this week only, then every week", async () => {
 		const { u } = await owner();
-		const moved = await call<{ programme: ProgrammeDto; warnings: string[] }>(
-			u,
-			"PUT",
-			"/api/programme/schedule",
-			{ from: "2026-12-03", to: "2026-12-05", every: false },
-		);
+		const moved = await call<Moved>(u, "PUT", "/api/programme/schedule", {
+			from: "2026-12-03",
+			to: "2026-12-05",
+			every: false,
+		});
 		expect(moved.status).toBe(200);
+		expect(moved.data.moved).toBe(true);
 		expect(moved.data.warnings).toEqual([]);
 		expect(moved.data.programme.schedule).toEqual({
 			weekdays: [0, 1, 3, 4],
@@ -127,10 +127,11 @@ describe("the programme's lifting days", () => {
 			{ from: "2026-12-04", to: "2026-12-06", every: true },
 		);
 		expect(every.status).toBe(200);
+		// The every-week move is made on his standing days; this week keeps its one-off move.
 		expect(every.data.programme.schedule).toEqual({
-			weekdays: [0, 1, 5, 6],
+			weekdays: [0, 1, 3, 6],
 			fixed: true,
-			weeks: {},
+			weeks: { "2026-11-30": [0, 1, 5, 6] },
 		});
 	});
 
@@ -177,5 +178,271 @@ describe("the programme's lifting days", () => {
 				expect(kinds.indexOf("lift")).toBeLessThan(kinds.indexOf("run"));
 		}
 		expect(week?.collisions.filter((c) => c.severity === "hard")).toEqual([]);
+	});
+});
+
+type Moved = { programme: ProgrammeDto; moved: boolean; warnings: string[] };
+
+// Monday 30 November 2026, 09:00 in Stockholm: a whole week ahead.
+const MON = Date.parse("2026-11-30T08:00:00Z");
+const WEEK = Date.parse("2026-11-30T00:00:00Z") / 86_400_000;
+
+async function mondayLifter(daysPerWeek: number) {
+	setSystemTime(new Date(MON));
+	const u = createTestUser();
+	expect(
+		(
+			await call(u, "POST", "/api/programme", {
+				daysPerWeek,
+				rampWeeks: 3,
+				monthsOff: 6,
+				startDate: "2026-11-30",
+				baselines: {},
+			})
+		).status,
+	).toBe(200);
+	return u;
+}
+
+type Held = {
+	error: string;
+	held: true;
+	clashes: string[];
+	signatures: string[];
+};
+
+const moveDay = (
+	u: RequestUser,
+	from: string,
+	to: string,
+	every: boolean,
+	confirm?: string[],
+) =>
+	call<Moved & Held>(u, "PUT", "/api/programme/schedule", {
+		from,
+		to,
+		every,
+		confirm,
+	});
+
+describe("every week starts from his standing days", () => {
+	test("Mon→Tue this week only, then Thu→Fri every week: standing Mon/Wed/Fri", async () => {
+		const u = await mondayLifter(3);
+		// His standing days Mon/Wed/Thu (the default is Mon/Wed/Fri).
+		await moveDay(u, "2026-12-04", "2026-12-03", true);
+		expect((await programmeOf(u)).schedule?.weekdays).toEqual([0, 2, 3]);
+		await moveDay(u, "2026-11-30", "2026-12-01", false);
+		const every = await moveDay(u, "2026-12-03", "2026-12-04", true);
+		expect(every.status).toBe(200);
+		// Monday stays standing; this week keeps its one-off Tuesday on top.
+		expect(every.data.programme.schedule).toEqual({
+			weekdays: [0, 2, 4],
+			fixed: true,
+			weeks: { "2026-11-30": [1, 2, 4] },
+		});
+		expect(asUser(u, () => liftWeekdaysFor(WEEK))).toEqual([1, 2, 4]);
+		expect(asUser(u, () => liftWeekdaysFor(WEEK + 7))).toEqual([0, 2, 4]);
+	});
+
+	test("a day moved only this week can't move every week", async () => {
+		const u = await mondayLifter(3);
+		await moveDay(u, "2026-11-30", "2026-12-01", false);
+		const every = await moveDay(u, "2026-12-01", "2026-12-05", true);
+		expect(every.status).toBe(400);
+		expect(every.data.error).toMatch(/only moved this week/);
+		expect((await moveDay(u, "2026-12-01", "2026-12-05", false)).status).toBe(
+			200,
+		);
+		expect((await programmeOf(u)).schedule?.weekdays).toEqual([0, 2, 4]);
+	});
+
+	test("nor onto a day that is a lifting day in his usual week", async () => {
+		const u = await mondayLifter(3);
+		// Standing Mon/Wed/Fri; this week Monday's session is on Tuesday.
+		await moveDay(u, "2026-11-30", "2026-12-01", false);
+		const every = await moveDay(u, "2026-12-02", "2026-11-30", true);
+		expect(every.status).toBe(400);
+		expect(every.data.error).toMatch(/already a lifting day/);
+	});
+});
+
+describe("the programme owns the lifting days", () => {
+	test("the run plan's days and settings don't change them", async () => {
+		const u = await mondayLifter(4);
+		await call(u, "POST", "/api/running/plan", {
+			goal: "5k",
+			startDate: "2026-11-30",
+			liftWeekdays: [0, 1, 2, 3],
+			ready: true,
+		});
+		await call(u, "PUT", "/api/running/settings", {
+			liftWeekdays: [2, 3, 5, 6],
+		});
+		expect((await programmeOf(u)).schedule).toEqual({
+			weekdays: [0, 1, 3, 4],
+			fixed: false,
+			weeks: {},
+		});
+		const plan = asUser(u, () => activeRunPlan());
+		expect(plan?.config.liftWeekdays).toEqual([0, 1, 2, 3]);
+		const week = asUser(u, () => runningState(MON)).week;
+		expect(
+			(week?.days ?? [])
+				.filter((d) => d.items.some((i) => i.kind === "lift"))
+				.map((d) => d.day - WEEK),
+		).toEqual([0, 1, 3, 4]);
+	});
+
+	test("a new days-a-week count fits his days; this week keeps its own", async () => {
+		const u = await mondayLifter(4);
+		await moveDay(u, "2026-12-04", "2026-12-05", true);
+		asUser(u, () => changeDaysPerWeek(3));
+		const p = await programmeOf(u);
+		expect(p.daysPerWeek).toBe(3);
+		// Mon/Tue/Thu/Sat to three days: no silent fall back to the default Mon/Wed/Fri.
+		expect(p.schedule?.weekdays).toEqual([0, 1, 3]);
+		expect(p.schedule?.fixed).toBe(true);
+		expect(asUser(u, () => liftWeekdaysFor(WEEK))).toEqual([0, 1, 3, 5]);
+		expect(asUser(u, () => liftWeekdaysFor(WEEK + 7))).toEqual([0, 1, 3]);
+	});
+});
+
+describe("a new programme keeps his days", () => {
+	const start = (u: RequestUser, daysPerWeek: number) =>
+		call(u, "POST", "/api/programme", {
+			daysPerWeek,
+			rampWeeks: 3,
+			monthsOff: 6,
+			startDate: "2026-11-30",
+			baselines: {},
+		});
+
+	test("the same days a week: his days as they are; another count: fitted", async () => {
+		const u = await mondayLifter(4);
+		await moveDay(u, "2026-12-04", "2026-12-05", true);
+		expect((await start(u, 4)).status).toBe(200);
+		expect((await programmeOf(u)).schedule).toEqual({
+			weekdays: [0, 1, 3, 5],
+			fixed: true,
+			weeks: {},
+		});
+		expect((await start(u, 3)).status).toBe(200);
+		expect((await programmeOf(u)).schedule?.weekdays).toEqual([0, 1, 3]);
+	});
+
+	test("without days of his own: the default for the new count", async () => {
+		const u = await mondayLifter(4);
+		expect((await start(u, 3)).status).toBe(200);
+		expect((await programmeOf(u)).schedule).toEqual({
+			weekdays: [0, 2, 4],
+			fixed: false,
+			weeks: {},
+		});
+	});
+});
+
+describe("a move is checked against the run plan", () => {
+	/** 4 lifting days (heavy legs Tue and Fri), a 10k plan with its long run on Saturday. */
+	async function lifterRunner() {
+		const u = await mondayLifter(4);
+		// "Show running" off: the run plan's rules still hold.
+		await call(u, "PUT", "/api/settings/ui", { running: false });
+		await call(u, "POST", "/api/running/plan", {
+			goal: "10k",
+			startDate: "2026-11-30",
+			startPhase: "continuous",
+			ready: true,
+		});
+		const long = asUser(u, () => runningState(MON))
+			.week?.days.flatMap((d) => d.items)
+			.flatMap((i) =>
+				i.kind === "run" && i.run.type === "long" ? [i.run] : [],
+			)[0];
+		expect(long?.day).toBe(WEEK + 5);
+		return { u, long: long as NonNullable<typeof long> };
+	}
+	const pin = (u: RequestUser, key: string, date: string) =>
+		call(u, "POST", `/api/running/planned/${key}/move`, { date });
+
+	test("a move the scheduler can solve: saved, the run placed around it", async () => {
+		const { u } = await lifterRunner();
+		const moved = await moveDay(u, "2026-12-04", "2026-12-06", false);
+		expect(moved.data).toMatchObject({ moved: true, warnings: [] });
+		expect(asUser(u, () => hardClashes(MON))).toEqual([]);
+	});
+
+	test("heavy legs the day after a run kept on its day: held until he confirms", async () => {
+		const { u, long } = await lifterRunner();
+		expect((await pin(u, long.key, "2026-12-05")).status).toBe(200);
+		const held = await moveDay(u, "2026-12-04", "2026-12-06", false);
+		// A 409, so an older app shows an error rather than a move that didn't happen.
+		expect(held.status).toBe(409);
+		expect(held.data.held).toBe(true);
+		expect(held.data.clashes).toHaveLength(1);
+		expect(held.data.signatures).toEqual([
+			expect.stringMatching(/^hard_before_heavy:/),
+		]);
+		// Nothing saved.
+		expect(asUser(u, () => liftWeekdaysFor(WEEK))).toEqual([0, 1, 3, 4]);
+		const confirmed = await moveDay(
+			u,
+			"2026-12-04",
+			"2026-12-06",
+			false,
+			held.data.signatures,
+		);
+		expect(confirmed.status).toBe(200);
+		expect(confirmed.data.moved).toBe(true);
+		expect(asUser(u, () => liftWeekdaysFor(WEEK))).toEqual([0, 1, 3, 6]);
+	});
+
+	test("no day off is a hard clash too: held, with every clash listed", async () => {
+		const { u, long } = await lifterRunner();
+		// His runs on Wednesday (the long run), Friday and Saturday; the only free day is
+		// Sunday, and no run is hard the day before it.
+		const runs = (asUser(u, () => runningState(MON)).week?.days ?? [])
+			.flatMap((d) => d.items)
+			.flatMap((i) => (i.kind === "run" ? [i.run] : []));
+		const [mon, wed] = runs.filter((r) => r.key !== long.key);
+		expect([mon.day, wed.day]).toEqual([WEEK, WEEK + 2]);
+		for (const [key, date] of [
+			[long.key, "2026-12-06"],
+			[wed.key, "2026-12-05"],
+			[long.key, "2026-12-02"],
+			[mon.key, "2026-12-04"],
+		])
+			expect((await pin(u, key, date)).status).toBe(200);
+		const held = await moveDay(u, "2026-12-04", "2026-12-06", false);
+		// The clash has no run in it (runKey null): it holds all the same.
+		expect(held.status).toBe(409);
+		expect(held.data.signatures).toEqual([
+			expect.stringMatching(/^no_rest_day:\d+:null$/),
+		]);
+		expect(held.data.clashes).toHaveLength(1);
+		expect(asUser(u, () => liftWeekdaysFor(WEEK))).toEqual([0, 1, 3, 4]);
+	});
+
+	test("a confirm counts only for the clashes he was shown", async () => {
+		const { u, long } = await lifterRunner();
+		await pin(u, long.key, "2026-12-05");
+		const held = await moveDay(u, "2026-12-04", "2026-12-06", false);
+		// Confirmed against another list (the week changed since): held again, with the list.
+		const stale = await moveDay(u, "2026-12-04", "2026-12-06", false, [
+			"no_rest_day:20792:null",
+		]);
+		expect(stale.status).toBe(409);
+		expect(stale.data.signatures).toEqual(held.data.signatures);
+		expect(asUser(u, () => liftWeekdaysFor(WEEK))).toEqual([0, 1, 3, 4]);
+	});
+
+	test("only the clashes the move creates are reported", async () => {
+		const { u, long } = await lifterRunner();
+		// His long run on Thursday, the day before heavy legs: a clash already there.
+		expect((await pin(u, long.key, "2026-12-03")).status).toBe(200);
+		expect(asUser(u, () => hardClashes(MON))).not.toEqual([]);
+		const moved = await moveDay(u, "2026-11-30", "2026-12-02", false);
+		expect(moved.status).toBe(200);
+		expect(moved.data).toMatchObject({ moved: true, warnings: [] });
+		expect(asUser(u, () => liftWeekdaysFor(WEEK))).toEqual([1, 2, 3, 4]);
 	});
 });

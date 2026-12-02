@@ -112,6 +112,8 @@ import {
 	afterCheckin,
 	archiveRunPlan,
 	createRunPlan,
+	type HardClash,
+	hardClashes,
 	moveInput,
 	moveRun,
 	plannedRun,
@@ -169,6 +171,9 @@ async function body<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
 }
 
 const id = z.string().min(1).max(64);
+
+/** A lifting-day move rolled back until he confirms it. */
+const HELD = new Error("held for a confirm");
 
 const routes: [method: string, pattern: string, handler: Handler][] = [
 	[
@@ -376,14 +381,38 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 		"PUT",
 		"/api/programme/schedule",
 		async ({ request }) => {
-			moveLiftingDay(await body(request, moveDayInput));
-			// The run plan places its runs around the new lifting days; what it still can't
-			// solve (a run he fixed on a day) is shown, the engine's rules re-checked.
-			const running = getUiPrefs().running ? runningState() : null;
-			const warnings = (running?.week?.collisions ?? [])
-				.filter((c) => c.severity === "hard")
-				.map((c) => c.text);
-			return { programme: activeProgramme(), warnings };
+			const input = await body(request, moveDayInput);
+			// The run plan's rules are checked whenever there is one, shown or not. A move that
+			// creates a hard clash waits for his confirm of exactly those clashes: a change made
+			// elsewhere in between holds it again with the new list. A hold is a 409, so an older
+			// app shows an error, never a move that didn't happen.
+			const before = new Set(hardClashes().map((c) => c.sig));
+			let created: HardClash[] = [];
+			try {
+				db.transaction(() => {
+					moveLiftingDay(input);
+					created = hardClashes().filter((c) => !before.has(c.sig));
+					const sigs = created.map((c) => c.sig).sort();
+					const seen = [...new Set(input.confirm ?? [])].sort();
+					if (sigs.length && sigs.join("|") !== seen.join("|")) throw HELD;
+				});
+			} catch (e) {
+				if (e !== HELD) throw e;
+				return json(
+					{
+						error: "this move creates a hard clash with the run plan",
+						held: true,
+						clashes: created.map((c) => c.text),
+						signatures: created.map((c) => c.sig),
+					},
+					{ status: 409 },
+				);
+			}
+			return {
+				programme: activeProgramme(),
+				moved: true,
+				warnings: created.map((c) => c.text),
+			};
 		},
 	],
 	[

@@ -13,10 +13,11 @@ import {
 	type LiftWeek,
 	type LiftWeekDay,
 	liftWeek,
+	moveLiftDay,
 } from "#/engine/lift-week.ts";
-import { dayOf, isoOf, localDay } from "#/engine/run/days.ts";
+import { dayOf, isoOf, localDay, weekday } from "#/engine/run/days.ts";
 import { format, useT } from "#/i18n/index.ts";
-import { api } from "#/lib/api.ts";
+import { ApiError, api } from "#/lib/api.ts";
 import type { ProgrammeDto, RunningDto } from "#/lib/api-types.ts";
 import { refresh } from "#/lib/app-store.ts";
 import { cn } from "#/lib/utils.ts";
@@ -263,6 +264,7 @@ export function WeekStrip({
 			<MoveSheet
 				from={moving}
 				free={free}
+				standing={programme.schedule?.weekdays ?? null}
 				onClose={() => setMoving(null)}
 				onMoved={onMoved}
 			/>
@@ -273,11 +275,14 @@ export function WeekStrip({
 function MoveSheet({
 	from,
 	free,
+	standing,
 	onClose,
 	onMoved,
 }: {
 	from: LiftWeekDay | null;
 	free: LiftWeekDay[];
+	/** His standing weekdays: an "every week" move is made on these. */
+	standing: number[] | null;
 	onClose: () => void;
 	onMoved: () => void;
 }) {
@@ -286,27 +291,47 @@ function MoveSheet({
 	const [busy, setBusy] = useState(false);
 	const [failed, setFailed] = useState(false);
 	const [warnings, setWarnings] = useState<string[]>([]);
+	/** A move that creates a hard clash with the run plan, waiting for "Move anyway". */
+	const [held, setHeld] = useState<{
+		every: boolean;
+		signatures: string[];
+	} | null>(null);
+	// "Every week" moves his standing days: not from a day moved here only this week, nor onto
+	// a day that is a lifting day in his usual week.
+	const everyOff =
+		from == null || to == null || !standing
+			? null
+			: standing.includes(weekday(to))
+				? t.today.moveStandingTaken
+				: moveLiftDay(standing, from.day, to) == null
+					? t.today.moveOneOff
+					: null;
 	const close = () => {
 		setTo(null);
 		setFailed(false);
 		setWarnings([]);
+		setHeld(null);
 		onClose();
 	};
-	async function move(every: boolean) {
+	async function move(every: boolean, confirm?: string[]) {
 		if (!from || to == null) return;
 		setBusy(true);
 		setFailed(false);
 		try {
-			const res = await api<{ warnings: string[] }>("/api/programme/schedule", {
+			await api("/api/programme/schedule", {
 				method: "PUT",
-				body: { from: isoOf(from.day), to: isoOf(to), every },
+				body: { from: isoOf(from.day), to: isoOf(to), every, confirm },
 			});
 			await refresh();
 			onMoved();
-			if (res.warnings.length) setWarnings(res.warnings);
-			else close();
-		} catch {
-			setFailed(true);
+			close();
+		} catch (e) {
+			// Held (409): the clashes it would create, to confirm as shown (again if they changed).
+			const hold = e instanceof ApiError && e.status === 409 ? e.data : null;
+			if (isHold(hold)) {
+				setWarnings(hold.clashes);
+				setHeld({ every, signatures: hold.signatures });
+			} else setFailed(true);
 		} finally {
 			setBusy(false);
 		}
@@ -320,15 +345,27 @@ function MoveSheet({
 		>
 			{warnings.length > 0 ? (
 				<div className="space-y-3">
-					<p className="font-semibold">{t.today.moveCheck}</p>
+					<p className="font-semibold">{t.today.moveClash}</p>
 					<ul className="list-disc space-y-1 pl-5 text-sm">
 						{warnings.map((w) => (
 							<li key={w}>{w}</li>
 						))}
 					</ul>
-					<Button className="w-full" onClick={close}>
-						{t.common.close}
-					</Button>
+					{failed && (
+						<p className="text-destructive text-sm">{t.today.moveFailed}</p>
+					)}
+					<div className="grid gap-2">
+						<Button className="w-full" onClick={close}>
+							{t.today.moveKeep}
+						</Button>
+						<Button
+							className="w-full"
+							disabled={busy || !held}
+							onClick={() => held && void move(held.every, held.signatures)}
+						>
+							{t.today.moveAnyway}
+						</Button>
+					</div>
 				</div>
 			) : (
 				<div className="space-y-4">
@@ -356,14 +393,25 @@ function MoveSheet({
 						</Button>
 						<Button
 							variant="primary"
-							disabled={to == null || busy}
+							disabled={to == null || everyOff != null || busy}
 							onClick={() => void move(true)}
 						>
 							{t.today.moveEvery}
 						</Button>
+						{everyOff && (
+							<p className="text-muted-foreground text-xs">{everyOff}</p>
+						)}
 					</div>
 				</div>
 			)}
 		</Sheet>
 	);
 }
+
+type Hold = { held: true; clashes: string[]; signatures: string[] };
+const isHold = (x: unknown): x is Hold =>
+	typeof x === "object" &&
+	x != null &&
+	(x as Hold).held === true &&
+	Array.isArray((x as Hold).clashes) &&
+	Array.isArray((x as Hold).signatures);

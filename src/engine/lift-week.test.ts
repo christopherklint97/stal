@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	defaultLiftWeekdays,
+	fitWeekdays,
 	liftWeek,
 	moveLiftDay,
 	validWeekdays,
@@ -107,5 +108,15 @@ describe("the lifting week", () => {
 			// Always at least one day off.
 			expect(defaultLiftWeekdays(n).length).toBeLessThan(7);
 		}
+	});
+
+	test("his days fitted to a new days a week: his kept, the default deciding", () => {
+		// Fewer: the default's days stay first (Mon/Wed/Fri for three).
+		expect(fitWeekdays([0, 1, 3, 5], 3)).toEqual([0, 1, 3]);
+		expect(fitWeekdays([1, 2, 4, 6], 3)).toEqual([1, 2, 4]);
+		// More: his days plus the default's next ones.
+		expect(fitWeekdays([1, 3, 5], 4)).toEqual([0, 1, 3, 5]);
+		expect(fitWeekdays([0, 2, 4], 5)).toEqual([0, 1, 2, 4, 5]);
+		expect(fitWeekdays([0, 2, 4], 3)).toEqual([0, 2, 4]);
 	});
 });

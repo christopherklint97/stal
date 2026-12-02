@@ -253,6 +253,9 @@ export const run: typeof enRun = {
 		hrMaxHint:
 			"Styr det lugna pulsintervallet. Lämna tomt för att använda dina pass.",
 		liftDays: "Styrkedagar",
+		liftDaysProgramme:
+			"Ditt styrkeprogram bestämmer dem. Flytta ett pass i veckan på Idag för att ändra.",
+		liftDaysChange: "Ändra på Idag",
 		runDays: "Önskade löpdagar (valfritt)",
 		runDaysHint:
 			"Planen lägger löpningen runt tunga benpass. Styrkan går först en delad dag.",

@@ -117,7 +117,13 @@ export const en = {
 		moveThisWeek: "This week only",
 		moveEvery: "Every week",
 		moveFailed: "Couldn't move it. Try again when you're online.",
-		moveCheck: "Check this:",
+		moveClash: "This move breaks a rule of your run plan:",
+		moveKeep: "Keep the day",
+		moveAnyway: "Move anyway",
+		moveOneOff:
+			"This day is only moved this week, so it can only move again this week.",
+		moveStandingTaken:
+			"That day is already a lifting day in your usual week, so this can only move this week.",
 	},
 	readiness: {
 		title: "How are you today?",

@@ -121,7 +121,13 @@ export const sv: Messages = {
 		moveThisWeek: "Bara den här veckan",
 		moveEvery: "Varje vecka",
 		moveFailed: "Det gick inte att flytta. Försök igen när du är online.",
-		moveCheck: "Kolla det här:",
+		moveClash: "Flytten bryter mot en regel i din löpplan:",
+		moveKeep: "Behåll dagen",
+		moveAnyway: "Flytta ändå",
+		moveOneOff:
+			"Den här dagen är bara flyttad den här veckan, så den kan bara flyttas igen den här veckan.",
+		moveStandingTaken:
+			"Den dagen är redan en styrkedag i din vanliga vecka, så det här kan bara flyttas den här veckan.",
 	},
 	readiness: {
 		title: "Hur känns det i dag?",

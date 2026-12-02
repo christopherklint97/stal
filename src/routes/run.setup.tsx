@@ -37,6 +37,10 @@ function SetupPage() {
 	const navigate = useNavigate();
 	const { data } = useFetch<RunningDto>("/api/running");
 	const days = useApp((s) => s.boot?.programme?.daysPerWeek ?? 3);
+	// With a programme its lifting days are the only ones: shown here, moved from Today.
+	const programmeDays = useApp((s) =>
+		s.boot?.health ? null : (s.boot?.programme?.schedule?.weekdays ?? null),
+	);
 	// Health & energy: her strength days are the lifting days, her other days the run days.
 	const health = useApp((s) => s.boot?.health ?? null);
 	const healthLift = health
@@ -73,6 +77,7 @@ function SetupPage() {
 	}, [plan]);
 
 	const lift =
+		programmeDays ??
 		liftDays ??
 		healthLift ??
 		DEFAULT_LIFT_WEEKDAYS[days] ??
@@ -94,7 +99,7 @@ function SetupPage() {
 						raceDate: race || null,
 						painBaseline: baseline,
 						hrMax: hr,
-						liftWeekdays: lift,
+						liftWeekdays: programmeDays ? undefined : lift,
 						runWeekdays: runDays,
 					},
 				});
@@ -108,7 +113,9 @@ function SetupPage() {
 						startStep: phase === "walk_run" ? step : 0,
 						painBaseline: baseline,
 						hrMax: hr,
-						liftWeekdays: liftDays ?? healthLift ?? undefined,
+						liftWeekdays: programmeDays
+							? undefined
+							: (liftDays ?? healthLift ?? undefined),
 						runWeekdays: runDays,
 						ready: true,
 					},
@@ -280,12 +287,21 @@ function SetupPage() {
 								key={w}
 								className="px-0"
 								active={lift.includes(d)}
+								disabled={programmeDays != null}
 								onClick={() => setLiftDays(toggle(lift, d))}
 							>
 								{w}
 							</Chip>
 						))}
 					</div>
+					{programmeDays && (
+						<p className="mt-1.5 text-muted-foreground text-xs">
+							{t.run.setup.liftDaysProgramme}{" "}
+							<Link to="/" className="font-medium text-primary-ink underline">
+								{t.run.setup.liftDaysChange}
+							</Link>
+						</p>
+					)}
 				</fieldset>
 				<fieldset>
 					<legend className="mb-2 font-medium text-sm">
