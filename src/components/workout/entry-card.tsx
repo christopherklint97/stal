@@ -9,6 +9,7 @@ import { setModeOf } from "#/lib/workout.ts";
 import { PrescriptionText } from "../exercise-line.tsx";
 import { SourceTag } from "../source.tsx";
 import { Chip } from "../ui.tsx";
+import { QuickEffort } from "./quick-effort.tsx";
 import { RestControl } from "./rest-control.tsx";
 import { SET_GRID, type SetPatch, SetRowView } from "./set-row.tsx";
 
@@ -39,6 +40,8 @@ export function EntryCard({
 	onMenu,
 	rest,
 	health,
+	plainEffort = false,
+	onRate,
 }: {
 	entry: EntryRow;
 	exercise: ExerciseSummary | undefined;
@@ -54,6 +57,10 @@ export function EntryCard({
 	/** Start rest by hand, and change this exercise's rest time. */
 	rest: { onStart: () => void; onChange: (seconds: number) => void };
 	health?: HealthEntry;
+	/** No RPE/RIR scale on this entry's sets (src/lib/workout.ts showsEffortScale). */
+	plainEffort?: boolean;
+	/** Rate the exercise in one tap once its sets are done (strength only: canQuickRate). */
+	onRate?: (rir: number, last: number | null) => void;
 }) {
 	const t = useT();
 	const mode = setModeOf(sets, exercise, health != null);
@@ -161,7 +168,7 @@ export function EntryCard({
 							last={prev && mode !== "time" ? setText(prev) : null}
 							mode={mode}
 							bands={health?.bands}
-							plain={health?.plain}
+							plain={plainEffort}
 							onChange={(patch) => onSetChange(s.id, patch)}
 							onToggle={() => onToggle(s.id)}
 							onMenu={() => onSetMenu(s.id)}
@@ -169,6 +176,7 @@ export function EntryCard({
 					);
 				})}
 			</ul>
+			{onRate && <QuickEffort sets={sets} onRate={onRate} />}
 			<div className="flex items-center gap-2 px-2 pt-1">
 				<button
 					type="button"

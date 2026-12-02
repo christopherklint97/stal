@@ -127,5 +127,9 @@ export const adapt = {
 		title: "What changed for next time",
 		note: "Set by the rules engine when you finished. No AI.",
 		none: "Nothing to change: no completed lifting sets.",
+		edited:
+			"Worked out again from your edited sets. The log keeps what was decided when you finished.",
+		editedSnapshot:
+			"Decided when you finished. Edits made since aren't shown here; your next workout uses them.",
 	},
 };

@@ -119,6 +119,16 @@ async function refreshCounts() {
 	set({ sync: { ...state.sync, pending: pending.length, dead: dead.length } });
 }
 
+/** Rows whose last write lost to a newer or deleted copy on the server, until someone asks. */
+const staleRows = new Set<string>();
+
+/** Whether any of these rows' writes were skipped by the server since the last ask (clears them). */
+export function takeStale(ids: Iterable<string>): boolean {
+	let hit = false;
+	for (const id of ids) if (staleRows.delete(id)) hit = true;
+	return hit;
+}
+
 export function scheduleFlush(delayMs = 300) {
 	clearTimeout(flushTimer);
 	flushTimer = setTimeout(() => void flush(), delayMs);
@@ -128,7 +138,8 @@ export function flush(): Promise<void> {
 	flushing ??= (async () => {
 		set({ sync: { ...state.sync, syncing: true } });
 		try {
-			await outbox.flush(transport);
+			const { stale } = await outbox.flush(transport);
+			for (const id of stale) staleRows.add(id);
 			failures = 0;
 			set({
 				sync: {

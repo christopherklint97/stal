@@ -228,6 +228,16 @@ export const en = {
 		effortLabel: "Effort (optional)",
 		rirLong: "Reps in reserve",
 		effortHelp: "RPE 10 = nothing left; RIR 2 = two more reps were possible.",
+		effortHint: "RIR?",
+		quick: {
+			q: "How hard was it?",
+			easy: "Easy · 4+ left",
+			good: "Good · 2–3 left",
+			hard: "Hard · 1 left",
+			max: "Max · 0 left",
+			dismiss: "Not now",
+			help: "Goes on the sets you didn't rate. Tap a set number for one set.",
+		},
 		setNote: "Note",
 		deleteSet: "Delete set",
 		exerciseOptions: "Exercise options",
@@ -397,6 +407,13 @@ export const en = {
 		date: "Date",
 		delete: "Delete workout",
 		deleteConfirm: "Delete this workout? Records are recalculated.",
+		edit: "Edit sets",
+		editDone: "Done",
+		editHelp:
+			"Change weight, reps or effort. Records and next time's loads update once it syncs.",
+		editOffline: "Saved on this phone. It syncs when you're online.",
+		editStale:
+			"Some of these sets were changed or deleted on another device first, so this shows the latest.",
 	},
 	exercises: {
 		title: "Exercises",

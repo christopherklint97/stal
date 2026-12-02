@@ -671,7 +671,7 @@ export function updateSet(
 ): Step {
 	const cur = s.sets.find((x) => x.id === setId);
 	if (!cur) return { state: s, changes: [] };
-	const row = { ...cur, ...patch, updatedAt: now };
+	const row = { ...cur, ...patch, updatedAt: Math.max(now, cur.updatedAt + 1) };
 	let state = replaceSet(s, row);
 	const changes: Change[] = [{ kind: "set", row }];
 	const entry = s.entries.find((e) => e.id === cur.sessionExerciseId);
@@ -774,8 +774,104 @@ export function deleteSet(s: ActiveSession, setId: string, now: number): Step {
 	if (!cur) return { state: s, changes: [] };
 	return {
 		state: { ...s, sets: s.sets.filter((x) => x.id !== setId) },
-		changes: [{ kind: "set", row: { ...cur, deletedAt: now, updatedAt: now } }],
+		changes: [
+			{
+				kind: "set",
+				row: {
+					...cur,
+					deletedAt: now,
+					updatedAt: Math.max(now, cur.updatedAt + 1),
+				},
+			},
+		],
 	};
+}
+
+/**
+ * One-tap effort for a whole exercise, as reps in reserve: Easy (4+ left), Good (2–3, read as
+ * 2.5), Hard (1), Max (0). Plain words for the strength logger; the RPE/RIR scale stays in the
+ * set menu.
+ */
+export const QUICK_EFFORT = [
+	{ key: "easy", rir: 4 },
+	{ key: "good", rir: 2.5 },
+	{ key: "hard", rir: 1 },
+	{ key: "max", rir: 0 },
+] as const;
+export type QuickEffortKey = (typeof QUICK_EFFORT)[number]["key"];
+
+/** Who is logging, for the effort UI: the Health & energy goal, and plain words or detailed. */
+export type EffortUser = { healthGoal: boolean; plain: boolean };
+
+export const effortUserOf = (
+	boot: Pick<Bootstrap, "goal" | "health">,
+): EffortUser => ({
+	healthGoal: boot.goal === "health",
+	plain: !boot.health?.profile.detailed,
+});
+
+/**
+ * Whether an entry shows the RPE/RIR scale (set menu, set labels, the "RIR?" hint). Not in plain
+ * words on the Health & energy goal: that covers her planned entries and also exercises she adds
+ * or swaps in, which get a strength mode (or none) but are still logged by her.
+ */
+export const showsEffortScale = (
+	entry: Pick<EntryRow, "progression">,
+	user: EffortUser,
+) => !(user.plain && (user.healthGoal || entry.progression === "health"));
+
+/**
+ * The one-tap quick rating: strength goal and strength entries only. The Health & energy goal
+ * keeps its per-exercise effort chips and never gets an RIR row.
+ */
+export const canQuickRate = (
+	entry: Pick<EntryRow, "progression">,
+	user: EffortUser,
+) => !user.healthGoal && entry.progression !== "health";
+
+/** Done working sets of an entry with no effort rating yet (warm-ups never count). */
+export function unratedDone(s: ActiveSession, entryId: string): SetRow[] {
+	return setsOf(s, entryId).filter(
+		(x) =>
+			x.setType !== "warmup" &&
+			x.completedAt != null &&
+			x.rir == null &&
+			x.rpe == null,
+	);
+}
+
+/**
+ * Rate an exercise in one tap: the RIR goes on its done working sets that have no rating yet,
+ * and, after an earlier tap (`last`, its RIR), on the sets that still carry exactly that quick
+ * value, so a second tap corrects the first and also covers sets ticked since. A rating set by
+ * hand (any RPE, or another RIR) and warm-ups are never touched.
+ */
+export function rateEntry(
+	s: ActiveSession,
+	entryId: string,
+	rir: number,
+	now: number,
+	last: number | null = null,
+): Step {
+	const entry = s.entries.find((e) => e.id === entryId);
+	if (!entry || entry.progression === "health")
+		return { state: s, changes: [] };
+	const targets = setsOf(s, entryId).filter(
+		(x) =>
+			x.setType !== "warmup" &&
+			x.completedAt != null &&
+			x.rpe == null &&
+			(x.rir == null || (last != null && x.rir === last)),
+	);
+	let state = s;
+	const changes: Change[] = [];
+	for (const x of targets) {
+		if (x.rir === rir) continue;
+		const row = { ...x, rir, updatedAt: Math.max(now, x.updatedAt + 1) };
+		state = replaceSet(state, row);
+		changes.push({ kind: "set", row });
+	}
+	return { state, changes };
 }
 
 export function removeExercise(

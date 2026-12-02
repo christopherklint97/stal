@@ -129,5 +129,9 @@ export const adapt: Messages["adapt"] = {
 		title: "Det här ändrades till nästa gång",
 		note: "Satt av regelmotorn när du avslutade. Ingen AI.",
 		none: "Inget att ändra: inga avklarade lyftset.",
+		edited:
+			"Beräknat om utifrån seten du ändrade. Loggen behåller det som bestämdes när du avslutade.",
+		editedSnapshot:
+			"Bestämt när du avslutade. Ändringar efter det visas inte här; nästa pass använder dem.",
 	},
 };

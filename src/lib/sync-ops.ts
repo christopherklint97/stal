@@ -77,32 +77,37 @@ export const entryRow = z.object({
 	deletedAt: ms.nullable(),
 });
 
-export const setRow = z.object({
-	id,
-	sessionId: id,
-	sessionExerciseId: id,
-	exerciseId: id,
-	position: z.number().int().min(0).max(1000),
-	setType: z.enum(SET_TYPES),
-	weightKg: kg.nullable(),
-	reps: z.number().int().min(0).max(1000).nullable(),
-	rpe: z.number().min(1).max(10).nullable(),
-	rir: z.number().min(0).max(10).nullable(),
-	completedAt: ms.nullable(),
-	notes: text(2000),
-	targetReps: z.number().int().min(0).max(1000).nullable(),
-	targetWeightKg: kg.nullable(),
-	targetRir: z.number().min(0).max(10).nullable(),
-	// Health & energy: band used, and seconds for holds and carries.
-	band: text(24).nullable().optional(),
-	seconds: z.number().int().min(0).max(36_000).nullable().optional(),
-	targetSeconds: z.number().int().min(0).max(36_000).nullable().optional(),
-	// Where the ghost weight came from (src/lib/workout.ts GhostSource): "engine", "last",
-	// "previous", "lightest" or "estimate:<exercise id>". Optional for older cached app versions.
-	targetSource: text(80).nullable().optional(),
-	updatedAt: ms,
-	deletedAt: ms.nullable(),
-});
+export const setRow = z
+	.object({
+		id,
+		sessionId: id,
+		sessionExerciseId: id,
+		exerciseId: id,
+		position: z.number().int().min(0).max(1000),
+		setType: z.enum(SET_TYPES),
+		weightKg: kg.nullable(),
+		reps: z.number().int().min(0).max(1000).nullable(),
+		// The logger's scales: RPE 6–10 and RIR 0–5 (src/components/workout/set-menu.tsx).
+		rpe: z.number().min(6).max(10).nullable(),
+		rir: z.number().min(0).max(5).nullable(),
+		completedAt: ms.nullable(),
+		notes: text(2000),
+		targetReps: z.number().int().min(0).max(1000).nullable(),
+		targetWeightKg: kg.nullable(),
+		targetRir: z.number().min(0).max(10).nullable(),
+		// Health & energy: band used, and seconds for holds and carries.
+		band: text(24).nullable().optional(),
+		seconds: z.number().int().min(0).max(36_000).nullable().optional(),
+		targetSeconds: z.number().int().min(0).max(36_000).nullable().optional(),
+		// Where the ghost weight came from (src/lib/workout.ts GhostSource): "engine", "last",
+		// "previous", "lightest" or "estimate:<exercise id>". Optional for older cached app versions.
+		targetSource: text(80).nullable().optional(),
+		updatedAt: ms,
+		deletedAt: ms.nullable(),
+	})
+	.refine((r) => r.rpe == null || r.rir == null, {
+		message: "rpe and rir on one set",
+	});
 
 export type SessionRow = z.infer<typeof sessionRow>;
 export type EntryRow = z.infer<typeof entryRow>;
@@ -129,7 +134,8 @@ export const syncRequest = z.object({
  * retry: the server failed; the phone sends it again later.
  */
 export type OpResult =
-	| { opId: string; status: "ok" }
+	/** `stale`: not applied, the server's copy is newer or was deleted (it wins). */
+	| { opId: string; status: "ok"; stale?: true }
 	| { opId: string; status: "rejected"; error: string }
 	| { opId: string; status: "retry" };
 

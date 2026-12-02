@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import {
 	DecisionChecks,
 	DecisionList,
+	decisionNote,
 	healthNextText,
 	when,
 } from "#/components/adapt.tsx";
@@ -140,9 +141,9 @@ function RulesSection({
 						{d.title}
 						<ChevronRight className="size-4" aria-hidden />
 					</Link>
-					{!d.recorded && (
+					{(d.edited || !d.recorded) && (
 						<p className="text-muted-foreground text-xs">
-							{t.adapt.rules.live}
+							{decisionNote(t, d)}
 						</p>
 					)}
 					<h3 className="mt-3 font-semibold text-muted-foreground text-sm">

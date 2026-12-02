@@ -96,16 +96,21 @@ export class Outbox {
 
 	/**
 	 * Send what is queued, in batches. Throws on network or server failure (the caller backs
-	 * off and retries); ops stay queued. Returns how many were confirmed and rejected.
+	 * off and retries); ops stay queued. Returns how many were confirmed and rejected, and the
+	 * ids of rows whose write the server skipped because its copy was newer or deleted (`stale`).
 	 */
-	async flush(
-		send: Transport,
-	): Promise<{ sent: number; rejected: number; left: number }> {
+	async flush(send: Transport): Promise<{
+		sent: number;
+		rejected: number;
+		left: number;
+		stale: string[];
+	}> {
 		let sent = 0;
 		let rejected = 0;
+		const stale: string[] = [];
 		for (;;) {
 			const queue = await this.locked(() => this.sorted());
-			if (queue.length === 0) return { sent, rejected, left: 0 };
+			if (queue.length === 0) return { sent, rejected, left: 0, stale };
 			// One account per batch: the first op's, then the ops after it with the same one.
 			const owner = (queue[0] as QueuedOp).userId;
 			const batch: QueuedOp[] = [];
@@ -131,6 +136,7 @@ export class Outbox {
 					if (!r || !current.has(op.opId)) continue;
 					if (r.status === "ok") {
 						await this.store.remove(op.opId);
+						if (r.stale) stale.push(op.row.id);
 						sent++;
 						progressed = true;
 					} else if (r.status === "rejected") {
@@ -146,7 +152,7 @@ export class Outbox {
 				}
 			});
 			const left = (await this.locked(() => this.store.list())).length;
-			if (!progressed) return { sent, rejected, left };
+			if (!progressed) return { sent, rejected, left, stale };
 		}
 	}
 

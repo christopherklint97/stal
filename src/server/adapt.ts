@@ -2,7 +2,7 @@
 // AI coach runs. The engine log is written once when a session finishes (src/server/sync.ts); it
 // records the engine's own output (the same `prescriptionFor` Today and the logger use) and is
 // never read back by the engine. Everything here reads the current user only.
-import { and, desc, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull } from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import {
 	activities,
@@ -306,6 +306,7 @@ function toDto(
 	session: { id: string; title: string },
 	finishedAt: number,
 	recorded: boolean,
+	edited = false,
 ): EngineDecisionDto {
 	return {
 		...d,
@@ -317,7 +318,29 @@ function toDto(
 			...d.checks.plateaus,
 		]),
 		recorded,
+		edited,
 	};
+}
+
+/**
+ * Sets changed after the session finished (an edit or rating from history). Both times come from
+ * the phone's clock; the finish itself stamps sets at the end time, so only later changes count.
+ */
+function editedAfterFinish(sessionId: string, endedAt: number | null): boolean {
+	if (endedAt == null) return false;
+	return Boolean(
+		db
+			.select({ id: setLogs.id })
+			.from(setLogs)
+			.where(
+				mineAnd(
+					setLogs,
+					eq(setLogs.sessionId, sessionId),
+					gt(setLogs.updatedAt, endedAt),
+				),
+			)
+			.get(),
+	);
 }
 
 /** The latest finished, not deleted session of the current user. */
@@ -349,7 +372,11 @@ export function decisionFor(sessionId: string): EngineDecisionDto | null {
 	// Her week has no lifting decisions, whatever was logged before she switched goals.
 	if (goalOf().goal === "health") return null;
 	const s = db
-		.select({ id: sessions.id, title: sessions.title })
+		.select({
+			id: sessions.id,
+			title: sessions.title,
+			endedAt: sessions.endedAt,
+		})
 		.from(sessions)
 		.where(owned(sessions, sessionId))
 		.get();
@@ -359,13 +386,23 @@ export function decisionFor(sessionId: string): EngineDecisionDto | null {
 		.from(engineDecisions)
 		.where(mineAnd(engineDecisions, eq(engineDecisions.sessionId, sessionId)))
 		.get();
-	if (row)
-		return toDto(row.decision as EngineDecision, s, row.finishedAt, true);
-	if (latestFinished()?.id !== sessionId) return null;
+	const edited = editedAfterFinish(sessionId, s.endedAt);
+	const latest = latestFinished()?.id === sessionId;
+	// The log is a snapshot of the finish. Edited since, the latest session's "next time" is
+	// worked out again so it matches Today; an older one keeps the snapshot and says so.
+	if (row && !(edited && latest))
+		return toDto(
+			row.decision as EngineDecision,
+			s,
+			row.finishedAt,
+			true,
+			edited,
+		);
+	if (!latest) return null;
 	const d = buildDecision(sessionId);
 	if (!d) return null;
 	const { finishedAt, ...rest } = d;
-	return toDto(rest, s, finishedAt, false);
+	return toDto(rest, s, finishedAt, false, edited);
 }
 
 /** The latest lifting decision: the newest logged one, or the latest session worked out now. */
