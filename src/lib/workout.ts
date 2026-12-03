@@ -9,6 +9,7 @@ import {
 	type StrengthRef,
 	strengthRefs,
 } from "#/engine/estimate.ts";
+import { GROUP_OF } from "#/engine/groups.ts";
 import type { SessionPlan } from "#/engine/health/session.ts";
 import { nextUp } from "#/engine/health/week.ts";
 import { LOWER_BODY } from "#/engine/muscles.ts";
@@ -33,6 +34,11 @@ import {
 } from "#/engine/records.ts";
 import { isoOf, localDay } from "#/engine/run/days.ts";
 import type { GymSettings, LoadType } from "#/engine/settings.ts";
+import {
+	type WarmupInput,
+	type WarmupPlan,
+	warmupPlan,
+} from "#/engine/warmup.ts";
 import type {
 	ActiveSession,
 	Bootstrap,
@@ -417,6 +423,9 @@ export function startSession(
 	};
 	const entries: EntryRow[] = [];
 	const sets: SetRow[] = [];
+	// Warm-ups for the lifts the plan marks, unless they are turned off or this is the Health &
+	// energy goal (her sessions are light circuits).
+	const warm = ctx.settings.warmups && !ctx.healthGoal;
 	for (const [i, re] of (from.routine?.exercises ?? []).entries()) {
 		const planned = plannedSets(ctx, re.exerciseId, re);
 		const entry = newEntry(
@@ -428,8 +437,22 @@ export function startSession(
 			planned.prescription,
 		);
 		entries.push(entry);
+		const first = planned.sets[0];
+		const ramp =
+			warm && re.warmup && first?.weightKg != null && first.reps != null
+				? warmupFor(
+						ctx,
+						{ entries, sets },
+						entry,
+						{ weightKg: first.weightKg, reps: first.reps },
+						ctx.recentE1rms[re.exerciseId]?.at(-1) ?? null,
+					)
+				: null;
+		const warmups = ramp?.sets ?? [];
+		for (const [j, w] of warmups.entries())
+			sets.push(newSet(entry, j, w, ctx.now, "warmup"));
 		for (const [j, g] of planned.sets.entries())
-			sets.push(newSet(entry, j, g, ctx.now));
+			sets.push(newSet(entry, warmups.length + j, g, ctx.now));
 	}
 	return {
 		state: { session, entries, sets },
@@ -659,6 +682,212 @@ export function addWarmups(
 			row,
 		})),
 	};
+}
+
+/** Volume groups an exercise's primary muscles belong to (raw names where there is none). */
+const groupsOf = (e: ExerciseSummary | undefined): Set<string> =>
+	new Set((e?.primary ?? []).map((m) => GROUP_OF[m] ?? m));
+
+/**
+ * The ramp's inputs for an entry's first working weight (src/engine/warmup.ts). First of the
+ * session: no earlier exercise has warm-ups or done sets. First for the muscle: no earlier
+ * exercise trains the same primary muscle group. Null without the exercise in the library.
+ */
+export function warmupInputOf(
+	exercises: Map<string, ExerciseSummary>,
+	s: Pick<ActiveSession, "entries" | "sets">,
+	entry: EntryRow,
+	working: { weightKg: number; reps: number },
+	e1rmKg: number | null,
+): WarmupInput | null {
+	const exercise = exercises.get(entry.exerciseId);
+	if (!exercise) return null;
+	const earlier = s.entries.filter(
+		(e) => e.position < entry.position && e.deletedAt == null,
+	);
+	const ids = new Set(earlier.map((e) => e.id));
+	const groups = groupsOf(exercise);
+	return {
+		workingKg: working.weightKg,
+		workingReps: working.reps,
+		loadType: exercise.loadType,
+		mechanic:
+			exercise.mechanic === "isolation" || exercise.mechanic === "compound"
+				? exercise.mechanic
+				: null,
+		lowerBody: exercise.primary.some((m) => LOWER_BODY.has(m)),
+		firstOfSession: !s.sets.some(
+			(x) =>
+				ids.has(x.sessionExerciseId) &&
+				(x.setType === "warmup" || x.completedAt != null),
+		),
+		firstForMuscle: !earlier.some((e) =>
+			[...groupsOf(exercises.get(e.exerciseId))].some((g) => groups.has(g)),
+		),
+		e1rmKg,
+	};
+}
+
+function warmupFor(
+	ctx: Pick<Ctx, "settings" | "exercises">,
+	s: Pick<ActiveSession, "entries" | "sets">,
+	entry: EntryRow,
+	working: { weightKg: number; reps: number },
+	e1rmKg: number | null,
+): WarmupPlan | null {
+	const input = warmupInputOf(ctx.exercises, s, entry, working, e1rmKg);
+	return input ? warmupPlan(input, ctx.settings) : null;
+}
+
+/** What the ramp needs to be worked out again during the workout. */
+export type WarmupCtx = Pick<Ctx, "settings" | "exercises" | "recentE1rms">;
+
+const firstWorkingOf = (s: ActiveSession, entryId: string) =>
+	setsOf(s, entryId).find((x) => x.setType !== "warmup");
+
+/** A warm-up set nobody has done or typed into yet. */
+const untouched = (x: SetRow) =>
+	x.completedAt == null &&
+	x.weightKg == null &&
+	x.reps == null &&
+	x.rpe == null &&
+	x.rir == null;
+
+/**
+ * The entry's warm-up sets already make up this ramp (by their typed or ghost values), so
+ * adding it again from the warm-up sheet would only repeat them.
+ */
+export function hasWarmups(
+	s: ActiveSession,
+	entryId: string,
+	ramp: { weightKg: number; reps: number }[],
+): boolean {
+	const warm = setsOf(s, entryId).filter((x) => x.setType === "warmup");
+	return (
+		ramp.length > 0 &&
+		warm.length === ramp.length &&
+		warm.every(
+			(x, i) =>
+				(x.weightKg ?? x.targetWeightKg) === ramp[i].weightKg &&
+				(x.reps ?? x.targetReps) === ramp[i].reps,
+		)
+	);
+}
+
+/**
+ * Work an entry's warm-ups out again for its current first working weight, while none of them
+ * has been done or typed into. Sets are updated in place where they can be (one row each in
+ * the write queue); a longer or shorter ramp adds or deletes sets at the start.
+ */
+export function refreshWarmups(
+	s: ActiveSession,
+	ctx: WarmupCtx,
+	entryId: string,
+	now: number,
+): Step {
+	const none = { state: s, changes: [] };
+	const entry = s.entries.find((e) => e.id === entryId);
+	if (!entry || entry.progression === "health") return none;
+	const all = setsOf(s, entryId);
+	const warm = all.filter((x) => x.setType === "warmup");
+	if (warm.length === 0 || !warm.every(untouched)) return none;
+	const first = firstWorkingOf(s, entryId);
+	const weightKg = first?.weightKg ?? first?.targetWeightKg;
+	const reps = first?.reps ?? first?.targetReps;
+	if (weightKg == null || reps == null) return none;
+	const plan = warmupFor(
+		ctx,
+		s,
+		entry,
+		{ weightKg, reps },
+		ctx.recentE1rms[entry.exerciseId]?.at(-1) ?? null,
+	);
+	if (!plan) return none;
+	const ramp = plan.sets;
+	if (hasWarmups(s, entryId, ramp)) return none;
+	const stamp = (x: SetRow) => Math.max(now, x.updatedAt + 1);
+	const kept = warm.slice(0, ramp.length).map((x, i) =>
+		x.targetWeightKg === ramp[i].weightKg && x.targetReps === ramp[i].reps
+			? x
+			: {
+					...x,
+					targetWeightKg: ramp[i].weightKg,
+					targetReps: ramp[i].reps,
+					updatedAt: stamp(x),
+				},
+	);
+	const removed = warm
+		.slice(ramp.length)
+		.map((x) => ({ ...x, deletedAt: now, updatedAt: stamp(x) }));
+	const created = ramp
+		.slice(warm.length)
+		.map((w, i) => newSet(entry, warm.length + i, w, now, "warmup"));
+	const changed: SetRow[] = [...removed];
+	const rows: SetRow[] = [];
+	const order = [
+		...kept,
+		...created,
+		...all.filter((x) => x.setType !== "warmup"),
+	];
+	for (const [position, x] of order.entries()) {
+		const row =
+			x.position === position ? x : { ...x, position, updatedAt: stamp(x) };
+		rows.push(row);
+		const before = all.find((y) => y.id === x.id);
+		if (row !== before) changed.push(row);
+	}
+	const others = s.sets.filter((x) => x.sessionExerciseId !== entryId);
+	return {
+		state: { ...s, sets: [...others, ...rows] },
+		changes: changed.map((row) => ({ kind: "set" as const, row })),
+	};
+}
+
+/**
+ * Edit a set from the logger. A new weight on the first working set also refreshes the
+ * exercise's warm-ups while none of them has been started (src/lib/workout.ts refreshWarmups);
+ * a weight that looks like a slip or is still being typed leaves them alone.
+ */
+export function editSet(
+	s: ActiveSession,
+	ctx: WarmupCtx,
+	setId: string,
+	patch: Parameters<typeof updateSet>[2],
+	now: number,
+): Step {
+	const step = updateSet(s, setId, patch, now);
+	const cur = s.sets.find((x) => x.id === setId);
+	if (
+		!cur ||
+		!("weightKg" in patch) ||
+		cur.setType === "warmup" ||
+		firstWorkingOf(s, cur.sessionExerciseId)?.id !== setId ||
+		typo(patch.weightKg ?? null, cur.targetWeightKg)
+	)
+		return step;
+	const refreshed = refreshWarmups(step.state, ctx, cur.sessionExerciseId, now);
+	return {
+		state: refreshed.state,
+		changes: [...step.changes, ...refreshed.changes],
+	};
+}
+
+/**
+ * The exercise that shows the general warm-up note ("5 minutes of easy cardio…"): the first one
+ * with warm-up sets, until anything in the workout is done.
+ */
+export function generalWarmupEntry(s: ActiveSession): string | null {
+	if (s.sets.some((x) => x.completedAt != null)) return null;
+	const ids = new Set(
+		s.sets
+			.filter((x) => x.setType === "warmup")
+			.map((x) => x.sessionExerciseId),
+	);
+	return (
+		[...s.entries]
+			.sort((a, b) => a.position - b.position)
+			.find((e) => ids.has(e.id))?.id ?? null
+	);
 }
 
 /**

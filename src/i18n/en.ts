@@ -269,6 +269,7 @@ export const en = {
 		short: "{kg} kg short with your plates",
 		addWarmups: "{n|Add 1 warm-up set|Add # warm-up sets}",
 		noWarmups: "No warm-up sets needed at this weight.",
+		warmupsAdded: "These warm-up sets are already in the workout.",
 	},
 	programme: {
 		title: "Programme",

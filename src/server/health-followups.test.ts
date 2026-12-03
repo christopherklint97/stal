@@ -649,14 +649,16 @@ describe("her daily check-in reaches the run plan", () => {
 			(r) => r.key !== run.key && r.status === "planned",
 		);
 		expect(rest.length).toBeGreaterThan(0);
-		// Walk only, as Today and /run log it: a walk against the run's queue item.
+		// Walk only, as Today and /run log it: a walk against the run's queue item. Logged on the
+		// run's day: the API only takes dates within a day of today, so the clock is set there.
+		setSystemTime(new Date(at));
 		const walked = await call(u, "POST", "/api/activities", {
 			kind: "brisk_walk",
 			date: isoOf(day),
 			minutes: run.minutes,
 			intensity: "moderate",
 			planItem: `${isoOf(before.week?.start as number)}:${runItemId(run.index)}`,
-		});
+		}).finally(() => setSystemTime());
 		expect(walked.status).toBe(200);
 
 		const next = asUser(u, () => runningState(at + 86_400_000));
