@@ -524,16 +524,17 @@ describe("only a straight set done as planned, recently and unrated, is read gen
 });
 
 describe("loads the lifter chose, and the floor's limits", () => {
-	test("raising set 1 carries down to the later ghosts: the whole exposure reads as logged", () => {
-		// Ghost 50 × 8 at RIR 4; set 1 typed as 60, which rewrites sets 2 and 3's ghosts to 60
-		// (src/lib/workout.ts updateSet). All unrated; ramp week 3 asks for RIR 3.
+	test("raising set 1 and the later sets following it: the whole exposure reads as logged", () => {
+		// Ghost 50 × 8 at RIR 4; set 1 typed as 60 and sets 2 and 3 done with the 60 they show
+		// (src/lib/workout.ts ghostOf, display only: their stored target stays 50). All unrated;
+		// ramp week 3 asks for RIR 3.
 		const s = fold([
 			exposure(
 				1,
 				[
 					{ kg: 60, reps: 8, targetKg: 50 },
-					{ kg: 60, reps: 8, targetKg: 60 },
-					{ kg: 60, reps: 8, targetKg: 60 },
+					{ kg: 60, reps: 8, targetKg: 50 },
+					{ kg: 60, reps: 8, targetKg: 50 },
 				],
 				{ repMin: 6, repMax: 8, targetRir: 4 },
 			),

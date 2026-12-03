@@ -5,7 +5,7 @@ import { fmt, format, useT } from "#/i18n/index.ts";
 import type { ExerciseSummary, LastPerformance } from "#/lib/api-types.ts";
 import type { EntryRow, SetRow } from "#/lib/sync-ops.ts";
 import { cn } from "#/lib/utils.ts";
-import { setModeOf } from "#/lib/workout.ts";
+import { ghostOf, setModeOf } from "#/lib/workout.ts";
 import { PrescriptionText } from "../exercise-line.tsx";
 import { SourceTag } from "../source.tsx";
 import { Chip } from "../ui.tsx";
@@ -95,6 +95,8 @@ export function EntryCard({
 								<HealthPrescription entry={entry} sets={sets} health={health} />
 								{" · "}
 							</>
+						) : mode === "time" ? (
+							<TimedPrescription entry={entry} sets={sets} />
 						) : (
 							entry.targetSets != null &&
 							entry.targetRepMin != null &&
@@ -171,7 +173,7 @@ export function EntryCard({
 					return (
 						<SetRowView
 							key={s.id}
-							set={s}
+							set={{ ...s, ...ghostOf(entry, sets, s) }}
 							index={warm ? 0 : n}
 							last={prev && mode !== "time" ? setText(prev) : null}
 							mode={mode}
@@ -223,6 +225,27 @@ export function EntryCard({
 				</p>
 			)}
 		</section>
+	);
+}
+
+/** A hold or carry outside Health & energy: "3 × Hold 20 s · rest 1:30 · " */
+function TimedPrescription({
+	entry,
+	sets,
+}: {
+	entry: EntryRow;
+	sets: SetRow[];
+}) {
+	const t = useT();
+	const seconds = sets.find((s) => s.targetSeconds != null)?.targetSeconds;
+	const n = entry.targetSets ?? sets.length;
+	return (
+		<span className="tabular">
+			{seconds != null &&
+				`${n} × ${format(t.health.logger.hold, { n: seconds })} · `}
+			{format(t.common.rest, { time: fmt.clock(entry.restSeconds) })}
+			{" · "}
+		</span>
 	);
 }
 

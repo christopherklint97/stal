@@ -24,6 +24,7 @@ export const adapt: Messages["adapt"] = {
 		checks: "Kontroller efter passet",
 		week: "Program: vecka {week} av {weeks} · {phase}",
 		ramp: "Comeback-upptrappning, vecka {week} av {of}: vikterna hålls nere med flit.",
+		rampRest: "Upptrappning: kortare vila (2 min / 90 s / 60 s).",
 		reactiveDeload: "Den här veckan är en deload: signalerna var överens.",
 		deloadNo:
 			"Deload: behövs inte ({n} av {of} signaler är överens; det krävs 2).",

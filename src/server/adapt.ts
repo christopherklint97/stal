@@ -153,7 +153,9 @@ export function buildDecision(
 			),
 		)
 		.all()
-		.filter((x) => x.setType !== "warmup" && x.reps != null);
+		.filter(
+			(x) => x.setType !== "warmup" && x.reps != null && x.seconds == null,
+		);
 	// Nothing lifted (a run-only or empty session): skip the engine reads below.
 	if (!entries.some((e) => sets.some((x) => x.sessionExerciseId === e.id)))
 		return null;

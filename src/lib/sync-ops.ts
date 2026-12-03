@@ -73,6 +73,9 @@ export const entryRow = z.object({
 	// Health & energy: ladder slot and the per-exercise effort chip.
 	slot: text(24).nullable().optional(),
 	effort: z.enum(EFFORTS).nullable().optional(),
+	// Warm-ups follow the first working weight; false once removed by hand (src/lib/workout.ts).
+	// Optional for older cached app versions.
+	warmup: z.boolean().nullable().optional(),
 	updatedAt: ms,
 	deletedAt: ms.nullable(),
 });

@@ -54,6 +54,7 @@ export function performanceSummary(excludeSessionId?: string) {
 			reps: r.reps,
 			rpe: r.rpe,
 			rir: r.rir,
+			seconds: r.seconds,
 		});
 		if (r.e1rmKg != null) {
 			const m = sessionBest.get(r.exerciseId) ?? new Map<string, number>();

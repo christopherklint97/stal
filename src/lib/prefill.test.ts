@@ -1,5 +1,5 @@
-// Ghost weights in the logger: where each comes from, in priority order, and how an edit carries
-// over to the later sets.
+// Ghost weights in the logger: where each comes from, in priority order, and how later sets
+// follow the set above.
 import { describe, expect, test } from "bun:test";
 import { advanceLiftState, emptyLiftState } from "#/engine/progression.ts";
 import { DEFAULT_SETTINGS } from "#/engine/settings.ts";
@@ -9,6 +9,7 @@ import {
 	addSet,
 	type Ctx,
 	ctxFor,
+	ghostOf,
 	parseSource,
 	plannedSets,
 	setsOf,
@@ -265,32 +266,46 @@ describe("prefill priority and labels", () => {
 	});
 });
 
-describe("editing a weight carries over to the later sets", () => {
+describe("later sets follow the set above (ghostOf)", () => {
 	const start = () =>
 		startSession(ctx(), { routine, title: "Upper 2", programmeId: null }).state;
+	type State = ReturnType<typeof start>;
+	// What each set shows: its typed weight, else its ghost, with the label.
+	const shown = (s: State, entryId: string) => {
+		const entry = s.entries.find((e) => e.id === entryId);
+		const sets = setsOf(s, entryId);
+		return sets.map((x) => {
+			const g = ghostOf(entry, sets, x);
+			return [x.weightKg ?? g.targetWeightKg, g.targetSource];
+		});
+	};
+	const stored = (s: State, entryId: string) =>
+		setsOf(s, entryId).map((x) => [x.targetWeightKg, x.targetSource]);
 
-	test("later unlogged sets follow, labelled as from the previous set", () => {
+	test("later unlogged sets show the typed weight, labelled as from the previous set", () => {
 		const s = start();
 		const incline = s.entries[2].id;
-		const [first, second, third] = setsOf(s, incline);
+		const [first] = setsOf(s, incline);
 		const step = updateSet(s, first.id, { weightKg: 12.5 }, 5);
-		expect(
-			setsOf(step.state, incline).map((x) => [
-				x.weightKg,
-				x.targetWeightKg,
-				x.targetSource,
-			]),
-		).toEqual([
-			[12.5, 10, `estimate:${BENCH}`],
-			[null, 12.5, "previous"],
-			[null, 12.5, "previous"],
+		expect(shown(step.state, incline)).toEqual([
+			[12.5, `estimate:${BENCH}`],
+			[12.5, "previous"],
+			[12.5, "previous"],
 		]);
-		// The edit and both followers go to the outbox.
-		expect(step.changes.map((c) => c.row.id)).toEqual([
-			first.id,
-			second.id,
-			third.id,
-		]);
+		// Display only: the plan's targets stay stored and only the typed set is queued.
+		expect(stored(step.state, incline)).toEqual(
+			Array(3).fill([10, `estimate:${BENCH}`]),
+		);
+		expect(step.changes.map((c) => c.row.id)).toEqual([first.id]);
+	});
+
+	test("they follow the latest set above that is done or typed", () => {
+		let s = start();
+		const incline = s.entries[2].id;
+		const [first, second] = setsOf(s, incline);
+		s = updateSet(s, first.id, { weightKg: 12.5 }, 5).state;
+		s = updateSet(s, second.id, { weightKg: 15 }, 6).state;
+		expect(shown(s, incline).map((x) => x[0])).toEqual([12.5, 15, 15]);
 	});
 
 	test("done sets, typed weights and other exercises stay as they are", () => {
@@ -301,10 +316,8 @@ describe("editing a weight carries over to the later sets", () => {
 		s = updateSet(s, third.id, { weightKg: 15 }, 6).state;
 		const step = updateSet(s, first.id, { weightKg: 7.5 }, 7);
 		expect(step.changes).toHaveLength(1);
-		expect(setsOf(step.state, incline).map((x) => x.weightKg)).toEqual([
-			7.5, 10, 15,
-		]);
-		expect(setsOf(step.state, s.entries[0].id)[0].targetWeightKg).toBe(50);
+		expect(shown(step.state, incline).map((x) => x[0])).toEqual([7.5, 10, 15]);
+		expect(shown(step.state, s.entries[0].id)[0][0]).toBe(50);
 	});
 
 	test("typing digit by digit ends on the full number; clearing restores the label", () => {
@@ -312,12 +325,36 @@ describe("editing a weight carries over to the later sets", () => {
 		const incline = s.entries[2].id;
 		const first = setsOf(s, incline)[0];
 		s = updateSet(s, first.id, { weightKg: 1 }, 5).state;
+		expect(shown(s, incline)[2]).toEqual([10, `estimate:${BENCH}`]);
 		s = updateSet(s, first.id, { weightKg: 12 }, 6).state;
-		expect(setsOf(s, incline)[2].targetWeightKg).toBe(12);
+		expect(shown(s, incline)[2]).toEqual([12, "previous"]);
 		s = updateSet(s, first.id, { weightKg: null }, 7).state;
-		expect(
-			setsOf(s, incline).map((x) => [x.targetWeightKg, x.targetSource]),
-		).toEqual(Array(3).fill([10, `estimate:${BENCH}`]));
+		expect(shown(s, incline)).toEqual(Array(3).fill([10, `estimate:${BENCH}`]));
+	});
+
+	test("a weight far from the ghost is followed only once the set is done", () => {
+		let s = start();
+		const incline = s.entries[2].id;
+		const first = setsOf(s, incline)[0];
+		const later = (x: State) => shown(x, incline).slice(1);
+		const untouched = Array(2).fill([10, `estimate:${BENCH}`]);
+		// 100 for 10 (a slip) and 4 (under half) are not followed while typing.
+		s = updateSet(s, first.id, { weightKg: 100 }, 5).state;
+		expect(later(s)).toEqual(untouched);
+		s = updateSet(s, first.id, { weightKg: 4 }, 6).state;
+		expect(later(s)).toEqual(untouched);
+		// Done at 4: that is what was lifted, so the next sets show it.
+		s = toggleComplete(s, first.id, 7).state;
+		expect(later(s)).toEqual(Array(2).fill([4, "previous"]));
+	});
+
+	test("the empty bar placeholder is followed at once", () => {
+		const s = start();
+		const squat = s.entries[3].id;
+		const [first] = setsOf(s, squat);
+		expect(first.targetSource).toBe("lightest");
+		const typed = updateSet(s, first.id, { weightKg: 60 }, 5).state;
+		expect(shown(typed, squat)[1]).toEqual([60, "previous"]);
 	});
 
 	test("back-off sets planned at another load keep it", () => {
@@ -331,43 +368,79 @@ describe("editing a weight carries over to the later sets", () => {
 			),
 		};
 		const step = updateSet(backoff, top.id, { weightKg: 47.5 }, 5);
-		expect(step.changes).toHaveLength(1);
-		expect(setsOf(step.state, bench)[1].targetWeightKg).toBe(40);
+		expect(shown(step.state, bench)[1][0]).toBe(40);
 	});
 
-	test("an added set copies the set before it, with its label", () => {
+	test("reps follow only when every working set was planned for the same reps", () => {
+		let s = start();
+		const incline = s.entries[2].id;
+		const sets = setsOf(s, incline);
+		const reps = (x: State) =>
+			setsOf(x, incline).map(
+				(y) =>
+					y.reps ?? ghostOf(x.entries[2], setsOf(x, incline), y).targetReps,
+			);
+		const planned = sets[0].targetReps;
+		const same = updateSet(s, sets[0].id, { reps: 9 }, 5).state;
+		expect(reps(same)).toEqual([9, 9, 9]);
+		// A last set planned for other reps (a rep drop): nobody follows the reps.
+		s = {
+			...s,
+			sets: s.sets.map((x) =>
+				x.id === sets[2].id ? { ...x, targetReps: (planned ?? 10) - 2 } : x,
+			),
+		};
+		const mixed = updateSet(s, sets[0].id, { reps: 9 }, 6).state;
+		expect(reps(mixed)).toEqual([9, planned, (planned ?? 10) - 2]);
+	});
+
+	test("warm-ups and drop sets keep their own ghost and lead nobody", () => {
+		let s = start();
+		const incline = s.entries[2].id;
+		const [first, second, third] = setsOf(s, incline);
+		s = {
+			...s,
+			sets: s.sets.map((x) =>
+				x.id === first.id
+					? { ...x, setType: "warmup" as const, targetWeightKg: 5 }
+					: x.id === third.id
+						? { ...x, setType: "drop" as const, targetWeightKg: 7.5 }
+						: x,
+			),
+		};
+		// A typed warm-up isn't followed by the first working set.
+		s = updateSet(s, first.id, { weightKg: 6 }, 5).state;
+		expect(shown(s, incline).map((x) => x[0])).toEqual([6, 10, 7.5]);
+		// A typed working set isn't followed by the drop set after it.
+		s = updateSet(s, second.id, { weightKg: 12.5 }, 6).state;
+		expect(shown(s, incline).map((x) => x[0])).toEqual([6, 12.5, 7.5]);
+	});
+
+	test("done with the shown ghost: the lifted weight is logged, the plan's target kept", () => {
+		let s = start();
+		const incline = s.entries[2].id;
+		const [first, second] = setsOf(s, incline);
+		s = updateSet(s, first.id, { weightKg: 12.5, reps: 10 }, 5).state;
+		s = toggleComplete(s, second.id, 6).state;
+		const done = setsOf(s, incline)[1];
+		expect([done.weightKg, done.reps]).toEqual([12.5, 10]);
+		// Still 10: the engine reads 12.5 as raised by hand on this set too (raisedByHand).
+		expect(done.targetWeightKg).toBe(10);
+	});
+
+	test("an added set copies the set before it as shown", () => {
 		let s = start();
 		const incline = s.entries[2].id;
 		const fresh = addSet(s, incline, 5).state;
 		expect(setsOf(fresh, incline).at(-1)?.targetSource).toBe(
 			`estimate:${BENCH}`,
 		);
-		s = updateSet(s, setsOf(s, incline)[2].id, { weightKg: 12.5 }, 6).state;
+		s = updateSet(s, setsOf(s, incline)[0].id, { weightKg: 12.5 }, 6).state;
 		const typed = addSet(s, incline, 7).state;
 		expect(setsOf(typed, incline).at(-1)).toMatchObject({
 			targetWeightKg: 12.5,
 			targetSource: "previous",
 		});
-	});
-
-	test("a weight far from the ghost stays on its set until it looks right", () => {
-		let s = start();
-		const incline = s.entries[2].id;
-		const first = setsOf(s, incline)[0];
-		const untouched = Array(2).fill([10, `estimate:${BENCH}`]);
-		const later = (x: typeof s) =>
-			setsOf(x, incline)
-				.slice(1)
-				.map((y) => [y.targetWeightKg, y.targetSource]);
-		// 100 for 10 (a slip) and 4 (under half) are not carried down.
-		let step = updateSet(s, first.id, { weightKg: 100 }, 5);
-		expect(step.changes).toHaveLength(1);
-		expect(later(step.state)).toEqual(untouched);
-		s = updateSet(step.state, first.id, { weightKg: 4 }, 6).state;
-		expect(later(s)).toEqual(untouched);
-		// 15 (1.5×) is: the followers still show the ghost, so they take it.
-		step = updateSet(s, first.id, { weightKg: 15 }, 7);
-		expect(later(step.state)).toEqual(Array(2).fill([15, "previous"]));
 	});
 
 	test("Health & energy entries keep their planned loads and get no labels", () => {
@@ -406,7 +479,7 @@ describe("editing a weight carries over to the later sets", () => {
 		]);
 		const step = updateSet(state, state.sets[0].id, { weightKg: 6 }, 5);
 		expect(step.changes).toHaveLength(1);
-		expect(step.state.sets[1].targetWeightKg).toBe(4);
+		expect(shown(step.state, state.entries[0].id)[1]).toEqual([4, null]);
 		// An exercise added to her session keeps the plain behaviour: no estimate.
 		const added = addExercise(state, ctx(), "Barbell_Squat").state;
 		expect(setsOf(added, added.entries[1].id)[0].targetWeightKg).toBeNull();

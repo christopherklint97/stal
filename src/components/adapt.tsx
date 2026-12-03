@@ -117,6 +117,7 @@ export function DecisionChecks({ d }: { d: EngineDecisionDto }) {
 				})
 			: null,
 		c.ramp ? format(t.adapt.rules.ramp, c.ramp) : null,
+		c.ramp ? t.adapt.rules.rampRest : null,
 		c.reactiveDeload ? t.adapt.rules.reactiveDeload : null,
 		deloadText(t, c.deload),
 		c.plateaus.length

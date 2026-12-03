@@ -26,6 +26,8 @@ export type PrSet = {
 	rir?: number | null;
 	setType: string;
 	completedAt: number | null;
+	/** Timed sets (holds, carries) never count for records. */
+	seconds?: number | null;
 };
 
 export type Bests = {
@@ -65,6 +67,7 @@ export function qualifies(set: PrSet): boolean {
 	return (
 		set.completedAt != null &&
 		set.setType !== "warmup" &&
+		set.seconds == null &&
 		set.weightKg != null &&
 		set.weightKg > 0 &&
 		set.reps != null &&

@@ -2,7 +2,7 @@
 // that changed; the caller writes those to the outbox first (src/lib/app-store.ts).
 
 import type { SetMode } from "#/components/workout/set-row.tsx";
-import type { Phase } from "#/engine/comeback.ts";
+import { type Phase, plannedRest } from "#/engine/comeback.ts";
 import { e1rmOfSet, rirOf, round1 } from "#/engine/e1rm.ts";
 import {
 	estimateE1rm,
@@ -13,6 +13,7 @@ import { GROUP_OF } from "#/engine/groups.ts";
 import type { SessionPlan } from "#/engine/health/session.ts";
 import { nextUp } from "#/engine/health/week.ts";
 import { LOWER_BODY } from "#/engine/muscles.ts";
+import { minLoad } from "#/engine/plates.ts";
 import {
 	type LiftState,
 	type Prescription,
@@ -34,6 +35,7 @@ import {
 } from "#/engine/records.ts";
 import { isoOf, localDay } from "#/engine/run/days.ts";
 import type { GymSettings, LoadType } from "#/engine/settings.ts";
+import { timedTarget } from "#/engine/timed.ts";
 import {
 	type WarmupInput,
 	type WarmupPlan,
@@ -266,7 +268,49 @@ export type Ghost = {
 	weightKg: number | null;
 	reps: number | null;
 	source?: GhostSource | null;
+	/** Timed exercises: seconds to hold or carry instead of reps. */
+	seconds?: number | null;
 };
+
+/** Logged in seconds (src/engine/timed.ts): holds and carries. */
+export const isTimedIn = (
+	ctx: Pick<Ctx, "exercises">,
+	exerciseId: string,
+): boolean => ctx.exercises.get(exerciseId)?.timed === true;
+
+/**
+ * Sets for a timed exercise: the seconds to hold come from the shortest hold last time
+ * (timedTarget). No load, no reps and no RIR: holds aren't prescribed like lifts.
+ */
+export function timedSets(
+	ctx: Pick<Ctx, "lastPerformance" | "phase">,
+	exerciseId: string,
+	n: number,
+): { sets: Ghost[]; text: string } {
+	const held = lastWorking(ctx, exerciseId).flatMap((x) =>
+		x.seconds != null ? [x.seconds] : [],
+	);
+	const t = timedTarget({ exerciseId, held, phase: ctx.phase });
+	return {
+		sets: Array.from({ length: Math.max(1, n) }, () => ({
+			weightKg: null,
+			reps: null,
+			seconds: t.seconds,
+		})),
+		text: t.text,
+	};
+}
+
+/** An entry made for a timed exercise: no rep range, load or RIR to show or progress. */
+const timedEntry = (entry: EntryRow, text: string): EntryRow => ({
+	...entry,
+	targetRepMin: null,
+	targetRepMax: null,
+	targetRir: null,
+	targetLoadKg: null,
+	progression: "timed",
+	targetReason: text.slice(0, 200),
+});
 
 /** The source of a prescription's loads. */
 export function engineSource(p: Prescription): GhostSource {
@@ -332,7 +376,7 @@ function newEntry(
 	sessionId: string,
 	exerciseId: string,
 	position: number,
-	plan: Partial<RoutineExerciseDto>,
+	plan: Partial<Omit<RoutineExerciseDto, "warmup">>,
 	now: number,
 	prescription?: Prescription,
 ): EntryRow {
@@ -352,6 +396,7 @@ function newEntry(
 		targetLoadKg: plan.targetLoadKg ?? null,
 		progression: prescription?.mode ?? null,
 		targetReason: prescription?.text.slice(0, 200) ?? null,
+		warmup: false,
 		updatedAt: now,
 		deletedAt: null,
 	};
@@ -381,6 +426,9 @@ function newSet(
 		targetWeightKg: ghost.weightKg,
 		targetRir: setType === "warmup" ? null : entry.targetRir,
 		targetSource: ghost.weightKg == null ? null : (ghost.source ?? null),
+		...(ghost.seconds != null
+			? { seconds: null, targetSeconds: ghost.seconds }
+			: {}),
 		updatedAt: now,
 		deletedAt: null,
 	};
@@ -427,19 +475,41 @@ export function startSession(
 	// energy goal (her sessions are light circuits).
 	const warm = ctx.settings.warmups && !ctx.healthGoal;
 	for (const [i, re] of (from.routine?.exercises ?? []).entries()) {
-		const planned = plannedSets(ctx, re.exerciseId, re);
-		const entry = newEntry(
-			session.id,
-			re.exerciseId,
-			i,
+		// The week's phase sets the rest (shorter in the ramp-in), whatever the stored routine
+		// was generated with.
+		const restSeconds = plannedRest(
 			re,
-			ctx.now,
-			planned.prescription,
+			ctx.phase,
+			ctx.settings,
+			ctx.exercises.get(re.exerciseId)?.mechanic,
 		);
+		if (isTimedIn(ctx, re.exerciseId)) {
+			const timed = timedSets(ctx, re.exerciseId, re.sets);
+			const entry = timedEntry(
+				newEntry(session.id, re.exerciseId, i, { ...re, restSeconds }, ctx.now),
+				timed.text,
+			);
+			entries.push(entry);
+			for (const [j, g] of timed.sets.entries())
+				sets.push(newSet(entry, j, g, ctx.now));
+			continue;
+		}
+		const planned = plannedSets(ctx, re.exerciseId, re);
+		const entry: EntryRow = {
+			...newEntry(
+				session.id,
+				re.exerciseId,
+				i,
+				{ ...re, restSeconds },
+				ctx.now,
+				planned.prescription,
+			),
+			warmup: warm && re.warmup,
+		};
 		entries.push(entry);
 		const first = planned.sets[0];
 		const ramp =
-			warm && re.warmup && first?.weightKg != null && first.reps != null
+			entry.warmup && first?.weightKg != null && first.reps != null
 				? warmupFor(
 						ctx,
 						{ entries, sets },
@@ -570,6 +640,31 @@ export function addExercise(
 			? ctx.settings.rest.accessory
 			: ctx.settings.rest.secondary;
 	const last = lastWorking(ctx, exerciseId);
+	if (isTimedIn(ctx, exerciseId)) {
+		const timed = timedSets(ctx, exerciseId, last.length || DEFAULT_PLAN.sets);
+		const entry = timedEntry(
+			newEntry(
+				s.session.id,
+				exerciseId,
+				position,
+				{ ...DEFAULT_PLAN, sets: timed.sets.length, restSeconds },
+				ctx.now,
+			),
+			timed.text,
+		);
+		const sets = timed.sets.map((g, i) => newSet(entry, i, g, ctx.now));
+		return {
+			state: {
+				...s,
+				entries: [...s.entries, entry],
+				sets: [...s.sets, ...sets],
+			},
+			changes: [
+				{ kind: "entry", row: entry },
+				...sets.map((row) => ({ kind: "set" as const, row })),
+			],
+		};
+	}
 	const loadType = loadTypeIn(ctx, exerciseId);
 	// Never logged and loaded in kg: start from an estimate (a Health & energy session keeps
 	// its own plain behaviour).
@@ -619,8 +714,10 @@ export function addSet(s: ActiveSession, entryId: string, now: number): Step {
 	const entry = s.entries.find((e) => e.id === entryId);
 	if (!entry) return { state: s, changes: [] };
 	const existing = setsOf(s, entryId);
-	const last =
+	const lastRow =
 		existing.filter((x) => x.setType !== "warmup").at(-1) ?? existing.at(-1);
+	// As it shows: a set following the one above it is copied with that ghost (ghostOf).
+	const last = lastRow && { ...lastRow, ...ghostOf(entry, existing, lastRow) };
 	const ghost: Ghost = {
 		weightKg: last?.weightKg ?? last?.targetWeightKg ?? entry.targetLoadKg,
 		reps: last?.reps ?? last?.targetReps ?? entry.targetRepMax,
@@ -675,12 +772,33 @@ export function addWarmups(
 		updatedAt: now,
 	}));
 	const others = s.sets.filter((x) => x.sessionExerciseId !== entryId);
-	return {
+	const step = {
 		state: { ...s, sets: [...others, ...created, ...shifted] },
 		changes: [...removed, ...created, ...shifted].map((row) => ({
 			kind: "set" as const,
 			row,
 		})),
+	};
+	// Added from the sheet: they follow the first working weight from now on.
+	return withWarmupFlag(step, entryId, true, now);
+}
+
+/** Set whether an entry's warm-ups follow its first working weight (one entry row if changed). */
+function withWarmupFlag(
+	step: Step,
+	entryId: string,
+	warmup: boolean,
+	now: number,
+): Step {
+	const cur = step.state.entries.find((e) => e.id === entryId);
+	if (!cur || cur.warmup === warmup) return step;
+	const row = { ...cur, warmup, updatedAt: Math.max(now, cur.updatedAt + 1) };
+	return {
+		state: {
+			...step.state,
+			entries: step.state.entries.map((e) => (e.id === entryId ? row : e)),
+		},
+		changes: [...step.changes, { kind: "entry", row }],
 	};
 }
 
@@ -778,6 +896,10 @@ export function hasWarmups(
  * Work an entry's warm-ups out again for its current first working weight, while none of them
  * has been done or typed into. Sets are updated in place where they can be (one row each in
  * the write queue); a longer or shorter ramp adds or deletes sets at the start.
+ *
+ * A lift the plan flags for warm-ups that has none (it started with no working weight, or only
+ * the empty bar, so the ramp was empty) gets its ramp here once a weight is entered, while none
+ * of its sets is done. Never after the lifter deleted its warm-ups by hand (`warmup` false).
  */
 export function refreshWarmups(
 	s: ActiveSession,
@@ -787,10 +909,18 @@ export function refreshWarmups(
 ): Step {
 	const none = { state: s, changes: [] };
 	const entry = s.entries.find((e) => e.id === entryId);
-	if (!entry || entry.progression === "health") return none;
+	if (!entry || entry.progression === "health" || entry.warmup === false)
+		return none;
 	const all = setsOf(s, entryId);
 	const warm = all.filter((x) => x.setType === "warmup");
-	if (warm.length === 0 || !warm.every(untouched)) return none;
+	if (warm.length === 0) {
+		if (
+			entry.warmup !== true ||
+			!ctx.settings.warmups ||
+			all.some((x) => x.completedAt != null)
+		)
+			return none;
+	} else if (!warm.every(untouched)) return none;
 	const first = firstWorkingOf(s, entryId);
 	const weightKg = first?.weightKg ?? first?.targetWeightKg;
 	const reps = first?.reps ?? first?.targetReps;
@@ -862,7 +992,7 @@ export function editSet(
 		!("weightKg" in patch) ||
 		cur.setType === "warmup" ||
 		firstWorkingOf(s, cur.sessionExerciseId)?.id !== setId ||
-		typo(patch.weightKg ?? null, cur.targetWeightKg)
+		warmupSlip(ctx, cur, patch.weightKg ?? null)
 	)
 		return step;
 	const refreshed = refreshWarmups(step.state, ctx, cur.sessionExerciseId, now);
@@ -916,48 +1046,112 @@ export function updateSet(
 	const cur = s.sets.find((x) => x.id === setId);
 	if (!cur) return { state: s, changes: [] };
 	const row = { ...cur, ...patch, updatedAt: Math.max(now, cur.updatedAt + 1) };
-	let state = replaceSet(s, row);
+	const state = replaceSet(s, row);
 	const changes: Change[] = [{ kind: "set", row }];
-	const entry = s.entries.find((e) => e.id === cur.sessionExerciseId);
-	const before = cur.weightKg ?? cur.targetWeightKg;
-	const after = row.weightKg ?? row.targetWeightKg;
-	if (
-		"weightKg" in patch &&
-		entry &&
-		entry.progression !== "health" &&
-		row.setType !== "warmup" &&
-		after !== before &&
-		!typo(row.weightKg, cur.targetWeightKg)
-	) {
-		// Cleared back to its own ghost: the followers take that ghost's label too.
-		const source: GhostSource | null =
-			after == null
-				? null
-				: row.weightKg == null
-					? (parseSourceRaw(row.targetSource) ?? "previous")
-					: "previous";
-		for (const x of setsOf(s, entry.id)) {
-			if (
-				x.position <= cur.position ||
-				x.setType === "warmup" ||
-				x.completedAt != null ||
-				x.weightKg != null ||
-				(x.targetWeightKg != null &&
-					x.targetWeightKg !== before &&
-					x.targetWeightKg !== cur.targetWeightKg)
-			)
-				continue;
-			const next = {
-				...x,
-				targetWeightKg: after,
-				targetSource: source,
-				updatedAt: now,
-			};
-			state = replaceSet(state, next);
-			changes.push({ kind: "set", row: next });
-		}
-	}
+	// A warm-up made into another set type by hand: like deleting it (deleteSet).
+	if (cur.setType === "warmup" && row.setType !== "warmup")
+		return withWarmupFlag(
+			{ state, changes },
+			cur.sessionExerciseId,
+			false,
+			now,
+		);
 	return { state, changes };
+}
+
+/** A ghost weight that was only a starting point: none, or the lightest load (no history). */
+const placeholder = (x: SetRow) =>
+	x.targetWeightKg == null || x.targetSource === "lightest";
+
+/**
+ * The ghost a set shows and is completed with (toggleComplete). A working set that isn't done
+ * and has nothing typed follows the latest working set above it that is done or has a weight
+ * typed, like Hevy or Strong: its weight, and its reps too when every working set of the
+ * exercise was planned for the same reps. A typed weight that looks like a slip or is still
+ * being typed (typo(), unless the ghost was only a placeholder) isn't followed until done.
+ *
+ * Display only: the stored target stays what the plan said. The engine compares done sets with
+ * it (src/engine/progression.ts raisedByHand, exposureSetRir), so a load raised by hand still
+ * reads as raised on every set, a set done at the planned load after a lighter first set doesn't
+ * read as raised, and fewer reps than planned never read as the target met. It also keeps the
+ * write queue to the one set typed into. Warm-ups, drop sets, back-off sets planned at another
+ * load, timed sets and Health & energy entries keep their own ghost.
+ */
+export function ghostOf(
+	entry: Pick<EntryRow, "progression"> | undefined,
+	sets: readonly SetRow[],
+	set: SetRow,
+): Pick<SetRow, "targetWeightKg" | "targetReps" | "targetSource"> {
+	const own = {
+		targetWeightKg: set.targetWeightKg,
+		targetReps: set.targetReps,
+		targetSource: set.targetSource,
+	};
+	const straight = (x: SetRow) =>
+		x.setType !== "warmup" &&
+		x.setType !== "drop" &&
+		x.targetSeconds == null &&
+		x.seconds == null;
+	if (
+		entry?.progression === "health" ||
+		set.completedAt != null ||
+		!straight(set)
+	)
+		return own;
+	const above = sets
+		.filter(
+			(x) =>
+				x.sessionExerciseId === set.sessionExerciseId &&
+				x.position < set.position &&
+				straight(x) &&
+				(x.completedAt != null || x.weightKg != null || x.reps != null),
+		)
+		.sort((a, b) => a.position - b.position)
+		.at(-1);
+	if (!above) return own;
+	const out = { ...own };
+	const settled =
+		above.completedAt != null ||
+		placeholder(above) ||
+		!typo(above.weightKg, above.targetWeightKg);
+	if (
+		set.weightKg == null &&
+		above.weightKg != null &&
+		settled &&
+		// Back-off sets planned at another load keep it.
+		(set.targetWeightKg == null ||
+			above.targetWeightKg == null ||
+			set.targetWeightKg === above.targetWeightKg ||
+			placeholder(above)) &&
+		above.weightKg !== set.targetWeightKg
+	) {
+		out.targetWeightKg = above.weightKg;
+		out.targetSource = "previous";
+	}
+	const sameReps = sets
+		.filter((x) => x.sessionExerciseId === set.sessionExerciseId && straight(x))
+		.every((x) => x.targetReps === set.targetReps);
+	if (set.reps == null && above.reps != null && sameReps)
+		out.targetReps = above.reps;
+	return out;
+}
+
+/**
+ * A typed first working weight the warm-ups shouldn't follow: far from the set's ghost (typo()),
+ * unless that ghost was only a placeholder, none or the lightest load the equipment makes (a
+ * lift with no history and no estimate starts at the empty bar). Then any weight is plausible,
+ * and a number still being typed ("6" on the way to "60") is below the bar, so its ramp is
+ * empty, or is worked out again on the next keystroke.
+ */
+function warmupSlip(
+	ctx: WarmupCtx,
+	cur: SetRow,
+	typed: number | null,
+): boolean {
+	const ghost = cur.targetWeightKg;
+	const loadType = ctx.exercises.get(cur.exerciseId)?.loadType ?? "other";
+	if (ghost == null || ghost <= minLoad(loadType, ctx.settings)) return false;
+	return typo(typed, ghost);
 }
 
 /**
@@ -991,16 +1185,22 @@ export function toggleComplete(
 			completed: false,
 		};
 	}
-	const weightKg = cur.weightKg ?? cur.targetWeightKg;
+	const ghost = ghostOf(
+		s.entries.find((e) => e.id === cur.sessionExerciseId),
+		s.sets,
+		cur,
+	);
+	const weightKg = cur.weightKg ?? ghost.targetWeightKg;
 	// Holds and carries are timed: seconds instead of reps.
 	const timed = cur.targetSeconds != null || cur.seconds != null;
-	const reps = timed ? cur.reps : (cur.reps ?? cur.targetReps);
+	const reps = timed ? cur.reps : (cur.reps ?? ghost.targetReps);
 	const seconds = timed ? (cur.seconds ?? cur.targetSeconds ?? null) : null;
 	if (reps == null && seconds == null)
 		return { state: s, changes: [], completed: false };
 	const row = {
 		...cur,
-		weightKg: weightKg ?? 0,
+		// Timed sets keep no load unless one was planned or typed (a loaded carry).
+		weightKg: weightKg ?? (timed ? null : 0),
 		reps: reps ?? null,
 		...(timed ? { seconds } : {}),
 		completedAt: now,
@@ -1013,10 +1213,11 @@ export function toggleComplete(
 	};
 }
 
+/** Delete a set. Deleting a warm-up by hand stops the entry's warm-ups being managed for it. */
 export function deleteSet(s: ActiveSession, setId: string, now: number): Step {
 	const cur = s.sets.find((x) => x.id === setId);
 	if (!cur) return { state: s, changes: [] };
-	return {
+	const step: Step = {
 		state: { ...s, sets: s.sets.filter((x) => x.id !== setId) },
 		changes: [
 			{
@@ -1029,6 +1230,9 @@ export function deleteSet(s: ActiveSession, setId: string, now: number): Step {
 			},
 		],
 	};
+	return cur.setType === "warmup"
+		? withWarmupFlag(step, cur.sessionExerciseId, false, now)
+		: step;
 }
 
 /**
@@ -1071,7 +1275,10 @@ export const showsEffortScale = (
 export const canQuickRate = (
 	entry: Pick<EntryRow, "progression">,
 	user: EffortUser,
-) => !user.healthGoal && entry.progression !== "health";
+) =>
+	!user.healthGoal &&
+	entry.progression !== "health" &&
+	entry.progression !== "timed";
 
 /** Done working sets of an entry with no effort rating yet (warm-ups never count). */
 export function unratedDone(s: ActiveSession, entryId: string): SetRow[] {
@@ -1163,21 +1370,28 @@ export function swapExercise(
 		targetRir: old.targetRir,
 		targetLoadKg: null,
 	};
-	const planned = plannedSets(ctx, exerciseId, plan);
-	const entry: EntryRow = {
+	// A hold swapped in (a plank for a cable crunch) is timed, whatever the old entry planned.
+	const timed = isTimedIn(ctx, exerciseId)
+		? timedSets(ctx, exerciseId, plan.sets)
+		: null;
+	const planned = timed ? null : plannedSets(ctx, exerciseId, plan);
+	const base: EntryRow = {
 		...newEntry(
 			s.session.id,
 			exerciseId,
 			old.position + 1,
 			old,
 			now,
-			planned.prescription,
+			planned?.prescription,
 		),
 		supersetGroup: old.supersetGroup,
 		replacedExerciseId: old.exerciseId,
 		targetLoadKg: null,
 	};
-	const created = planned.sets.map((g, i) => newSet(entry, i, g, now));
+	const entry = timed ? timedEntry(base, timed.text) : base;
+	const created = (timed?.sets ?? planned?.sets ?? []).map((g, i) =>
+		newSet(entry, i, g, now),
+	);
 	const removedSets = oldSets
 		.filter((x) => x.completedAt == null)
 		.map((x) => ({ ...x, deletedAt: now, updatedAt: now }));
@@ -1394,12 +1608,13 @@ export function foldSession(boot: Bootstrap, s: ActiveSession): Bootstrap {
 		lastPerformance[exerciseId] = {
 			sessionId: s.session.id,
 			startedAt: s.session.startedAt,
-			sets: sets.map(({ setType, weightKg, reps, rpe, rir }) => ({
+			sets: sets.map(({ setType, weightKg, reps, rpe, rir, seconds }) => ({
 				setType,
 				weightKg,
 				reps,
 				rpe,
 				rir,
+				...(seconds != null ? { seconds } : {}),
 			})),
 		};
 		const best = sets
@@ -1495,7 +1710,10 @@ export function setModeOf(
 	exercise: ExerciseSummary | undefined,
 	health: boolean,
 ): SetMode {
-	if (sets.some((s) => s.targetSeconds != null || s.seconds != null))
+	if (
+		exercise?.timed ||
+		sets.some((s) => s.targetSeconds != null || s.seconds != null)
+	)
 		return "time";
 	if (exercise?.loadType === "band" || sets.some((s) => s.band != null))
 		return "band";

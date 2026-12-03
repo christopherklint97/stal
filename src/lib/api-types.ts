@@ -49,6 +49,8 @@ export type ExerciseSummary = {
 	equipment: string | null;
 	loadType: LoadType;
 	mechanic: string | null;
+	/** Logged in seconds: a hold or a carry (src/engine/timed.ts). */
+	timed?: boolean;
 	primary: string[];
 	secondary: string[];
 	custom: boolean;
@@ -152,6 +154,8 @@ export type LastPerformance = {
 		reps: number | null;
 		rpe: number | null;
 		rir: number | null;
+		/** Held or carried, for timed exercises (optional in older cached bootstraps). */
+		seconds?: number | null;
 	}[];
 };
 

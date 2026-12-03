@@ -8,7 +8,11 @@
 
 import { e1rm, pctFor, rirOf } from "./e1rm.ts";
 import { roundLoad } from "./plates.ts";
-import type { GymSettings, LoadType } from "./settings.ts";
+import {
+	DEFAULT_SETTINGS,
+	type GymSettings,
+	type LoadType,
+} from "./settings.ts";
 import { num, sessionTitle, tr } from "./text.ts";
 
 export type MainLift = "squat" | "bench" | "deadlift" | "ohp";
@@ -578,11 +582,75 @@ export function clampDays(days: number): 3 | 4 | 5 | 6 {
 	return (d <= 3 ? 3 : d >= 6 ? 6 : d) as 3 | 4 | 5 | 6;
 }
 
-function restFor(slot: Slot, settings: GymSettings): number {
-	// 02 §1.4: heavy compounds 3–5 min, other compounds 2–3 min, isolation 1–2 min.
-	if (slot.role === "main") return settings.rest.main;
-	if (slot.role === "secondary") return settings.rest.secondary;
-	return slot.isolation ? settings.rest.accessory : 120;
+/** Accessories that aren't isolation moves rest like other compounds (02 §1.4: 2–3 min). */
+export const ACCESSORY_COMPOUND_REST = 120;
+
+// Ramp-in rests, seconds (design choice). The ramp-in is about half the volume at RPE 6–7
+// (3–4 RIR), so sets end further from failure and recovery between them is quicker; about 2 min
+// is enough for compounds at that effort. 02 §1.4's longer rests (3–5 min heavy compounds,
+// 2–3 min other compounds, 1–2 min isolation) are for heavier, harder sets and apply again from
+// the build on. Never longer than the lifter's own rest for that role.
+export const RAMP_REST = {
+	main: 120,
+	secondary: 90,
+	accessory: 90,
+	isolation: 60,
+} as const;
+
+type RestKind = keyof typeof RAMP_REST;
+
+const restKind = (role: Role, isolation: boolean): RestKind =>
+	role === "accessory" ? (isolation ? "isolation" : "accessory") : role;
+
+/** Rest outside the ramp-in: the lifter's settings by role (02 §1.4). */
+function normalRest(kind: RestKind, settings: GymSettings): number {
+	if (kind === "main") return settings.rest.main;
+	if (kind === "secondary") return settings.rest.secondary;
+	return kind === "isolation"
+		? settings.rest.accessory
+		: ACCESSORY_COMPOUND_REST;
+}
+
+/** Rest for a planned exercise in a week of this phase: shorter in the ramp-in, else normal. */
+export function restFor(
+	role: Role,
+	isolation: boolean,
+	phase: Phase,
+	settings: GymSettings,
+): number {
+	const kind = restKind(role, isolation);
+	const normal = normalRest(kind, settings);
+	return phase === "ramp_in" ? Math.min(RAMP_REST[kind], normal) : normal;
+}
+
+/** Whether the programme plans an exercise as an isolation move, by exercise id. */
+const SLOT_ISOLATION = new Map<string, boolean>(
+	Object.values(S).map((s: Slot) => [s.ex, Boolean(s.isolation)]),
+);
+
+/**
+ * The rest a stored programme item gets in its week's phase. Routines are stored per week with
+ * the rest they were generated with, and a programme generated before ramp-in rests existed
+ * still holds the normal rests in its ramp-in weeks. So in a ramp-in week a stored rest equal to
+ * the normal one for its role (by the current settings or the defaults) becomes the ramp-in
+ * rest; any other value was set by hand and stays. Other phases keep what is stored.
+ */
+export function plannedRest(
+	item: { exerciseId: string; role: Role; restSeconds: number },
+	phase: Phase | null,
+	settings: GymSettings,
+	mechanic?: string | null,
+): number {
+	if (phase !== "ramp_in") return item.restSeconds;
+	const isolation =
+		SLOT_ISOLATION.get(item.exerciseId) ?? mechanic === "isolation";
+	const kind = restKind(item.role, isolation);
+	const stock =
+		item.restSeconds === normalRest(kind, settings) ||
+		item.restSeconds === normalRest(kind, DEFAULT_SETTINGS);
+	return stock
+		? restFor(item.role, isolation, phase, settings)
+		: item.restSeconds;
 }
 
 function rirFor(
@@ -735,7 +803,12 @@ export function buildWeek(
 						repMin: slot.reps[0],
 						repMax: slot.reps[1],
 						targetRir: rir,
-						restSeconds: restFor(slot, settings),
+						restSeconds: restFor(
+							slot.role,
+							Boolean(slot.isolation),
+							spec.phase,
+							settings,
+						),
 						warmup: settings.warmups && slot.role !== "accessory",
 						supersetGroup: slot.superset ?? null,
 						group: slot.group,
@@ -824,8 +897,8 @@ export function generateComeback(
 			sv: "Set räknas per muskel: direkta set 1, set för synergister ½ (delräkning, 02 §1.2).",
 		}),
 		tr({
-			en: "Rest: 3 min on main lifts, 2½ min on other compounds, 1½ min on isolation (02 §1.4).",
-			sv: "Vila: 3 min på huvudlyften, 2½ min på övriga basövningar, 1½ min på isolering (02 §1.4).",
+			en: `Rest: 3 min on main lifts, 2½ min on other compounds, 1½ min on isolation (02 §1.4). Weeks 1–${ramp}: shorter, 2 min, 1½ min and 1 min, since sets stop 3–4 reps short of failure (design choice).`,
+			sv: `Vila: 3 min på huvudlyften, 2½ min på övriga basövningar, 1½ min på isolering (02 §1.4). Vecka 1–${ramp}: kortare, 2 min, 1½ min och 1 min, eftersom seten slutar med 3–4 reps kvar (designval).`,
 		}),
 		Object.keys(startE1rm).length > 0
 			? tr({

@@ -60,6 +60,7 @@ export function liftStates(
 			setType: setLogs.setType,
 			weightKg: setLogs.weightKg,
 			reps: setLogs.reps,
+			seconds: setLogs.seconds,
 			rpe: setLogs.rpe,
 			rir: setLogs.rir,
 			targetReps: setLogs.targetReps,
