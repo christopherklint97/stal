@@ -42,6 +42,7 @@ export function EntryCard({
 	health,
 	plainEffort = false,
 	onRate,
+	generalWarmup = false,
 }: {
 	entry: EntryRow;
 	exercise: ExerciseSummary | undefined;
@@ -61,6 +62,8 @@ export function EntryCard({
 	plainEffort?: boolean;
 	/** Rate the exercise in one tap once its sets are done (strength only: canQuickRate). */
 	onRate?: (rir: number, last: number | null) => void;
+	/** First exercise with warm-ups, nothing done yet: the general warm-up line. */
+	generalWarmup?: boolean;
 }) {
 	const t = useT();
 	const mode = setModeOf(sets, exercise, health != null);
@@ -123,6 +126,11 @@ export function EntryCard({
 						</p>
 					)}
 					{entry.notes && <p className="mt-1 text-sm">{entry.notes}</p>}
+					{generalWarmup && (
+						<p className="mt-1 text-muted-foreground text-xs">
+							{t.plates.generalWarmup}
+						</p>
+					)}
 				</div>
 				<button
 					type="button"

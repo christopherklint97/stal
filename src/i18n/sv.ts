@@ -272,6 +272,7 @@ export const sv: Messages = {
 		short: "{kg} kg saknas med dina skivor",
 		addWarmups: "{n|Lägg till 1 uppvärmningsset|Lägg till # uppvärmningsset}",
 		noWarmups: "Inga uppvärmningsset behövs på den här vikten.",
+		warmupsAdded: "De här uppvärmningsseten finns redan i passet.",
 	},
 	programme: {
 		title: "Program",

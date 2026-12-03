@@ -44,8 +44,10 @@ import {
 	canQuickRate,
 	deleteSet,
 	discardSession,
+	editSet,
 	effortUserOf,
 	finishSession,
+	generalWarmupEntry,
 	prsFor,
 	rateEntry,
 	removeExercise,
@@ -140,6 +142,7 @@ function WorkoutPage() {
 	const selectedSet = active.sets.find((s) => s.id === setMenu) ?? null;
 	const selectedEntry = active.entries.find((e) => e.id === entryMenu) ?? null;
 	const warmupEntry = active.entries.find((e) => e.id === warmupFor) ?? null;
+	const generalWarmup = generalWarmupEntry(active);
 	const profile = boot.health?.profile;
 	const plain = !profile?.detailed;
 	const effortUser = effortUserOf(boot);
@@ -241,8 +244,21 @@ function WorkoutPage() {
 						last={boot.lastPerformance[entry.exerciseId]}
 						supersetNext={supersetNext(entry.id)}
 						onSetChange={(setId, patch) =>
-							apply((s) => updateSet(s, setId, patch, Date.now()))
+							apply((s) =>
+								editSet(
+									s,
+									{
+										settings: boot.settings,
+										exercises,
+										recentE1rms: boot.recentE1rms,
+									},
+									setId,
+									patch,
+									Date.now(),
+								),
+							)
 						}
+						generalWarmup={entry.id === generalWarmup}
 						onToggle={complete}
 						onSetMenu={setSetMenu}
 						onAddSet={() => apply((s) => addSet(s, entry.id, Date.now()))}

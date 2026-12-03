@@ -1,13 +1,12 @@
 import { Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { LOWER_BODY } from "#/engine/muscles.ts";
 import { loadStep, plateBreakdown } from "#/engine/plates.ts";
 import type { GymSettings } from "#/engine/settings.ts";
 import { warmupPlan } from "#/engine/warmup.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import type { ActiveSession, ExerciseSummary } from "#/lib/api-types.ts";
 import type { EntryRow } from "#/lib/sync-ops.ts";
-import { setsOf } from "#/lib/workout.ts";
+import { hasWarmups, setsOf, warmupInputOf } from "#/lib/workout.ts";
 import { Button, Sheet, Stepper } from "../ui.tsx";
 
 /** One side of the bar: plates heaviest first, drawn to scale-ish so they read at a glance. */
@@ -75,45 +74,16 @@ export function WarmupSheet({
 
 	const loadType = exercise?.loadType ?? "other";
 	const plan = useMemo(() => {
-		if (!entry || !exercise) return null;
-		const ordered = [...session.entries].sort(
-			(a, b) => a.position - b.position,
+		if (!entry) return null;
+		const input = warmupInputOf(
+			exercises,
+			session,
+			entry,
+			{ weightKg: target, reps },
+			e1rmKg,
 		);
-		const earlier = ordered.filter((e) => e.position < entry.position);
-		return warmupPlan(
-			{
-				workingKg: target,
-				workingReps: reps,
-				loadType,
-				mechanic:
-					exercise.mechanic === "isolation"
-						? "isolation"
-						: exercise.mechanic === "compound"
-							? "compound"
-							: null,
-				lowerBody: exercise.primary.some((m) => LOWER_BODY.has(m)),
-				firstOfSession: earlier.length === 0,
-				// 02 §1.5 rule 5: a muscle already worked today needs at most one ramp set.
-				firstForMuscle: !earlier.some((e) =>
-					exercises
-						.get(e.exerciseId)
-						?.primary.some((m) => exercise.primary.includes(m)),
-				),
-				e1rmKg,
-			},
-			settings,
-		);
-	}, [
-		entry,
-		exercise,
-		exercises,
-		session.entries,
-		target,
-		reps,
-		loadType,
-		e1rmKg,
-		settings,
-	]);
+		return input ? warmupPlan(input, settings) : null;
+	}, [entry, exercises, session, target, reps, e1rmKg, settings]);
 
 	if (!entry || !exercise || !plan) return null;
 	const barbell = loadType === "barbell";
@@ -185,7 +155,11 @@ export function WarmupSheet({
 						{format(t.plates.perSideNote, { bar: fmt.kg(settings.barKg) })}
 					</p>
 				)}
-				{plan.sets.length > 0 ? (
+				{plan.sets.length > 0 && hasWarmups(session, entry.id, plan.sets) ? (
+					<p className="text-center text-muted-foreground text-sm">
+						{t.plates.warmupsAdded}
+					</p>
+				) : plan.sets.length > 0 ? (
 					<Button
 						variant="primary"
 						size="lg"

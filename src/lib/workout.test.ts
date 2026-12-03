@@ -58,7 +58,8 @@ const ctx = (over: Partial<Ctx> = {}): Ctx => ({
 	readiness: null,
 	now: tick(),
 	tz: "UTC",
-	settings: DEFAULT_SETTINGS,
+	// The plan's own warm-ups are switched off here and tested on their own ("auto warm-ups").
+	settings: { ...DEFAULT_SETTINGS, warmups: false },
 	exercises: new Map(
 		[
 			ex("Bench", "barbell"),
