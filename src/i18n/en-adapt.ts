@@ -22,6 +22,7 @@ export const adapt = {
 		checks: "Checks after that workout",
 		week: "Programme: week {week} of {weeks} · {phase}",
 		ramp: "Comeback ramp-in, week {week} of {of}: loads are held back on purpose.",
+		rampRest: "Ramp-in: shorter rests (2 min / 90 s / 60 s).",
 		reactiveDeload: "This week is a deload: the signals agreed.",
 		deloadNo: "Deload: not needed ({n} of {of} signals agree; it takes 2).",
 		deloadYes:

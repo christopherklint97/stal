@@ -105,7 +105,10 @@ export function e1rmOfSet(set: {
 	reps?: number | null;
 	rpe?: number | null;
 	rir?: number | null;
+	/** Held or carried for time (src/engine/timed.ts): never an e1RM. */
+	seconds?: number | null;
 }): number | null {
+	if (set.seconds != null) return null;
 	return e1rm(set.weightKg, set.reps, rirOf(set));
 }
 

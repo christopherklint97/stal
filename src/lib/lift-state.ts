@@ -29,7 +29,7 @@ type SetLike = Pick<
 	| "targetReps"
 	| "targetWeightKg"
 	| "completedAt"
->;
+> & { seconds?: number | null };
 
 const MODES: readonly string[] = [
 	"ramp",
@@ -46,7 +46,8 @@ export function exposureOf(
 	startedAt: number,
 	sets: readonly SetLike[],
 ): Exposure | null {
-	const done = sets.filter((s) => s.completedAt != null);
+	// Timed sets (holds, carries) aren't lifting: no exposure for the strength progression.
+	const done = sets.filter((s) => s.completedAt != null && s.seconds == null);
 	if (done.length === 0) return null;
 	return {
 		sessionId: entry.sessionId,

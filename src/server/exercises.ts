@@ -13,6 +13,7 @@ import {
 } from "#/db/schema/index.ts";
 import { MUSCLES } from "#/engine/muscles.ts";
 import { kgLoadType, type LoadType } from "#/engine/settings.ts";
+import { isTimed } from "#/engine/timed.ts";
 import { currentLocale } from "#/i18n/locale.ts";
 import type { ExerciseDetail, ExerciseSummary } from "#/lib/api-types.ts";
 import type { SetType } from "#/lib/sync-ops.ts";
@@ -95,6 +96,7 @@ export function listExercises(ids?: string[]): ExerciseSummary[] {
 					? (e.loadType as LoadType)
 					: kgLoadType(e.loadType as LoadType, e.equipment),
 			mechanic: e.mechanic,
+			timed: isTimed(e),
 			primary: muscles.get(e.id)?.primary ?? [],
 			secondary: muscles.get(e.id)?.secondary ?? [],
 			custom: e.source === "custom",

@@ -7,6 +7,7 @@ import { eq, gte, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db/index.ts";
 import {
+	exercises,
 	mesocycles,
 	programmes,
 	routineExercises,
@@ -30,6 +31,7 @@ import {
 	MAIN_LIFT_EXERCISE,
 	MAIN_LIFTS,
 	type PlannedWeek,
+	plannedRest,
 	type WeekSpec,
 } from "#/engine/comeback.ts";
 import type { SignalCode } from "#/engine/fatigue.ts";
@@ -44,6 +46,7 @@ import type { GroupSignals, VolumeChange } from "#/engine/volume.ts";
 import type {
 	ProgrammeDto,
 	ProgrammeWeekMeta,
+	RoutineDto,
 	WeekProgress,
 } from "#/lib/api-types.ts";
 import { mineAnd, owned, uid } from "./context.ts";
@@ -417,11 +420,50 @@ function nominalDay(week: number, day: number, days: number): number {
 	return (week - 1) * 7 + Math.floor(((day - 1) * 7) / days);
 }
 
+/**
+ * Programme routines with each item's rest for its week's phase (src/engine/comeback.ts
+ * plannedRest), so Today and the programme page show what a workout started from them will use.
+ */
+function withPhaseRests(
+	routines: RoutineDto[],
+	weeks: readonly ProgrammeWeekMeta[],
+): RoutineDto[] {
+	const phase = new Map(weeks.map((w) => [w.week, w.phase]));
+	const ramp = routines.filter((r) => phase.get(r.week ?? 0) === "ramp_in");
+	if (ramp.length === 0) return routines;
+	const ids = [
+		...new Set(ramp.flatMap((r) => r.exercises.map((e) => e.exerciseId))),
+	];
+	const mechanic = new Map(
+		db
+			.select({ id: exercises.id, mechanic: exercises.mechanic })
+			.from(exercises)
+			.where(inArray(exercises.id, ids))
+			.all()
+			.map((e) => [e.id, e.mechanic]),
+	);
+	const settings = getSettings();
+	return routines.map((r) => {
+		const ph = phase.get(r.week ?? 0) ?? null;
+		if (ph !== "ramp_in") return r;
+		return {
+			...r,
+			exercises: r.exercises.map((e) => ({
+				...e,
+				restSeconds: plannedRest(e, ph, settings, mechanic.get(e.exerciseId)),
+			})),
+		};
+	});
+}
+
 export function activeProgramme(now = Date.now()): ProgrammeDto | null {
 	const p = activeRow();
 	if (!p) return null;
 	const config = p.config as Config;
-	const planned = loadRoutines({ programmeId: p.id });
+	const planned = withPhaseRests(
+		loadRoutines({ programmeId: p.id }),
+		config.weeks,
+	);
 	const done = new Map<string, { id: string; startedAt: number; tz: string }>();
 	if (planned.length > 0)
 		for (const s of db

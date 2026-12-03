@@ -10,7 +10,7 @@ import {
 	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { exercises } from "./catalogue.ts";
-import { createdAt, json, ms } from "./helpers.ts";
+import { bool, createdAt, json, ms } from "./helpers.ts";
 import { programmes, routines } from "./planning.ts";
 import { userId } from "./users.ts";
 
@@ -92,6 +92,12 @@ export const sessionExercises = sqliteTable(
 		slot: text("slot"),
 		/** Health & energy effort chip: easy | good | hard | couldnt_finish (one per exercise). */
 		effort: text("effort"),
+		/**
+		 * Warm-ups follow the first working weight (src/lib/workout.ts refreshWarmups): set when
+		 * the plan flags the lift or warm-ups are added from the sheet, cleared when a warm-up set
+		 * is deleted by hand. Null on rows from before it existed.
+		 */
+		warmup: bool("warmup"),
 		updatedAt: ms("updated_at").notNull(),
 		deletedAt: ms("deleted_at"),
 	},

@@ -10,6 +10,9 @@ import {
 	distribute,
 	generateComeback,
 	MAJOR_GROUPS,
+	plannedRest,
+	RAMP_REST,
+	restFor,
 	sessionGroupSets,
 	TEMPLATES,
 	weeklyGroupSets,
@@ -159,6 +162,84 @@ describe("generateComeback", () => {
 		const iso = s.exercises.find((e) => e.isolation);
 		expect(iso?.restSeconds).toBe(90);
 		expect(iso?.warmup).toBe(false);
+	});
+
+	test("ramp-in weeks rest shorter: 2 min, 1½ min, 1 min for isolation", () => {
+		const plan = gen();
+		const rests = (w: number) =>
+			plan.weeks[w].sessions.flatMap((s) =>
+				s.exercises.map((e) => [e.role, Boolean(e.isolation), e.restSeconds]),
+			);
+		for (const w of [0, 1, 2]) {
+			expect(plan.weeks[w].phase).toBe("ramp_in");
+			for (const [role, iso, rest] of rests(w))
+				expect(rest).toBe(
+					role === "main" ? 120 : role === "secondary" ? 90 : iso ? 60 : 90,
+				);
+		}
+		// Build and deload weeks keep the normal rests.
+		const later = plan.weeks.filter((w) => w.phase !== "ramp_in");
+		expect(later.length).toBeGreaterThan(0);
+		for (const w of later)
+			for (const e of w.sessions.flatMap((s) => s.exercises))
+				expect(e.restSeconds).toBe(
+					e.role === "main"
+						? 180
+						: e.role === "secondary"
+							? 150
+							: e.isolation
+								? 90
+								: 120,
+				);
+	});
+
+	test("ramp-in rests never exceed the lifter's own rest for the role", () => {
+		const short = {
+			...DEFAULT_SETTINGS,
+			rest: { main: 100, secondary: 75, accessory: 45 },
+		};
+		expect(restFor("main", false, "ramp_in", short)).toBe(100);
+		expect(restFor("secondary", false, "ramp_in", short)).toBe(75);
+		expect(restFor("accessory", true, "ramp_in", short)).toBe(45);
+		expect(restFor("accessory", false, "ramp_in", short)).toBe(
+			RAMP_REST.accessory,
+		);
+		expect(restFor("main", false, "build", short)).toBe(100);
+		expect(restFor("main", false, "deload", DEFAULT_SETTINGS)).toBe(180);
+	});
+
+	test("a stored programme gets ramp-in rests in its ramp-in weeks; edits by hand stay", () => {
+		const item = (
+			exerciseId: string,
+			role: "main" | "secondary" | "accessory",
+			restSeconds: number,
+		) => ({
+			exerciseId,
+			role,
+			restSeconds,
+		});
+		const r = (i: ReturnType<typeof item>, mechanic?: string) =>
+			plannedRest(i, "ramp_in", DEFAULT_SETTINGS, mechanic);
+		// The normal rests a programme generated before this change holds.
+		expect(r(item("Barbell_Squat", "main", 180))).toBe(120);
+		expect(r(item("Barbell_Deadlift", "secondary", 150))).toBe(90);
+		expect(r(item("Leg_Extensions", "accessory", 90), "isolation")).toBe(60);
+		expect(r(item("Dumbbell_Lunges", "accessory", 120), "compound")).toBe(90);
+		// Set by hand: kept.
+		expect(r(item("Barbell_Squat", "main", 240))).toBe(240);
+		expect(r(item("Barbell_Squat", "main", 150))).toBe(150);
+		// Already ramp-in rests: unchanged (idempotent).
+		expect(r(item("Barbell_Squat", "main", 120))).toBe(120);
+		expect(r(item("Leg_Extensions", "accessory", 60), "isolation")).toBe(60);
+		// Build and deload weeks, and routines outside a programme, keep what is stored.
+		for (const phase of ["build", "deload", null] as const)
+			expect(
+				plannedRest(
+					item("Barbell_Squat", "main", 180),
+					phase,
+					DEFAULT_SETTINGS,
+				),
+			).toBe(180);
 	});
 
 	test("starting loads: recent best, reduced for the layoff, at the week's RIR", () => {
