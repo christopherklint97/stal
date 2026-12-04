@@ -13,7 +13,7 @@ import {
 } from "#/db/schema/index.ts";
 import { MUSCLES } from "#/engine/muscles.ts";
 import { kgLoadType, type LoadType } from "#/engine/settings.ts";
-import { isTimed } from "#/engine/timed.ts";
+import { isTimed, isTimedSet } from "#/engine/timed.ts";
 import { currentLocale } from "#/i18n/locale.ts";
 import type { ExerciseDetail, ExerciseSummary } from "#/lib/api-types.ts";
 import type { SetType } from "#/lib/sync-ops.ts";
@@ -222,6 +222,8 @@ export function exerciseDetail(id: string): ExerciseDetail {
 			reps: setLogs.reps,
 			rpe: setLogs.rpe,
 			rir: setLogs.rir,
+			seconds: setLogs.seconds,
+			targetSeconds: setLogs.targetSeconds,
 			e1rmKg: setLogs.e1rmKg,
 			completedAt: setLogs.completedAt,
 		})
@@ -259,19 +261,26 @@ export function exerciseDetail(id: string): ExerciseDetail {
 				bestE1rm: null,
 				topKg: null,
 				volumeKg: 0,
+				bestSeconds: null,
 				sets: [],
 			};
 			bySession.set(r.sessionId, s);
 		}
+		// Holds and carries: seconds only, no effort, kg, e1RM or volume.
+		const timed = isTimedSet(r, summary);
 		s.sets.push({
 			setType: r.setType as SetType,
-			weightKg: r.weightKg,
-			reps: r.reps,
-			rpe: r.rpe,
-			rir: r.rir,
-			e1rmKg: r.e1rmKg,
+			weightKg: timed ? null : r.weightKg,
+			reps: timed ? null : r.reps,
+			rpe: timed ? null : r.rpe,
+			rir: timed ? null : r.rir,
+			e1rmKg: timed ? null : r.e1rmKg,
+			seconds: r.seconds,
 		});
-		if (r.setType !== "warmup") {
+		if (r.setType !== "warmup" && timed) {
+			if (r.seconds != null && r.seconds > 0)
+				s.bestSeconds = Math.max(s.bestSeconds ?? 0, r.seconds);
+		} else if (r.setType !== "warmup") {
 			if (r.e1rmKg != null) s.bestE1rm = Math.max(s.bestE1rm ?? 0, r.e1rmKg);
 			if (r.weightKg != null) s.topKg = Math.max(s.topKg ?? 0, r.weightKg);
 			s.volumeKg += (r.weightKg ?? 0) * (r.reps ?? 0);

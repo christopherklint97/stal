@@ -12,6 +12,7 @@ import {
 	EmptyState,
 	PageHeader,
 } from "#/components/ui.tsx";
+import { formatSeconds } from "#/engine/timed.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import { api } from "#/lib/api.ts";
 import type { HistorySession } from "#/lib/api-types.ts";
@@ -100,9 +101,11 @@ function HistoryPage() {
 									<span className="min-w-0 truncate">
 										{e.sets} × {e.name}
 									</span>
-									{e.top && (
+									{(e.bestSeconds != null || e.top) && (
 										<span className="tabular shrink-0 text-muted-foreground">
-											{e.top}
+											{e.bestSeconds != null
+												? formatSeconds(e.bestSeconds)
+												: e.top}
 										</span>
 									)}
 								</li>

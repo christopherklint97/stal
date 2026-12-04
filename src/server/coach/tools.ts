@@ -11,10 +11,22 @@ import { MAIN_LIFT_EXERCISE } from "#/engine/comeback.ts";
 import { SIGNAL_TEXT } from "#/engine/fatigue.ts";
 import { e1rmPoints, type LiftState } from "#/engine/progression.ts";
 import { readinessLevel, readinessScore } from "#/engine/readiness.ts";
+import {
+	formatSeconds,
+	heldOf,
+	isTimedSet,
+	timedPlanText,
+	tonnageOf,
+} from "#/engine/timed.ts";
 import { liftTrend, plateauCheck, projectE1rm } from "#/engine/trend.ts";
 import type { DraftPayload } from "#/engine/validate.ts";
-import type { EngineDto, HealthDto, ProgrammeDto } from "#/lib/api-types.ts";
-import { ctxFor, prescriptionFor } from "#/lib/workout.ts";
+import type {
+	EngineDto,
+	HealthDto,
+	ProgrammeDto,
+	RoutineExerciseDto,
+} from "#/lib/api-types.ts";
+import { ctxFor, prescriptionFor, timedSets } from "#/lib/workout.ts";
 import { mineAnd } from "../context.ts";
 import { createDraft, draftPayload, validateCtx } from "../drafts.ts";
 import {
@@ -27,6 +39,7 @@ import {
 import { listExercises } from "../exercises.ts";
 import { goalOf } from "../goal.ts";
 import { healthToday } from "../health.ts";
+import { performanceSummary } from "../history.ts";
 import { activeConfig, activeProgramme } from "../programme.ts";
 import { countedSets } from "../records.ts";
 import { getSettings } from "../settings.ts";
@@ -192,28 +205,82 @@ function history(args: { weeks?: number }, { data }: ToolCtx) {
 				(id) => titles.get(id) ?? "Session",
 			),
 			workingSets: inWeek.length,
+			// Holds and carries add sets, never kg.
 			tonnageKg: Math.round(
-				inWeek.reduce((n, r) => n + (r.weightKg ?? 0) * (r.reps ?? 0), 0),
+				tonnageOf(inWeek, (r) => data.infos.get(r.exerciseId)),
 			),
-			exercises: [...byEx].map(([id, xs]) => {
-				const top = xs.reduce(
-					(m, r) => ((r.weightKg ?? 0) > (m.weightKg ?? 0) ? r : m),
-					xs[0],
-				);
-				const best = Math.max(0, ...xs.map((r) => r.e1rmKg ?? 0));
-				return {
-					exercise: data.name(id),
-					sets: xs.length,
-					topSet:
-						top.weightKg != null
-							? `${top.weightKg} kg × ${top.reps}${top.rpe != null ? ` @RPE ${top.rpe}` : top.rir != null ? ` @RIR ${top.rir}` : ""}`
-							: `${top.reps} reps`,
-					bestE1rmKg: best > 0 ? r1(best) : null,
-				};
-			}),
+			exercises: [...byEx].map(([id, xs]) =>
+				weekExerciseSummary(
+					data.name(id),
+					xs,
+					xs.some((r) => isTimedSet(r, data.infos.get(id))),
+				),
+			),
 		});
 	}
 	return { weeks: out };
+}
+
+type CoachSet = {
+	weightKg: number | null;
+	reps: number | null;
+	rpe: number | null;
+	rir: number | null;
+	seconds?: number | null;
+	e1rmKg: number | null;
+};
+
+/**
+ * One exercise's working sets in a week, for the coach. Lifts: the heaviest set as
+ * "80 kg × 8 @RIR 2" and the best e1RM. Holds and carries (`timed`): sets and hold times in
+ * seconds, never kg × reps, RIR or e1RM (a stored RIR on a hold is ignored).
+ */
+export function weekExerciseSummary(
+	exercise: string,
+	xs: readonly CoachSet[],
+	timed: boolean,
+) {
+	if (timed) {
+		const held = heldOf(xs.map((x) => ({ ...x, setType: "working" })));
+		return {
+			exercise,
+			sets: xs.length,
+			timed: true,
+			holds: held.map(formatSeconds),
+			longestHold: held.length ? formatSeconds(Math.max(...held)) : null,
+		};
+	}
+	const top = xs.reduce(
+		(m, r) => ((r.weightKg ?? 0) > (m.weightKg ?? 0) ? r : m),
+		xs[0],
+	);
+	const best = Math.max(0, ...xs.map((r) => r.e1rmKg ?? 0));
+	return {
+		exercise,
+		sets: xs.length,
+		topSet:
+			top.weightKg != null
+				? `${top.weightKg} kg × ${top.reps}${top.rpe != null ? ` @RPE ${top.rpe}` : top.rir != null ? ` @RIR ${top.rir}` : ""}`
+				: `${top.reps} reps`,
+		bestE1rmKg: best > 0 ? r1(best) : null,
+	};
+}
+
+/**
+ * A programme item for the coach: "Bench Press [id] 3×6–8 @RIR 2", or for a hold or carry
+ * (`seconds`, its target per set) "Plank [Plank] 3×30 s (timed hold: seconds, no reps or RIR)".
+ */
+export function planItemText(
+	name: string,
+	e: Pick<
+		RoutineExerciseDto,
+		"exerciseId" | "sets" | "repMin" | "repMax" | "targetRir" | "targetLoadKg"
+	>,
+	seconds: number | null,
+): string {
+	if (seconds != null)
+		return `${name} [${e.exerciseId}] ${timedPlanText(e.sets, seconds).replace(" × ", "×")} (timed hold: seconds, no reps or RIR)`;
+	return `${name} [${e.exerciseId}] ${e.sets}×${e.repMin}${e.repMax !== e.repMin ? `–${e.repMax}` : ""}${e.targetRir != null ? ` @RIR ${e.targetRir}` : ""}${e.targetLoadKg != null ? ` ${e.targetLoadKg} kg` : ""}`;
 }
 
 function trends(args: { exerciseIds?: string[] }, { data }: ToolCtx) {
@@ -286,6 +353,18 @@ function plan(args: { weeks?: number }, { data }: ToolCtx) {
 	if (!p) return { programme: null, note: "No active programme." };
 	const n = Math.min(4, Math.max(1, Math.round(args.weeks ?? 2)));
 	const from = p.currentWeek ?? p.weeks.at(-1)?.week ?? 1;
+	// Holds and carries: the seconds the logger will plan, from last time's holds.
+	let last: ReturnType<typeof performanceSummary>["lastPerformance"] | null =
+		null;
+	const secondsFor = (exerciseId: string, week: number) => {
+		if (!data.infos.get(exerciseId)?.timed) return null;
+		last ??= performanceSummary().lastPerformance;
+		const phase = p.weeks.find((w) => w.week === week)?.phase ?? null;
+		return (
+			timedSets({ lastPerformance: last, phase }, exerciseId, 1).sets[0]
+				?.seconds ?? null
+		);
+	};
 	return {
 		name: p.name,
 		daysPerWeek: p.daysPerWeek,
@@ -302,9 +381,12 @@ function plan(args: { weeks?: number }, { data }: ToolCtx) {
 						day: s.day,
 						title: s.name,
 						done: Boolean(s.doneSessionId),
-						exercises: s.exercises.map(
-							(e) =>
-								`${data.name(e.exerciseId)} [${e.exerciseId}] ${e.sets}×${e.repMin}${e.repMax !== e.repMin ? `–${e.repMax}` : ""}${e.targetRir != null ? ` @RIR ${e.targetRir}` : ""}${e.targetLoadKg != null ? ` ${e.targetLoadKg} kg` : ""}`,
+						exercises: s.exercises.map((e) =>
+							planItemText(
+								data.name(e.exerciseId),
+								e,
+								secondsFor(e.exerciseId, w.week),
+							),
 						),
 					})),
 			})),
@@ -476,7 +558,7 @@ export const TOOLS: Record<string, Tool> = {
 	get_plan: {
 		spec: fn(
 			"get_plan",
-			"The programme's upcoming weeks: phases, sessions, exercises with ids, sets × reps @RIR, and weekly direct-set targets.",
+			"The programme's upcoming weeks: phases, sessions, exercises with ids, sets × reps @RIR (holds and carries: sets × seconds), and weekly direct-set targets.",
 			{ weeks: { type: "integer", minimum: 1, maximum: 4 } },
 		),
 		run: (a, ctx) => plan(a as { weeks?: number }, ctx),

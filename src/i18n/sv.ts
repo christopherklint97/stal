@@ -385,6 +385,7 @@ export const sv: Messages = {
 		rir: "Mål-RIR",
 		repMin: "Reps från",
 		repMax: "Reps till",
+		timedHelp: "Tidsövning: 5 s längre varje gång du klarar målet",
 		superset: "Superset",
 		linkSuperset: "Koppla som superset",
 		moveUp: "Flytta upp",
@@ -439,6 +440,11 @@ export const sv: Messages = {
 		e1rmHelp:
 			"Bästa setet varje pass (Epley, justerat för RPE/RIR). Uppvärmning räknas inte.",
 		e1rmShort: "e1RM {kg} kg",
+		holdTitle: "Längsta hållning",
+		holdHelp:
+			"Din längsta hållning eller bärning varje pass, i sekunder. Tidsset har inga kg, e1RM eller rekord.",
+		holdShort: "bäst {time}",
+		holdBest: "Bästa hållning",
 		noDataTitle: "Ingen data än",
 		noDataBody: "Logga ett arbetsset så börjar grafen.",
 		records: "Rekord",

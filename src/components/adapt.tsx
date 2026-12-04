@@ -6,7 +6,12 @@ import { ArrowRight, ChevronRight } from "lucide-react";
 import { reasonText } from "#/engine/progression.ts";
 import { fmt, format, getLocale, type Messages, useT } from "#/i18n/index.ts";
 import { intlLocale } from "#/i18n/locale.ts";
-import { changedCount, deloadText, healthLastAt } from "#/lib/adapt-text.ts";
+import {
+	changedCount,
+	decisionLoads,
+	deloadText,
+	healthLastAt,
+} from "#/lib/adapt-text.ts";
 import type {
 	AdaptDto,
 	Bootstrap,
@@ -42,11 +47,6 @@ export function when(ms: number, tz?: string): string {
 	}
 }
 
-const load = (t: Messages, kg: number | null, reps: number | null) =>
-	kg != null
-		? `${fmt.kg(kg)} kg × ${reps ?? "–"}`
-		: format(t.adapt.rules.reps, { n: reps ?? "–" });
-
 /** The next lifting workout's weekday from the programme, if there is one. */
 function nextWorkoutText(t: Messages, boot: Bootstrap | null, now: number) {
 	const next = boot?.programme ? liftWeekOf(boot.programme, now).next : null;
@@ -61,18 +61,17 @@ function nextWorkoutText(t: Messages, boot: Bootstrap | null, now: number) {
 
 function ExerciseRow({ e, name }: { e: ExerciseDecision; name: string }) {
 	const t = useT();
+	const loads = decisionLoads(t, e);
 	return (
 		<li className="py-2.5">
 			<span className="block font-medium">{name}</span>
 			<span className="mt-0.5 flex flex-wrap items-center gap-x-2 tabular text-sm">
-				<span className="text-muted-foreground">
-					{load(t, e.did.kg, e.did.reps)}
-				</span>
+				<span className="text-muted-foreground">{loads.did}</span>
 				<ArrowRight
 					className="size-4 text-muted-foreground"
 					aria-label={t.draft.to}
 				/>
-				<span className="font-semibold">{load(t, e.next.kg, e.next.reps)}</span>
+				<span className="font-semibold">{loads.next}</span>
 				<span className="text-muted-foreground">
 					· {format(t.adapt.rules.sets, { n: e.next.sets })}
 				</span>

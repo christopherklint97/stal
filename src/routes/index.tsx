@@ -56,7 +56,7 @@ import {
 	useStartWorkout,
 	useUi,
 } from "#/lib/hooks.ts";
-import { ctxFor, plannedSets } from "#/lib/workout.ts";
+import { ctxFor, isTimedIn, plannedSets, timedSets } from "#/lib/workout.ts";
 
 export const Route = createFileRoute("/")({ component: Today });
 
@@ -375,14 +375,20 @@ function ProgrammeToday({
 					)}
 					<ul className="mt-3 space-y-3">
 						{next.exercises.map((e) => {
-							const { prescription: p, sets } = plannedSets(
-								ctx,
-								e.exerciseId,
-								e,
-							);
-							const ghost = ghostText({
-								sets: sets.map((s) => ({ kg: s.weightKg, reps: s.reps ?? 0 })),
-							});
+							// A hold or carry: "3 × 30 s" and why, never a load or reps.
+							const timed = isTimedIn(ctx, e.exerciseId)
+								? timedSets(ctx, e.exerciseId, e.sets)
+								: null;
+							const planned = timed ? null : plannedSets(ctx, e.exerciseId, e);
+							const ghost = planned
+								? ghostText({
+										sets: planned.sets.map((s) => ({
+											kg: s.weightKg,
+											reps: s.reps ?? 0,
+										})),
+									})
+								: null;
+							const reason = timed ? timed.text : planned?.prescription.text;
 							return (
 								<li key={e.id} className="min-w-0">
 									<span className="block truncate font-medium">
@@ -394,13 +400,16 @@ function ProgrammeToday({
 										{exercises.get(e.exerciseId)?.name ?? e.exerciseId}
 									</span>
 									<span className="block text-muted-foreground text-sm">
-										<PrescriptionText e={e} />
+										<PrescriptionText
+											e={e}
+											seconds={timed?.sets[0]?.seconds ?? null}
+										/>
 									</span>
 									<span className="mt-0.5 block text-sm">
 										{ghost && (
 											<span className="font-semibold tabular">{ghost} · </span>
 										)}
-										<span className="text-muted-foreground">{p.text}</span>
+										<span className="text-muted-foreground">{reason}</span>
 									</span>
 								</li>
 							);

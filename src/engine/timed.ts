@@ -58,13 +58,7 @@ export function timedTarget(input: {
 	const spec = CARRY_IDS.has(input.exerciseId) ? CARRY_S : HOLD_S;
 	const held = input.held.filter((s) => s > 0);
 	if (held.length === 0)
-		return {
-			seconds: spec.start,
-			text: tr({
-				en: `First time: ${spec.start} s a set, then 5 s more each time`,
-				sv: `Första gången: ${spec.start} s per set, sedan 5 s mer varje gång`,
-			}),
-		};
+		return { seconds: spec.start, text: timedReasonText(spec.start, null) };
 	const shortest = Math.min(...held);
 	const top = input.phase === "ramp_in" ? spec.rampTop : spec.top;
 	// Never above the cap unless it was already held longer (then that, up to the top).
@@ -75,17 +69,100 @@ export function timedTarget(input: {
 			Math.max(top, Math.min(shortest, spec.top)),
 		),
 	);
-	return {
-		seconds,
-		text:
-			seconds > shortest
-				? tr({
-						en: `${seconds} s: 5 s more than your shortest last time (${shortest} s)`,
-						sv: `${seconds} s: 5 s mer än ditt kortaste förra gången (${shortest} s)`,
-					})
-				: tr({
-						en: `${seconds} s, as last time`,
-						sv: `${seconds} s, som förra gången`,
-					}),
-	};
+	return { seconds, text: timedReasonText(seconds, shortest) };
+}
+
+/**
+ * Why a hold or carry is set to `seconds` next time: from the shortest hold last time, or the
+ * first time (`shortest` null). The logger, Today and "What changed for next time" share it.
+ */
+export function timedReasonText(
+	seconds: number,
+	shortest: number | null,
+): string {
+	if (shortest == null)
+		return tr({
+			en: `First time: ${seconds} s a set, then 5 s more each time`,
+			sv: `Första gången: ${seconds} s per set, sedan 5 s mer varje gång`,
+		});
+	return seconds > shortest
+		? tr({
+				en: `${seconds} s: 5 s more than your shortest last time (${shortest} s)`,
+				sv: `${seconds} s: 5 s mer än ditt kortaste förra gången (${shortest} s)`,
+			})
+		: tr({
+				en: `${seconds} s, as last time`,
+				sv: `${seconds} s, som förra gången`,
+			});
+}
+
+// --- one answer to "is this timed?" and one way to write it ----------------------------------
+
+type TimedFields = {
+	seconds?: number | null;
+	targetSeconds?: number | null;
+};
+type TimedExercise = { timed?: boolean | null } | null | undefined;
+
+/**
+ * A timed set: it has seconds held or a seconds target, or its exercise is a hold or carry
+ * (isTimed, sent to the phone as `ExerciseSummary.timed`). Timed sets have no kg × reps, no
+ * RIR/RPE (a stored one is ignored), no e1RM, records or tonnage. Every screen asks this.
+ */
+export const isTimedSet = (set: TimedFields, exercise?: TimedExercise) =>
+	set.seconds != null || set.targetSeconds != null || exercise?.timed === true;
+
+/**
+ * A timed exercise in a workout: planned as one (progression "timed"), a hold or carry in the
+ * library, or any of its sets is timed.
+ */
+export const isTimedEntry = (
+	sets: readonly TimedFields[],
+	exercise?: TimedExercise,
+	entry?: { progression?: string | null } | null,
+) =>
+	entry?.progression === "timed" ||
+	exercise?.timed === true ||
+	sets.some((s) => isTimedSet(s));
+
+/**
+ * Seconds as shown everywhere: "45 s", and "1:30 min" from 90 s up. Same units in English and
+ * Swedish; the locale only picks the words around it.
+ */
+export function formatSeconds(seconds: number): string {
+	const s = Math.max(0, Math.round(seconds));
+	if (s < 90) return tr({ en: `${s} s`, sv: `${s} s` });
+	const clock = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+	return tr({ en: `${clock} min`, sv: `${clock} min` });
+}
+
+/** A timed prescription: "3 × 30 s". */
+export const timedPlanText = (sets: number, seconds: number) =>
+	`${sets} × ${formatSeconds(seconds)}`;
+
+/** Seconds held in done working sets (warm-ups and empty sets left out). */
+export const heldOf = (
+	sets: readonly (TimedFields & { setType?: string })[],
+): number[] =>
+	sets.flatMap((s) =>
+		s.setType !== "warmup" && s.seconds != null && s.seconds > 0
+			? [s.seconds]
+			: [],
+	);
+
+/** Kilograms moved (kg × reps) in working sets; timed sets and warm-ups count nothing. */
+export function tonnageOf<
+	S extends TimedFields & {
+		setType?: string;
+		weightKg: number | null;
+		reps: number | null;
+	},
+>(sets: readonly S[], exerciseOf?: (s: S) => TimedExercise): number {
+	return sets.reduce(
+		(v, s) =>
+			s.setType === "warmup" || isTimedSet(s, exerciseOf?.(s))
+				? v
+				: v + (s.weightKg ?? 0) * (s.reps ?? 0),
+		0,
+	);
 }

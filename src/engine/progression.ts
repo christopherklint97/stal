@@ -40,6 +40,7 @@ import {
 import type { GymSettings, LoadType } from "./settings.ts";
 import { DEFAULT_RIR, MAX_JUMP, suggestLoad } from "./suggest.ts";
 import { num, tr } from "./text.ts";
+import { timedReasonText } from "./timed.ts";
 import type { Point } from "./trend.ts";
 
 export type Progression =
@@ -261,6 +262,11 @@ type ReasonCode =
 	| { code: "dp_hold"; dropped: number }
 	| { code: "deload"; kind: "planned" | "reactive" }
 	| { code: "bodyweight"; reps: number[] }
+	/**
+	 * A hold or carry (src/engine/timed.ts): `seconds` per set next time, from the shortest hold
+	 * last time (`shortest`; null the first time). Only in "What changed for next time".
+	 */
+	| { code: "timed"; seconds: number; shortest: number | null }
 	/** No history: a load estimated from a related lift, or the lightest load (`from` null). */
 	| {
 			code: "estimate";
@@ -455,6 +461,8 @@ function reasonBody(r: Reason): string {
 				en: `Bodyweight: aim for ${r.reps.join(", ")}`,
 				sv: `Kroppsvikt: sikta på ${r.reps.join(", ")}`,
 			});
+		case "timed":
+			return timedReasonText(r.seconds, r.shortest);
 		case "estimate":
 			if (r.from == null || r.fromE1rm == null || r.factor == null)
 				return tr({

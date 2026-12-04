@@ -20,8 +20,11 @@ export function EntryMenu({
 	onSwap,
 	onChange,
 	onRemove,
+	timed = false,
 }: {
 	entry: EntryRow | null;
+	/** A hold or carry: no warm-up ramp or plates to offer. */
+	timed?: boolean;
 	name: string;
 	open: boolean;
 	onOpenChange: (o: boolean) => void;
@@ -35,11 +38,13 @@ export function EntryMenu({
 	return (
 		<Sheet open={open} onOpenChange={onOpenChange} title={name}>
 			<div className="space-y-4">
-				<div className="grid grid-cols-2 gap-2">
-					<Button className="flex-col py-3" onClick={onWarmup}>
-						<Flame className="size-5" aria-hidden />
-						{t.workout.warmupPlates}
-					</Button>
+				<div className={timed ? "grid gap-2" : "grid grid-cols-2 gap-2"}>
+					{!timed && (
+						<Button className="flex-col py-3" onClick={onWarmup}>
+							<Flame className="size-5" aria-hidden />
+							{t.workout.warmupPlates}
+						</Button>
+					)}
 					<Button className="flex-col py-3" onClick={onSwap}>
 						<ArrowLeftRight className="size-5" aria-hidden />
 						{t.workout.swap}

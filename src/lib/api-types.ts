@@ -309,7 +309,10 @@ export type HistorySession = {
 		exerciseId: string;
 		name: string;
 		sets: number;
+		/** The heaviest set, "82.5 × 8"; null for holds and carries (see `bestSeconds`). */
 		top: string | null;
+		/** Holds and carries: the longest hold, seconds (optional for older servers). */
+		bestSeconds?: number | null;
 	}[];
 };
 
@@ -334,6 +337,8 @@ export type ExerciseDetail = {
 		bestE1rm: number | null;
 		topKg: number | null;
 		volumeKg: number;
+		/** Holds and carries: the longest hold this session, seconds. */
+		bestSeconds?: number | null;
 		sets: {
 			setType: SetType;
 			weightKg: number | null;
@@ -341,6 +346,8 @@ export type ExerciseDetail = {
 			rpe: number | null;
 			rir: number | null;
 			e1rmKg: number | null;
+			/** Held or carried (timed exercises). */
+			seconds?: number | null;
 		}[];
 	}[];
 	records: {
@@ -519,15 +526,27 @@ export type GarminDto = {
 /** One exercise: what this session did and what the rules engine set for next time. */
 export type ExerciseDecision = {
 	exerciseId: string;
-	/** The heaviest completed working set, and how many working sets were done. */
-	did: { kg: number | null; reps: number | null; sets: number };
-	/** Next time's prescription: top load, first-set reps, sets, and why. */
-	next: {
-		mode: Progression;
+	/**
+	 * The heaviest completed working set, and how many working sets were done. A hold or carry
+	 * has `seconds` (its shortest hold) and no kg or reps.
+	 */
+	did: {
 		kg: number | null;
-		reps: number;
+		reps: number | null;
+		sets: number;
+		seconds?: number | null;
+	};
+	/**
+	 * Next time's prescription: top load, first-set reps, sets, and why. A hold or carry
+	 * (mode "timed") has `seconds` per set and no kg or reps.
+	 */
+	next: {
+		mode: Progression | "timed";
+		kg: number | null;
+		reps: number | null;
 		sets: number;
 		reason: Reason;
+		seconds?: number | null;
 	};
 };
 
