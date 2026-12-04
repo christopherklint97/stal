@@ -3,6 +3,7 @@
 // e1RM comes from src/engine/e1rm.ts (02 §8.1). Warm-up sets never count.
 
 import { e1rmOfSet } from "./e1rm.ts";
+import { isTimedSet } from "./timed.ts";
 
 export type PrKind = "e1rm" | "weight" | "reps" | "volume";
 
@@ -28,6 +29,7 @@ export type PrSet = {
 	completedAt: number | null;
 	/** Timed sets (holds, carries) never count for records. */
 	seconds?: number | null;
+	targetSeconds?: number | null;
 };
 
 export type Bests = {
@@ -67,7 +69,7 @@ export function qualifies(set: PrSet): boolean {
 	return (
 		set.completedAt != null &&
 		set.setType !== "warmup" &&
-		set.seconds == null &&
+		!isTimedSet(set) &&
 		set.weightKg != null &&
 		set.weightKg > 0 &&
 		set.reps != null &&

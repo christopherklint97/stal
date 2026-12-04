@@ -13,6 +13,7 @@ import {
 	emptyBests,
 	type PrSet,
 } from "#/engine/records.ts";
+import { heldOf, isTimed, isTimedEntry, tonnageOf } from "#/engine/timed.ts";
 import type {
 	ActiveSession,
 	HistorySession,
@@ -185,6 +186,9 @@ export function listHistory(
 			position: sessionExercises.position,
 			name: exercises.name,
 			nameSv: exercises.nameSv,
+			category: exercises.category,
+			force: exercises.force,
+			progression: sessionExercises.progression,
 		})
 		.from(sessionExercises)
 		.innerJoin(exercises, eq(exercises.id, sessionExercises.exerciseId))
@@ -228,7 +232,8 @@ export function listHistory(
 			startedAt: s.startedAt,
 			endedAt: s.endedAt,
 			sets: work.length,
-			volumeKg: work.reduce((v, x) => v + (x.weightKg ?? 0) * (x.reps ?? 0), 0),
+			// Holds and carries count as sets but add no kg.
+			volumeKg: tonnageOf(work),
 			prs: prCounts.get(s.id) ?? 0,
 			exercises: entries
 				.filter(
@@ -238,6 +243,22 @@ export function listHistory(
 				)
 				.map((e) => {
 					const mine = work.filter((x) => x.sessionExerciseId === e.id);
+					if (
+						isTimedEntry(
+							mine,
+							{ timed: isTimed({ ...e, id: e.exerciseId }) },
+							e,
+						)
+					) {
+						const held = heldOf(mine);
+						return {
+							exerciseId: e.exerciseId,
+							name: localName(e),
+							sets: mine.length,
+							top: null,
+							bestSeconds: held.length ? Math.max(...held) : null,
+						};
+					}
 					const top = mine.reduce<(typeof mine)[number] | null>(
 						(best, x) =>
 							!best || (x.e1rmKg ?? 0) > (best.e1rmKg ?? 0) ? x : best,

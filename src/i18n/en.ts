@@ -382,6 +382,7 @@ export const en = {
 		rir: "Target RIR",
 		repMin: "Reps from",
 		repMax: "Reps to",
+		timedHelp: "Timed: 5 s longer each time you hold the target",
 		superset: "Superset",
 		linkSuperset: "Link as superset",
 		moveUp: "Move up",
@@ -436,6 +437,11 @@ export const en = {
 		e1rmHelp:
 			"Best set each session (Epley, adjusted for RPE/RIR). Warm-ups don't count.",
 		e1rmShort: "e1RM {kg} kg",
+		holdTitle: "Longest hold",
+		holdHelp:
+			"Your longest hold or carry each session, in seconds. Timed sets have no kg, e1RM or records.",
+		holdShort: "best {time}",
+		holdBest: "Best hold",
 		noDataTitle: "No data yet",
 		noDataBody: "Log a working set to start the chart.",
 		records: "Records",

@@ -16,6 +16,7 @@ import { plateauFixes } from "#/engine/plateau.ts";
 import { e1rmPoints, type LiftState, working } from "#/engine/progression.ts";
 import { readinessLevel } from "#/engine/readiness.ts";
 import type { Region } from "#/engine/red-flags.ts";
+import { isTimedSet } from "#/engine/timed.ts";
 import { isFlat, liftTrend, plateauCheck } from "#/engine/trend.ts";
 import type { ExerciseInfo } from "#/engine/validate.ts";
 import {
@@ -61,6 +62,7 @@ export function liftStates(
 			weightKg: setLogs.weightKg,
 			reps: setLogs.reps,
 			seconds: setLogs.seconds,
+			targetSeconds: setLogs.targetSeconds,
 			rpe: setLogs.rpe,
 			rir: setLogs.rir,
 			targetReps: setLogs.targetReps,
@@ -155,7 +157,7 @@ export function activePainFlags(now = Date.now()): PainFlagDto[] {
 
 export function exerciseInfos(): Map<
 	string,
-	ExerciseInfo & { group: Group | null }
+	ExerciseInfo & { group: Group | null; timed: boolean }
 > {
 	return new Map(
 		listExercises().map((e) => [
@@ -169,6 +171,7 @@ export function exerciseInfos(): Map<
 				archived: e.archived,
 				loadType: e.loadType,
 				category: e.category,
+				timed: e.timed === true,
 				group: groupOf(e.primary),
 			},
 		]),
@@ -335,6 +338,8 @@ export function weeklyVolume(
 			setType: setLogs.setType,
 			rpe: setLogs.rpe,
 			rir: setLogs.rir,
+			seconds: setLogs.seconds,
+			targetSeconds: setLogs.targetSeconds,
 		})
 		.from(setLogs)
 		.innerJoin(sessions, eq(sessions.id, setLogs.sessionId))
@@ -354,7 +359,10 @@ export function weeklyVolume(
 		.map((s) => ({
 			exerciseId: s.exerciseId,
 			setType: s.setType,
-			rir: s.rir ?? (s.rpe != null ? 10 - s.rpe : null),
+			// A hold or carry counts as a set; any effort stored on it is ignored.
+			rir: isTimedSet(s)
+				? null
+				: (s.rir ?? (s.rpe != null ? 10 - s.rpe : null)),
 		}));
 	const inRange = sets;
 	const groups = hardSetsByGroup(inRange, muscleMap(infos));

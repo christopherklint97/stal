@@ -8,6 +8,7 @@ import {
 	type LiftState,
 	type Progression,
 } from "#/engine/progression.ts";
+import { isTimedSet } from "#/engine/timed.ts";
 import type { EntryRow, SetRow } from "./sync-ops.ts";
 
 type EntryLike = Pick<
@@ -29,7 +30,7 @@ type SetLike = Pick<
 	| "targetReps"
 	| "targetWeightKg"
 	| "completedAt"
-> & { seconds?: number | null };
+> & { seconds?: number | null; targetSeconds?: number | null };
 
 const MODES: readonly string[] = [
 	"ramp",
@@ -47,7 +48,8 @@ export function exposureOf(
 	sets: readonly SetLike[],
 ): Exposure | null {
 	// Timed sets (holds, carries) aren't lifting: no exposure for the strength progression.
-	const done = sets.filter((s) => s.completedAt != null && s.seconds == null);
+	// Their RIR is ignored too, even when one was stored.
+	const done = sets.filter((s) => s.completedAt != null && !isTimedSet(s));
 	if (done.length === 0) return null;
 	return {
 		sessionId: entry.sessionId,

@@ -8,6 +8,8 @@
 //   exactly as planned but not rated doesn't lower the next load, and cap reps + RIR at
 //   MAX_REPS_TO_FAILURE instead of dropping the set (prescriptionE1rm below).
 
+import { isTimedSet } from "./timed.ts";
+
 /** Sets with more reps to failure than this give no estimate (§8.1: r > 12 → None). */
 export const MAX_REPS_TO_FAILURE = 12;
 
@@ -107,8 +109,9 @@ export function e1rmOfSet(set: {
 	rir?: number | null;
 	/** Held or carried for time (src/engine/timed.ts): never an e1RM. */
 	seconds?: number | null;
+	targetSeconds?: number | null;
 }): number | null {
-	if (set.seconds != null) return null;
+	if (isTimedSet(set)) return null;
 	return e1rm(set.weightKg, set.reps, rirOf(set));
 }
 

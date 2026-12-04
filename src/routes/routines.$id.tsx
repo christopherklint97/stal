@@ -2,6 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp, Link2, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { PrescriptionText } from "#/components/exercise-line.tsx";
 import {
 	Button,
 	Card,
@@ -181,36 +182,53 @@ function RoutineEditor() {
 										<Trash2 className="size-4" aria-hidden />
 									</button>
 								</div>
-								<div className="grid grid-cols-2 gap-3">
-									<NumberBox
-										label={t.routines.sets}
-										value={r.sets}
-										min={1}
-										max={20}
-										onChange={(v) => update(i, { sets: v })}
-									/>
-									<NumberBox
-										label={t.routines.rir}
-										value={r.targetRir ?? 2}
-										min={0}
-										max={5}
-										onChange={(v) => update(i, { targetRir: v })}
-									/>
-									<NumberBox
-										label={t.routines.repMin}
-										value={r.repMin}
-										min={1}
-										max={100}
-										onChange={(v) => update(i, { repMin: v })}
-									/>
-									<NumberBox
-										label={t.routines.repMax}
-										value={r.repMax}
-										min={1}
-										max={100}
-										onChange={(v) => update(i, { repMax: v })}
-									/>
-								</div>
+								{exercises.get(r.exerciseId)?.timed ? (
+									// A hold or carry: sets only. The seconds come from last time
+									// (5 s more each time), so there are no reps or RIR to set.
+									<div className="space-y-1.5">
+										<NumberBox
+											label={t.routines.sets}
+											value={r.sets}
+											min={1}
+											max={20}
+											onChange={(v) => update(i, { sets: v })}
+										/>
+										<p className="text-muted-foreground text-xs">
+											<PrescriptionText e={r} /> · {t.routines.timedHelp}
+										</p>
+									</div>
+								) : (
+									<div className="grid grid-cols-2 gap-3">
+										<NumberBox
+											label={t.routines.sets}
+											value={r.sets}
+											min={1}
+											max={20}
+											onChange={(v) => update(i, { sets: v })}
+										/>
+										<NumberBox
+											label={t.routines.rir}
+											value={r.targetRir ?? 2}
+											min={0}
+											max={5}
+											onChange={(v) => update(i, { targetRir: v })}
+										/>
+										<NumberBox
+											label={t.routines.repMin}
+											value={r.repMin}
+											min={1}
+											max={100}
+											onChange={(v) => update(i, { repMin: v })}
+										/>
+										<NumberBox
+											label={t.routines.repMax}
+											value={r.repMax}
+											min={1}
+											max={100}
+											onChange={(v) => update(i, { repMax: v })}
+										/>
+									</div>
+								)}
 								<div>
 									<p className="mb-1.5 flex justify-between font-medium text-sm">
 										<span>{t.workout.restLabel}</span>
@@ -289,7 +307,7 @@ function RoutineEditor() {
 							targetLoadKg: null,
 							restSeconds:
 								(isolation ? s?.rest.accessory : s?.rest.secondary) ?? 120,
-							warmup: !isolation,
+							warmup: !isolation && !e.timed,
 							role: isolation ? "accessory" : "secondary",
 							notes: "",
 						},

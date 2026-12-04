@@ -35,7 +35,7 @@ import {
 } from "#/engine/records.ts";
 import { isoOf, localDay } from "#/engine/run/days.ts";
 import type { GymSettings, LoadType } from "#/engine/settings.ts";
-import { timedTarget } from "#/engine/timed.ts";
+import { isTimedEntry, isTimedSet, timedTarget } from "#/engine/timed.ts";
 import {
 	type WarmupInput,
 	type WarmupPlan,
@@ -758,7 +758,13 @@ export function addWarmups(
 	now: number,
 ): Step {
 	const entry = s.entries.find((e) => e.id === entryId);
-	if (!entry || warmups.length === 0) return { state: s, changes: [] };
+	// Holds and carries have no load to ramp up to.
+	if (
+		!entry ||
+		warmups.length === 0 ||
+		isTimedEntry(setsOf(s, entryId), undefined, entry)
+	)
+		return { state: s, changes: [] };
 	const existing = setsOf(s, entryId).filter(
 		(x) => !(x.setType === "warmup" && x.completedAt == null),
 	);
@@ -1280,10 +1286,31 @@ export const canQuickRate = (
 	entry.progression !== "health" &&
 	entry.progression !== "timed";
 
+/**
+ * The effort UI an exercise gets, from one place: the RPE/RIR scale (set menu, the label under
+ * the set number, the "RIR?" hint) and the one-tap quick rating. Timed exercises (holds and
+ * carries, src/engine/timed.ts isTimedEntry) get neither, wherever they are shown; a rating
+ * stored on a timed set anyway is never shown or used.
+ */
+export function effortUiOf(
+	entry: Pick<EntryRow, "progression">,
+	sets: readonly SetRow[],
+	exercise: ExerciseSummary | undefined,
+	user: EffortUser,
+): { scale: boolean; quick: boolean } {
+	if (isTimedEntry(sets, exercise, entry))
+		return { scale: false, quick: false };
+	return {
+		scale: showsEffortScale(entry, user),
+		quick: canQuickRate(entry, user),
+	};
+}
+
 /** Done working sets of an entry with no effort rating yet (warm-ups never count). */
 export function unratedDone(s: ActiveSession, entryId: string): SetRow[] {
 	return setsOf(s, entryId).filter(
 		(x) =>
+			!isTimedSet(x) &&
 			x.setType !== "warmup" &&
 			x.completedAt != null &&
 			x.rir == null &&
@@ -1305,10 +1332,12 @@ export function rateEntry(
 	last: number | null = null,
 ): Step {
 	const entry = s.entries.find((e) => e.id === entryId);
-	if (!entry || entry.progression === "health")
+	if (!entry || entry.progression === "health" || entry.progression === "timed")
 		return { state: s, changes: [] };
+	// Holds and carries are never rated (effortUiOf).
 	const targets = setsOf(s, entryId).filter(
 		(x) =>
+			!isTimedSet(x) &&
 			x.setType !== "warmup" &&
 			x.completedAt != null &&
 			x.rpe == null &&
@@ -1710,11 +1739,7 @@ export function setModeOf(
 	exercise: ExerciseSummary | undefined,
 	health: boolean,
 ): SetMode {
-	if (
-		exercise?.timed ||
-		sets.some((s) => s.targetSeconds != null || s.seconds != null)
-	)
-		return "time";
+	if (isTimedEntry(sets, exercise)) return "time";
 	if (exercise?.loadType === "band" || sets.some((s) => s.band != null))
 		return "band";
 	if (health && exercise?.loadType === "bodyweight") return "reps";

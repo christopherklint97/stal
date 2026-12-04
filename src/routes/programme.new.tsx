@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { plannedSeconds } from "#/components/exercise-line.tsx";
 import {
 	Button,
 	Card,
@@ -19,6 +20,7 @@ import {
 	sessionGroupSets,
 } from "#/engine/comeback.ts";
 import { DEFAULT_SETTINGS } from "#/engine/settings.ts";
+import { timedPlanText } from "#/engine/timed.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import { api } from "#/lib/api.ts";
 import { refresh, useApp } from "#/lib/app-store.ts";
@@ -58,6 +60,7 @@ function NewProgramme() {
 	const settings = useApp((s) => s.boot?.settings ?? DEFAULT_SETTINGS);
 	const hasProgramme = useApp((s) => Boolean(s.boot?.programme));
 	const exercises = useExerciseMap();
+	const lastPerformance = useApp((s) => s.boot?.lastPerformance);
 	const [days, setDays] = useState<3 | 4 | 5 | 6>(3);
 	const [ramp, setRamp] = useState<2 | 3>(3);
 	const [monthsOff, setMonthsOff] = useState(6);
@@ -266,12 +269,25 @@ function NewProgramme() {
 								{s.exercises.map((e) => (
 									<li key={e.exerciseId}>
 										{exercises.get(e.exerciseId)?.name ?? e.exerciseId}:{" "}
-										{e.sets} × {e.repMin}–{e.repMax}
-										{e.startLoadKg != null
-											? ` @ ${fmt.kg(e.startLoadKg)} kg`
-											: e.lift
-												? ` · ${t.programmeNew.calibrate}`
-												: ""}
+										{exercises.get(e.exerciseId)?.timed ? (
+											// A hold or carry: seconds, never reps or a load.
+											timedPlanText(
+												e.sets,
+												plannedSeconds(
+													e.exerciseId,
+													lastPerformance?.[e.exerciseId],
+												),
+											)
+										) : (
+											<>
+												{e.sets} × {e.repMin}–{e.repMax}
+												{e.startLoadKg != null
+													? ` @ ${fmt.kg(e.startLoadKg)} kg`
+													: e.lift
+														? ` · ${t.programmeNew.calibrate}`
+														: ""}
+											</>
+										)}
 									</li>
 								))}
 							</ul>

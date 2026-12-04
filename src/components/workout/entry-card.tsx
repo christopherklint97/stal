@@ -1,8 +1,10 @@
 import { Link2, MoreHorizontal, Plus } from "lucide-react";
 import { EFFORTS, type Effort } from "#/engine/health/profile.ts";
 import type { PlannedExercise } from "#/engine/health/session.ts";
+import { timedPlanText } from "#/engine/timed.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import type { ExerciseSummary, LastPerformance } from "#/lib/api-types.ts";
+import { lastText } from "#/lib/set-view.ts";
 import type { EntryRow, SetRow } from "#/lib/sync-ops.ts";
 import { cn } from "#/lib/utils.ts";
 import { ghostOf, setModeOf } from "#/lib/workout.ts";
@@ -12,9 +14,6 @@ import { Chip } from "../ui.tsx";
 import { QuickEffort } from "./quick-effort.tsx";
 import { RestControl } from "./rest-control.tsx";
 import { SET_GRID, type SetPatch, SetRowView } from "./set-row.tsx";
-
-const setText = (s: { weightKg: number | null; reps: number | null }) =>
-	s.weightKg ? `${fmt.kg(s.weightKg)} × ${s.reps ?? "–"}` : `${s.reps ?? "–"}`;
 
 /** Health & energy logging for one entry (research 05 §6.1): plain words and effort chips. */
 export type HealthEntry = {
@@ -175,7 +174,12 @@ export function EntryCard({
 							key={s.id}
 							set={{ ...s, ...ghostOf(entry, sets, s) }}
 							index={warm ? 0 : n}
-							last={prev && mode !== "time" ? setText(prev) : null}
+							// Holds show last time's seconds; Health & energy holds keep their own view.
+							last={
+								prev && !(health && mode === "time")
+									? lastText(prev, mode === "time")
+									: null
+							}
 							mode={mode}
 							bands={health?.bands}
 							plain={plainEffort}
@@ -228,7 +232,7 @@ export function EntryCard({
 	);
 }
 
-/** A hold or carry outside Health & energy: "3 × Hold 20 s · rest 1:30 · " */
+/** A hold or carry outside Health & energy: "3 × 20 s · rest 1:30 · " */
 function TimedPrescription({
 	entry,
 	sets,
@@ -241,8 +245,7 @@ function TimedPrescription({
 	const n = entry.targetSets ?? sets.length;
 	return (
 		<span className="tabular">
-			{seconds != null &&
-				`${n} × ${format(t.health.logger.hold, { n: seconds })} · `}
+			{seconds != null && `${timedPlanText(n, seconds)} · `}
 			{format(t.common.rest, { time: fmt.clock(entry.restSeconds) })}
 			{" · "}
 		</span>

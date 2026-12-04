@@ -17,6 +17,12 @@ import {
 	setLogs,
 } from "#/db/schema/index.ts";
 import { readinessLevel } from "#/engine/readiness.ts";
+import {
+	heldOf,
+	isTimedEntry,
+	isTimedSet,
+	timedTarget,
+} from "#/engine/timed.ts";
 import type {
 	AdaptDto,
 	EngineChecks,
@@ -153,18 +159,42 @@ export function buildDecision(
 			),
 		)
 		.all()
-		.filter(
-			(x) => x.setType !== "warmup" && x.reps != null && x.seconds == null,
-		);
-	// Nothing lifted (a run-only or empty session): skip the engine reads below.
-	if (!entries.some((e) => sets.some((x) => x.sessionExerciseId === e.id)))
+		.filter((x) => x.setType !== "warmup");
+	const library = listExercises();
+	const summaries = new Map(library.map((e) => [e.id, e]));
+	// Holds and carries go up by time (src/engine/timed.ts); any RIR stored on them is ignored.
+	const timedIds = new Set(
+		entries
+			.filter((e) =>
+				isTimedEntry(
+					sets.filter((x) => x.sessionExerciseId === e.id),
+					summaries.get(e.exerciseId),
+					e,
+				),
+			)
+			.map((e) => e.id),
+	);
+	const held = (entryId: string) =>
+		heldOf(sets.filter((x) => x.sessionExerciseId === entryId));
+	const lifted = sets.filter(
+		(x) =>
+			!timedIds.has(x.sessionExerciseId) && !isTimedSet(x) && x.reps != null,
+	);
+	// Nothing lifted or held (a run-only or empty session): skip the engine reads below.
+	if (
+		!entries.some((e) =>
+			timedIds.has(e.id)
+				? held(e.id).length > 0
+				: lifted.some((x) => x.sessionExerciseId === e.id),
+		)
+	)
 		return null;
 	const states = liftStates();
 	const programme = activeProgramme(now);
 	const perf = performanceSummary();
 	const base = {
 		settings: getSettings(),
-		exercises: listExercises(),
+		exercises: library,
 		lastPerformance: perf.lastPerformance,
 		recentE1rms: perf.recentE1rms,
 		programme,
@@ -185,7 +215,39 @@ export function buildDecision(
 	const out: ExerciseDecision[] = [];
 	for (const e of entries) {
 		if (seen.has(e.exerciseId)) continue;
-		const done = sets.filter((x) => x.sessionExerciseId === e.id);
+		if (timedIds.has(e.id)) {
+			// "Plank: 25 s → 30 s": the shortest hold, and next time's seconds per set.
+			const secs = held(e.id);
+			if (secs.length === 0) continue;
+			seen.add(e.exerciseId);
+			const { plan, routineId } = nextPlan(
+				e.exerciseId,
+				programme,
+				s.routineId,
+				e,
+				secs.length,
+			);
+			const shortest = Math.min(...secs);
+			const next = timedTarget({
+				exerciseId: e.exerciseId,
+				held: secs,
+				phase: ctxOf(routineId).phase,
+			});
+			out.push({
+				exerciseId: e.exerciseId,
+				did: { kg: null, reps: null, sets: secs.length, seconds: shortest },
+				next: {
+					mode: "timed",
+					kg: null,
+					reps: null,
+					sets: plan.sets,
+					seconds: next.seconds,
+					reason: { code: "timed", seconds: next.seconds, shortest },
+				},
+			});
+			continue;
+		}
+		const done = lifted.filter((x) => x.sessionExerciseId === e.id);
 		if (done.length === 0) continue;
 		seen.add(e.exerciseId);
 		const top = done.reduce((m, x) =>

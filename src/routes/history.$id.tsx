@@ -7,6 +7,7 @@ import { NumInput } from "#/components/workout/num-input.tsx";
 import { QuickEffort } from "#/components/workout/quick-effort.tsx";
 import { SetMenu } from "#/components/workout/set-menu.tsx";
 import { PR_PRIORITY } from "#/engine/records.ts";
+import { isTimedEntry, isTimedSet, tonnageOf } from "#/engine/timed.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import type { ActiveSession, SessionDetail } from "#/lib/api-types.ts";
 import {
@@ -18,15 +19,15 @@ import {
 	useApp,
 } from "#/lib/app-store.ts";
 import { useExerciseMap, useFetch } from "#/lib/hooks.ts";
+import { setView } from "#/lib/set-view.ts";
 import type { SetRow } from "#/lib/sync-ops.ts";
 import {
-	canQuickRate,
 	deleteSet,
+	effortUiOf,
 	effortUserOf,
 	rateEntry,
 	type Step,
 	setModeOf,
-	showsEffortScale,
 	updateSet,
 } from "#/lib/workout.ts";
 
@@ -93,8 +94,13 @@ function SessionPage() {
 		}));
 	const selectedSet = shown.sets.find((s) => s.id === menuSet) ?? null;
 	const selectedEntry = selectedSet
-		? shown.entries.find((e) => e.id === selectedSet.sessionExerciseId)
+		? entries.find((e) => e.id === selectedSet.sessionExerciseId)
 		: undefined;
+	const timedEntry = (e: (typeof entries)[number]) =>
+		isTimedEntry(e.sets, exercises.get(e.exerciseId), e);
+	// RPE/RIR scale and quick rating per exercise: none for holds and carries (effortUiOf).
+	const effortUi = (e: (typeof entries)[number]) =>
+		effortUiOf(e, e.sets, exercises.get(e.exerciseId), effortUser);
 
 	function edit(fn: (s: ActiveSession) => Step) {
 		const cur = draftRef.current;
@@ -137,10 +143,8 @@ function SessionPage() {
 	const done = entries
 		.flatMap((e) => e.sets)
 		.filter((s) => s.setType !== "warmup" && s.deletedAt == null);
-	const volume = done.reduce(
-		(v, s) => v + (s.weightKg ?? 0) * (s.reps ?? 0),
-		0,
-	);
+	// Holds and carries have no kg: they count as sets, not towards the volume.
+	const volume = tonnageOf(done, (s) => exercises.get(s.exerciseId));
 
 	async function remove() {
 		if (!window.confirm(t.history.deleteConfirm)) return;
@@ -233,9 +237,9 @@ function SessionPage() {
 									edit((s) => updateSet(s, setId, patch, Date.now()))
 								}
 								onMenu={setMenuSet}
-								plainEffort={!showsEffortScale(e, effortUser)}
+								plainEffort={!effortUi(e).scale}
 								onRate={
-									canQuickRate(e, effortUser)
+									effortUi(e).quick
 										? (rir, last) =>
 												edit((s) => rateEntry(s, e.id, rir, Date.now(), last))
 										: undefined
@@ -253,6 +257,8 @@ function SessionPage() {
 								<ol className="mt-2 space-y-1">
 									{e.sets.map((s, i) => {
 										const pr = prBySet.get(s.id);
+										// A hold reads "60 s", never "– kg × –", and no RIR even if one is stored.
+										const view = setView(s, timedEntry(e) || isTimedSet(s), t);
 										return (
 											<li
 												key={s.id}
@@ -261,19 +267,12 @@ function SessionPage() {
 												<span className="w-6 text-muted-foreground">
 													{t.setTypeShort[s.setType] || i + 1}
 												</span>
-												<span className="font-medium">
-													{fmt.kg(s.weightKg)} kg × {s.reps ?? "–"}
-												</span>
-												{s.rpe != null && (
-													<span className="text-muted-foreground">
-														{format(t.common.rpe, { n: s.rpe })}
+												<span className="font-medium">{view.value}</span>
+												{view.effort.map((x) => (
+													<span key={x} className="text-muted-foreground">
+														{x}
 													</span>
-												)}
-												{s.rir != null && (
-													<span className="text-muted-foreground">
-														{format(t.common.rir, { n: s.rir })}
-													</span>
-												)}
+												))}
 												{pr && (
 													<span className="ml-auto inline-flex items-center gap-1 font-semibold text-primary-ink text-xs">
 														<Trophy className="size-3.5" aria-hidden />
@@ -317,9 +316,7 @@ function SessionPage() {
 				key={selectedSet?.id ?? "none"}
 				set={selectedSet}
 				// Health & energy in plain words: her effort chips, no RPE/RIR scale.
-				plain={
-					selectedEntry != null && !showsEffortScale(selectedEntry, effortUser)
-				}
+				plain={selectedEntry != null && !effortUi(selectedEntry).scale}
 				open={editing && selectedSet != null}
 				onOpenChange={(o) => !o && setMenuSet(null)}
 				onChange={(patch) =>
@@ -351,7 +348,7 @@ function EditEntry({
 	mode: ReturnType<typeof setModeOf>;
 	onSet: (
 		setId: string,
-		patch: Partial<Pick<SetRow, "weightKg" | "reps">>,
+		patch: Partial<Pick<SetRow, "weightKg" | "reps" | "seconds">>,
 	) => void;
 	onMenu: (setId: string) => void;
 	/** No RPE/RIR scale (src/lib/workout.ts showsEffortScale). */
@@ -368,8 +365,9 @@ function EditEntry({
 					const warm = s.setType === "warmup";
 					if (!warm) n++;
 					const index = warm ? 0 : n;
-					const effort =
-						s.rir != null
+					const effort = plainEffort
+						? null
+						: s.rir != null
 							? format(t.common.rir, { n: s.rir })
 							: s.rpe != null
 								? format(t.common.rpe, { n: s.rpe })
@@ -415,7 +413,15 @@ function EditEntry({
 							) : (
 								<span className="col-span-2" />
 							)}
-							{mode === "kg" || mode === "reps" ? (
+							{mode === "time" ? (
+								<NumInput
+									label={format(t.health.logger.secondsOf, { n: index })}
+									value={s.seconds ?? null}
+									ghost={s.targetSeconds ?? null}
+									decimals={false}
+									onChange={(v) => onSet(s.id, { seconds: v })}
+								/>
+							) : mode === "kg" || mode === "reps" ? (
 								<NumInput
 									label={format(t.workout.repsOf, { n: index })}
 									value={s.reps}
@@ -425,7 +431,7 @@ function EditEntry({
 								/>
 							) : (
 								<span className="tabular text-center font-semibold">
-									{s.seconds ?? s.reps ?? "–"}
+									{s.reps ?? "–"}
 								</span>
 							)}
 						</li>

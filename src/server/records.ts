@@ -23,6 +23,7 @@ export function countedSets(exerciseId?: string) {
 			weightKg: setLogs.weightKg,
 			reps: setLogs.reps,
 			seconds: setLogs.seconds,
+			targetSeconds: setLogs.targetSeconds,
 			rpe: setLogs.rpe,
 			rir: setLogs.rir,
 			setType: setLogs.setType,

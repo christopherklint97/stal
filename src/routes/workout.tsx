@@ -23,6 +23,7 @@ import type { Group } from "#/engine/comeback.ts";
 import { groupOf } from "#/engine/groups.ts";
 import type { PlannedExercise } from "#/engine/health/session.ts";
 import { headline } from "#/engine/records.ts";
+import { isTimedEntry } from "#/engine/timed.ts";
 import { useNow } from "#/hooks/use-now.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import type { ActiveSession, HealthDto } from "#/lib/api-types.ts";
@@ -41,10 +42,10 @@ import {
 	addExercise,
 	addSet,
 	addWarmups,
-	canQuickRate,
 	deleteSet,
 	discardSession,
 	editSet,
+	effortUiOf,
 	effortUserOf,
 	finishSession,
 	generalWarmupEntry,
@@ -54,7 +55,6 @@ import {
 	restAfter,
 	type Step,
 	setsOf,
-	showsEffortScale,
 	swapExercise,
 	toggleComplete,
 	updateEntry,
@@ -168,9 +168,16 @@ function WorkoutPage() {
 	const selectedEntryOfSet = active.entries.find(
 		(e) => e.id === selectedSet?.sessionExerciseId,
 	);
+	// Holds and carries get no RPE/RIR scale either (effortUiOf).
+	const effortUi = (entry: (typeof active.entries)[number]) =>
+		effortUiOf(
+			entry,
+			setsOf(active, entry.id),
+			exercises.get(entry.exerciseId),
+			effortUser,
+		);
 	const selectedHealth =
-		selectedEntryOfSet != null &&
-		!showsEffortScale(selectedEntryOfSet, effortUser);
+		selectedEntryOfSet != null && !effortUi(selectedEntryOfSet).scale;
 
 	function complete(setId: string) {
 		unlockAudio();
@@ -278,9 +285,9 @@ function WorkoutPage() {
 								),
 						}}
 						health={healthOf(entry)}
-						plainEffort={!showsEffortScale(entry, effortUser)}
+						plainEffort={!effortUi(entry).scale}
 						onRate={
-							canQuickRate(entry, effortUser)
+							effortUi(entry).quick
 								? (rir, last) =>
 										apply((s) => rateEntry(s, entry.id, rir, Date.now(), last))
 								: undefined
@@ -328,6 +335,14 @@ function WorkoutPage() {
 			<EntryMenu
 				entry={selectedEntry}
 				name={selectedEntry ? name(selectedEntry.exerciseId) : ""}
+				timed={
+					selectedEntry != null &&
+					isTimedEntry(
+						setsOf(active, selectedEntry.id),
+						exercises.get(selectedEntry.exerciseId),
+						selectedEntry,
+					)
+				}
 				open={selectedEntry != null}
 				onOpenChange={(o) => !o && setEntryMenu(null)}
 				onWarmup={() => {

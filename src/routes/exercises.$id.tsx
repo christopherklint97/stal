@@ -3,11 +3,13 @@ import { LineChart as LineIcon, Trophy, WifiOff } from "lucide-react";
 import { toast } from "sonner";
 import { LineChart } from "#/components/charts.tsx";
 import { Button, Card, EmptyState, PageHeader } from "#/components/ui.tsx";
+import { formatSeconds, isTimedSet } from "#/engine/timed.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import { api } from "#/lib/api.ts";
 import type { ExerciseDetail } from "#/lib/api-types.ts";
 import { refresh } from "#/lib/app-store.ts";
 import { useFetch } from "#/lib/hooks.ts";
+import { setShort } from "#/lib/set-view.ts";
 
 export const Route = createFileRoute("/exercises/$id")({
 	component: ExercisePage,
@@ -31,15 +33,25 @@ function ExercisePage() {
 		);
 	if (!data) return null;
 	const { exercise, sessions, records } = data;
+	// Holds and carries: a seconds trend and the best hold, no kg chart, e1RM or records.
+	const timed =
+		exercise.timed === true ||
+		sessions.some((s) => s.sets.some((x) => isTimedSet(x)));
 	const chronological = [...sessions]
-		.filter((s) => s.bestE1rm != null)
+		.filter((s) => (timed ? s.bestSeconds != null : s.bestE1rm != null))
 		.sort((a, b) => a.startedAt - b.startedAt);
-	const points = chronological.map((s) => ({
-		x: s.startedAt,
-		y: s.bestE1rm as number,
-		xLabel: fmt.date(s.startedAt, { day: "numeric", month: "short" }),
-		yLabel: `${fmt.kg(Math.round((s.bestE1rm as number) * 10) / 10)} kg`,
-	}));
+	const points = chronological.map((s) => {
+		const y = (timed ? s.bestSeconds : s.bestE1rm) as number;
+		return {
+			x: s.startedAt,
+			y,
+			xLabel: fmt.date(s.startedAt, { day: "numeric", month: "short" }),
+			yLabel: timed
+				? formatSeconds(y)
+				: `${fmt.kg(Math.round(y * 10) / 10)} kg`,
+		};
+	});
+	const bestHold = timed ? Math.max(0, ...points.map((p) => p.y)) : 0;
 	const best = (kind: string) =>
 		records.filter((r) => r.kind === kind).sort((a, b) => b.value - a.value)[0];
 	const repRecords = records
@@ -89,15 +101,20 @@ function ExercisePage() {
 			/>
 			<div className="space-y-3 px-4 pb-6">
 				<Card>
-					<h2 className="font-semibold">{t.exercises.e1rmTitle}</h2>
+					<h2 className="font-semibold">
+						{timed ? t.exercises.holdTitle : t.exercises.e1rmTitle}
+					</h2>
 					<p className="mb-2 text-muted-foreground text-xs">
-						{t.exercises.e1rmHelp}
+						{timed ? t.exercises.holdHelp : t.exercises.e1rmHelp}
 					</p>
 					{points.length > 0 ? (
 						<LineChart
 							points={points}
-							title={t.exercises.e1rmTitle}
-							tableHeaders={[t.history.date, t.prKind.e1rm]}
+							title={timed ? t.exercises.holdTitle : t.exercises.e1rmTitle}
+							tableHeaders={[
+								t.history.date,
+								timed ? t.exercises.holdTitle : t.prKind.e1rm,
+							]}
 						/>
 					) : (
 						<EmptyState
@@ -107,7 +124,15 @@ function ExercisePage() {
 						/>
 					)}
 				</Card>
-				{records.length > 0 && (
+				{timed && bestHold > 0 && (
+					<div className="rounded-2xl border bg-card px-2 py-3 text-center">
+						<div className="tabular font-bold">{formatSeconds(bestHold)}</div>
+						<div className="text-muted-foreground text-xs">
+							{t.exercises.holdBest}
+						</div>
+					</div>
+				)}
+				{!timed && records.length > 0 && (
 					<section
 						aria-label={t.exercises.records}
 						className="grid grid-cols-3 gap-2"
@@ -125,7 +150,7 @@ function ExercisePage() {
 						))}
 					</section>
 				)}
-				{repRecords.size > 0 && (
+				{!timed && repRecords.size > 0 && (
 					<Card>
 						<h2 className="flex items-center gap-2 font-semibold">
 							<Trophy className="size-4 text-primary-ink" aria-hidden />
@@ -158,19 +183,27 @@ function ExercisePage() {
 					>
 						<div className="flex justify-between text-sm">
 							<span className="font-medium">{fmt.date(s.startedAt)}</span>
-							{s.bestE1rm != null && (
-								<span className="tabular text-muted-foreground">
-									{format(t.exercises.e1rmShort, {
-										kg: fmt.kg(Math.round(s.bestE1rm * 10) / 10),
-									})}
-								</span>
-							)}
+							{timed
+								? s.bestSeconds != null && (
+										<span className="tabular text-muted-foreground">
+											{format(t.exercises.holdShort, {
+												time: formatSeconds(s.bestSeconds),
+											})}
+										</span>
+									)
+								: s.bestE1rm != null && (
+										<span className="tabular text-muted-foreground">
+											{format(t.exercises.e1rmShort, {
+												kg: fmt.kg(Math.round(s.bestE1rm * 10) / 10),
+											})}
+										</span>
+									)}
 						</div>
 						<p className="tabular mt-1 text-muted-foreground text-sm">
 							{s.sets
 								.map(
 									(x) =>
-										`${t.setTypeShort[x.setType] ? `${t.setTypeShort[x.setType]} ` : ""}${fmt.kg(x.weightKg)}×${x.reps ?? "–"}`,
+										`${t.setTypeShort[x.setType] ? `${t.setTypeShort[x.setType]} ` : ""}${setShort(x, timed || isTimedSet(x))}`,
 								)
 								.join("  ")}
 						</p>

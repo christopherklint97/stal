@@ -174,7 +174,7 @@ function ProgrammeView({ programme }: { programme: ProgrammeDto }) {
 											{exercises.get(e.exerciseId)?.name ?? e.exerciseId}
 										</span>
 										<span className="block text-muted-foreground text-xs">
-											<PrescriptionText e={e} />
+											<PrescriptionText e={e} phase={meta?.phase ?? null} />
 										</span>
 									</li>
 								))}

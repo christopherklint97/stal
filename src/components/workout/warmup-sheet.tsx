@@ -2,6 +2,7 @@ import { Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { loadStep, plateBreakdown } from "#/engine/plates.ts";
 import type { GymSettings } from "#/engine/settings.ts";
+import { isTimedEntry } from "#/engine/timed.ts";
 import { warmupPlan } from "#/engine/warmup.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import type { ActiveSession, ExerciseSummary } from "#/lib/api-types.ts";
@@ -85,7 +86,14 @@ export function WarmupSheet({
 		return input ? warmupPlan(input, settings) : null;
 	}, [entry, exercises, session, target, reps, e1rmKg, settings]);
 
-	if (!entry || !exercise || !plan) return null;
+	// Holds and carries: no load to warm up to.
+	if (
+		!entry ||
+		!exercise ||
+		!plan ||
+		isTimedEntry(setsOf(session, entry.id), exercise, entry)
+	)
+		return null;
 	const barbell = loadType === "barbell";
 	const rows = [
 		...plan.sets.map((s) => ({ ...s, working: false })),

@@ -3,6 +3,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import * as s from "#/db/schema/index.ts";
+import { isTimed, isTimedSet } from "#/engine/timed.ts";
 import { mine, mineAnd, uid } from "./context.ts";
 
 export function exportJson() {
@@ -108,6 +109,8 @@ const CSV_COLUMNS = [
 	"target_weight_kg",
 	"target_rir",
 	"notes",
+	"seconds",
+	"target_seconds",
 ] as const;
 
 export function csvCell(v: unknown): string {
@@ -139,6 +142,10 @@ export function exportCsv(): string {
 			targetWeightKg: s.setLogs.targetWeightKg,
 			targetRir: s.setLogs.targetRir,
 			notes: s.setLogs.notes,
+			seconds: s.setLogs.seconds,
+			targetSeconds: s.setLogs.targetSeconds,
+			category: s.exercises.category,
+			force: s.exercises.force,
 			setDeleted: s.setLogs.deletedAt,
 			entryDeleted: s.sessionExercises.deletedAt,
 			sessionDeleted: s.sessions.deletedAt,
@@ -167,7 +174,15 @@ export function exportCsv(): string {
 	const iso = (n: number | null) =>
 		n == null ? null : new Date(n).toISOString();
 	const lines = [CSV_COLUMNS.join(",")];
-	for (const r of rows)
+	for (const r of rows) {
+		// Holds and carries: seconds, and no effort rating even if one was stored.
+		const timed = isTimedSet(r, {
+			timed: isTimed({
+				id: r.exerciseId,
+				category: r.category,
+				force: r.force,
+			}),
+		});
 		lines.push(
 			[
 				r.sessionId,
@@ -180,17 +195,20 @@ export function exportCsv(): string {
 				r.setType,
 				r.weightKg,
 				r.reps,
-				r.rpe,
-				r.rir,
+				timed ? null : r.rpe,
+				timed ? null : r.rir,
 				r.e1rm,
 				iso(r.completedAt),
 				r.targetReps,
 				r.targetWeightKg,
-				r.targetRir,
+				timed ? null : r.targetRir,
 				r.notes,
+				r.seconds,
+				r.targetSeconds,
 			]
 				.map(csvCell)
 				.join(","),
 		);
+	}
 	return `${lines.join("\r\n")}\r\n`;
 }
