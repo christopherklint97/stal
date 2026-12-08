@@ -23,6 +23,7 @@ import type { Group } from "#/engine/comeback.ts";
 import { groupOf } from "#/engine/groups.ts";
 import type { PlannedExercise } from "#/engine/health/session.ts";
 import { headline } from "#/engine/records.ts";
+import { addedKg, isBodyweightLoad } from "#/engine/settings.ts";
 import { isTimedEntry } from "#/engine/timed.ts";
 import { useNow } from "#/hooks/use-now.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
@@ -54,6 +55,7 @@ import {
 	removeExercise,
 	restAfter,
 	type Step,
+	setModeOf,
 	setsOf,
 	swapExercise,
 	toggleComplete,
@@ -184,7 +186,17 @@ function WorkoutPage() {
 		const s = getState().active;
 		const b = getState().boot;
 		if (!s || !b) return;
-		const step = toggleComplete(s, setId, Date.now());
+		// Bodyweight work ("bw" mode, as the entry shows): no weight is bodyweight alone.
+		const cur = s.sets.find((x) => x.id === setId);
+		const entry = s.entries.find((e) => e.id === cur?.sessionExerciseId);
+		const bodyweight =
+			entry != null &&
+			setModeOf(
+				setsOf(s, entry.id),
+				exercises.get(entry.exerciseId),
+				entry.progression === "health",
+			) === "bw";
+		const step = toggleComplete(s, setId, Date.now(), bodyweight);
 		void commit(step);
 		if (!step.completed) return;
 		const set = step.state.sets.find((x) => x.id === setId);
@@ -205,6 +217,14 @@ function WorkoutPage() {
 		const rest = restAfter(step.state, setId);
 		if (rest.seconds > 0)
 			void startTimer(rest.seconds, name(set.exerciseId), s.session.id);
+	}
+
+	// Bodyweight work with no weight added on its first working set: nothing to warm up to.
+	function bodyweightAlone(entry: (typeof entries)[number]) {
+		if (!active || !isBodyweightLoad(exercises.get(entry.exerciseId)))
+			return false;
+		const first = setsOf(active, entry.id).find((x) => x.setType !== "warmup");
+		return addedKg(first?.weightKg ?? first?.targetWeightKg) == null;
 	}
 
 	function supersetNext(entryId: string) {
@@ -335,13 +355,14 @@ function WorkoutPage() {
 			<EntryMenu
 				entry={selectedEntry}
 				name={selectedEntry ? name(selectedEntry.exerciseId) : ""}
-				timed={
+				noWarmup={
 					selectedEntry != null &&
-					isTimedEntry(
+					(isTimedEntry(
 						setsOf(active, selectedEntry.id),
 						exercises.get(selectedEntry.exerciseId),
 						selectedEntry,
-					)
+					) ||
+						bodyweightAlone(selectedEntry))
 				}
 				open={selectedEntry != null}
 				onOpenChange={(o) => !o && setEntryMenu(null)}

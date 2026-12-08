@@ -11,6 +11,7 @@ import { MAIN_LIFT_EXERCISE } from "#/engine/comeback.ts";
 import { SIGNAL_TEXT } from "#/engine/fatigue.ts";
 import { e1rmPoints, type LiftState } from "#/engine/progression.ts";
 import { readinessLevel, readinessScore } from "#/engine/readiness.ts";
+import { addedKg, isBodyweightLoad } from "#/engine/settings.ts";
 import {
 	formatSeconds,
 	heldOf,
@@ -214,6 +215,7 @@ function history(args: { weeks?: number }, { data }: ToolCtx) {
 					data.name(id),
 					xs,
 					xs.some((r) => isTimedSet(r, data.infos.get(id))),
+					isBodyweightLoad(data.infos.get(id)),
 				),
 			),
 		});
@@ -232,13 +234,16 @@ type CoachSet = {
 
 /**
  * One exercise's working sets in a week, for the coach. Lifts: the heaviest set as
- * "80 kg × 8 @RIR 2" and the best e1RM. Holds and carries (`timed`): sets and hold times in
- * seconds, never kg × reps, RIR or e1RM (a stored RIR on a hold is ignored).
+ * "80 kg × 8 @RIR 2" and the best e1RM. Bodyweight work (`bodyweight`): the set with the most
+ * weight added, then the most reps, as "bodyweight × 12 @RIR 2" or "bodyweight +10 kg × 8".
+ * Holds and carries (`timed`): sets and hold times in seconds, never kg × reps, RIR or e1RM (a
+ * stored RIR on a hold is ignored).
  */
 export function weekExerciseSummary(
 	exercise: string,
 	xs: readonly CoachSet[],
 	timed: boolean,
+	bodyweight = false,
 ) {
 	if (timed) {
 		const held = heldOf(xs.map((x) => ({ ...x, setType: "working" })));
@@ -250,17 +255,34 @@ export function weekExerciseSummary(
 			longestHold: held.length ? formatSeconds(Math.max(...held)) : null,
 		};
 	}
+	const effort = (r: CoachSet) =>
+		r.rpe != null ? ` @RPE ${r.rpe}` : r.rir != null ? ` @RIR ${r.rir}` : "";
+	const best = Math.max(0, ...xs.map((r) => r.e1rmKg ?? 0));
+	if (bodyweight) {
+		const top = xs.reduce((m, r) =>
+			((addedKg(r.weightKg) ?? 0) - (addedKg(m.weightKg) ?? 0) ||
+				(r.reps ?? 0) - (m.reps ?? 0)) > 0
+				? r
+				: m,
+		);
+		const added = addedKg(top.weightKg);
+		return {
+			exercise,
+			sets: xs.length,
+			topSet: `bodyweight${added != null ? ` +${added} kg` : ""} × ${top.reps}${effort(top)}`,
+			bestE1rmKg: best > 0 ? r1(best) : null,
+		};
+	}
 	const top = xs.reduce(
 		(m, r) => ((r.weightKg ?? 0) > (m.weightKg ?? 0) ? r : m),
 		xs[0],
 	);
-	const best = Math.max(0, ...xs.map((r) => r.e1rmKg ?? 0));
 	return {
 		exercise,
 		sets: xs.length,
 		topSet:
 			top.weightKg != null
-				? `${top.weightKg} kg × ${top.reps}${top.rpe != null ? ` @RPE ${top.rpe}` : top.rir != null ? ` @RIR ${top.rir}` : ""}`
+				? `${top.weightKg} kg × ${top.reps}${effort(top)}`
 				: `${top.reps} reps`,
 		bestE1rmKg: best > 0 ? r1(best) : null,
 	};

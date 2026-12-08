@@ -34,7 +34,12 @@ import {
 	prsForSet,
 } from "#/engine/records.ts";
 import { isoOf, localDay } from "#/engine/run/days.ts";
-import type { GymSettings, LoadType } from "#/engine/settings.ts";
+import {
+	addedKg,
+	type GymSettings,
+	isBodyweightLoad,
+	type LoadType,
+} from "#/engine/settings.ts";
 import { isTimedEntry, isTimedSet, timedTarget } from "#/engine/timed.ts";
 import {
 	type WarmupInput,
@@ -144,6 +149,19 @@ export function lastWorking(
 	return (ctx.lastPerformance[exerciseId]?.sets ?? []).filter(
 		(s) => s.setType !== "warmup",
 	);
+}
+
+/**
+ * lastWorking as ghost loads: for bodyweight work only weight added counts, so a set logged at
+ * bodyweight alone (empty, or 0 from before) gives no ghost weight.
+ */
+function lastWorkingLoads(
+	ctx: Pick<Ctx, "lastPerformance" | "exercises">,
+	exerciseId: string,
+) {
+	const last = lastWorking(ctx, exerciseId);
+	if (!isBodyweightLoad(ctx.exercises.get(exerciseId))) return last;
+	return last.map((x) => ({ ...x, weightKg: addedKg(x.weightKg) }));
 }
 
 type Plan = Pick<
@@ -347,7 +365,7 @@ export function plannedSets(
 	prescription: Prescription;
 } {
 	const p = prescriptionFor(ctx, exerciseId, plan);
-	const last = lastWorking(ctx, exerciseId);
+	const last = lastWorkingLoads(ctx, exerciseId);
 	const source = engineSource(p);
 	const sets: Ghost[] = [];
 	for (const [i, s] of p.sets.entries()) {
@@ -639,7 +657,7 @@ export function addExercise(
 		ctx.exercises.get(exerciseId)?.mechanic === "isolation"
 			? ctx.settings.rest.accessory
 			: ctx.settings.rest.secondary;
-	const last = lastWorking(ctx, exerciseId);
+	const last = lastWorkingLoads(ctx, exerciseId);
 	if (isTimedIn(ctx, exerciseId)) {
 		const timed = timedSets(ctx, exerciseId, last.length || DEFAULT_PLAN.sets);
 		const entry = timedEntry(
@@ -1175,11 +1193,16 @@ const parseSourceRaw = (v: string | null | undefined): GhostSource | null => {
 	return p.kind === "estimate" ? `estimate:${p.fromId}` : p.kind;
 };
 
-/** One tap: done, with the ghost values when nothing was typed. Tapping again undoes it. */
+/**
+ * One tap: done, with the ghost values when nothing was typed. Tapping again undoes it.
+ * `bodyweight`: the entry is logged in "bw" mode (setModeOf), so no weight means bodyweight
+ * alone and stays empty instead of 0 kg.
+ */
 export function toggleComplete(
 	s: ActiveSession,
 	setId: string,
 	now: number,
+	bodyweight = false,
 ): Step & { completed: boolean } {
 	const cur = s.sets.find((x) => x.id === setId);
 	if (!cur) return { state: s, changes: [], completed: false };
@@ -1205,8 +1228,9 @@ export function toggleComplete(
 		return { state: s, changes: [], completed: false };
 	const row = {
 		...cur,
-		// Timed sets keep no load unless one was planned or typed (a loaded carry).
-		weightKg: weightKg ?? (timed ? null : 0),
+		// Timed sets keep no load unless one was planned or typed (a loaded carry), and
+		// bodyweight sets none unless weight was added.
+		weightKg: weightKg ?? (timed || bodyweight ? null : 0),
 		reps: reps ?? null,
 		...(timed ? { seconds } : {}),
 		completedAt: now,
@@ -1732,7 +1756,9 @@ export function foldSession(boot: Bootstrap, s: ActiveSession): Bootstrap {
 
 /**
  * How an entry's sets are logged, from its sets and the exercise's load type. The library only
- * reports band and bodyweight load types to someone with the Health & energy plan or bands.
+ * reports band load types to someone with the Health & energy plan or bands. Bodyweight work is
+ * reps only in a Health & energy entry; anywhere else it is "bw": the kg is weight added (dips
+ * with a belt), left empty for bodyweight alone.
  */
 export function setModeOf(
 	sets: SetRow[],
@@ -1742,6 +1768,6 @@ export function setModeOf(
 	if (isTimedEntry(sets, exercise)) return "time";
 	if (exercise?.loadType === "band" || sets.some((s) => s.band != null))
 		return "band";
-	if (health && exercise?.loadType === "bodyweight") return "reps";
+	if (isBodyweightLoad(exercise)) return health ? "reps" : "bw";
 	return "kg";
 }

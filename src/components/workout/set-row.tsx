@@ -9,9 +9,10 @@ import { NumInput } from "./num-input.tsx";
 
 /**
  * How a set is logged: kg × reps (loaded), reps only (body weight), band × reps, or seconds
- * (holds and carries). Health & energy entries use all four; strength entries use "kg".
+ * (holds and carries). Health & energy entries use all four; strength entries use "kg", and
+ * "bw" for bodyweight work: kg added × reps, the kg left empty for bodyweight alone.
  */
-export type SetMode = "kg" | "reps" | "band" | "time";
+export type SetMode = "kg" | "bw" | "reps" | "band" | "time";
 
 export type SetPatch = Partial<
 	Pick<SetRow, "weightKg" | "reps" | "band" | "seconds">
@@ -20,6 +21,7 @@ export type SetPatch = Partial<
 /** Grid columns per mode: number · inputs · done. */
 export const SET_GRID: Record<SetMode, string> = {
 	kg: "grid-cols-[2.75rem_1fr_auto_1fr_3.25rem]",
+	bw: "grid-cols-[2.75rem_1fr_auto_1fr_3.25rem]",
 	band: "grid-cols-[2.75rem_1fr_auto_1fr_3.25rem]",
 	reps: "grid-cols-[2.75rem_1fr_3.25rem]",
 	time: "grid-cols-[2.75rem_1fr_3.25rem]",
@@ -55,7 +57,10 @@ export function SetRowView({
 	const short = t.setTypeShort[set.setType];
 	// Where the ghost weight came from, while it is the ghost (nothing typed, not done).
 	const source =
-		mode === "kg" && !done && set.weightKg == null && set.targetWeightKg
+		(mode === "kg" || mode === "bw") &&
+		!done &&
+		set.weightKg == null &&
+		set.targetWeightKg
 			? parseSource(set.targetSource)
 			: null;
 	const lastLine = last && format(t.workout.lastTime, { value: last });
@@ -140,9 +145,14 @@ export function SetRowView({
 		inputs = (
 			<>
 				<NumInput
-					label={format(t.workout.weightOf, { n: index })}
+					label={format(
+						mode === "bw" ? t.workout.addedWeightOf : t.workout.weightOf,
+						{ n: index },
+					)}
 					value={set.weightKg}
 					ghost={set.targetWeightKg}
+					// Bodyweight work: empty reads as bodyweight alone.
+					empty={mode === "bw" ? t.workout.bw : undefined}
 					done={done}
 					onChange={(v) => onChange({ weightKg: v })}
 				/>

@@ -3,8 +3,10 @@
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import * as s from "#/db/schema/index.ts";
+import { addedKg, isBodyweightLoad } from "#/engine/settings.ts";
 import { isTimed, isTimedSet } from "#/engine/timed.ts";
 import { mine, mineAnd, uid } from "./context.ts";
+import { loadTypesOf } from "./exercises.ts";
 
 export function exportJson() {
 	const ownCustom = and(
@@ -111,6 +113,7 @@ const CSV_COLUMNS = [
 	"notes",
 	"seconds",
 	"target_seconds",
+	"load",
 ] as const;
 
 export function csvCell(v: unknown): string {
@@ -173,6 +176,7 @@ export function exportCsv(): string {
 		);
 	const iso = (n: number | null) =>
 		n == null ? null : new Date(n).toISOString();
+	const loadTypes = loadTypesOf(rows.map((r) => r.exerciseId));
 	const lines = [CSV_COLUMNS.join(",")];
 	for (const r of rows) {
 		// Holds and carries: seconds, and no effort rating even if one was stored.
@@ -183,6 +187,11 @@ export function exportCsv(): string {
 				force: r.force,
 			}),
 		});
+		// Bodyweight work: weight_kg is the weight added (empty for bodyweight alone) and load
+		// reads "BW" or "BW +10 kg".
+		const bodyweight =
+			!timed && isBodyweightLoad({ loadType: loadTypes.get(r.exerciseId) });
+		const added = bodyweight ? addedKg(r.weightKg) : null;
 		lines.push(
 			[
 				r.sessionId,
@@ -193,7 +202,7 @@ export function exportCsv(): string {
 				r.entryPos + 1,
 				r.pos + 1,
 				r.setType,
-				r.weightKg,
+				bodyweight ? added : r.weightKg,
 				r.reps,
 				timed ? null : r.rpe,
 				timed ? null : r.rir,
@@ -205,6 +214,7 @@ export function exportCsv(): string {
 				r.notes,
 				r.seconds,
 				r.targetSeconds,
+				bodyweight ? (added == null ? "BW" : `BW +${added} kg`) : null,
 			]
 				.map(csvCell)
 				.join(","),

@@ -41,8 +41,9 @@ import {
 	PageHeader,
 } from "#/components/ui.tsx";
 import type { Prescription } from "#/engine/progression.ts";
+import { addedKg, isBodyweightLoad } from "#/engine/settings.ts";
 import { useNow } from "#/hooks/use-now.ts";
-import { fmt, format, useT } from "#/i18n/index.ts";
+import { fmt, format, type Messages, useT } from "#/i18n/index.ts";
 import type {
 	Bootstrap,
 	ProgrammeDto,
@@ -56,6 +57,7 @@ import {
 	useStartWorkout,
 	useUi,
 } from "#/lib/hooks.ts";
+import { loadText } from "#/lib/set-view.ts";
 import { ctxFor, isTimedIn, plannedSets, timedSets } from "#/lib/workout.ts";
 
 export const Route = createFileRoute("/")({ component: Today });
@@ -274,15 +276,23 @@ function RunToday({ s, reload }: { s: RunningDto | null; reload: () => void }) {
 const rowLink =
 	"flex min-h-12 items-center gap-3 rounded-2xl border bg-card px-4 font-medium";
 
-/** "82.5 kg × 8" for the first working set, or just the reps without a load. */
-function ghostText(p: Pick<Prescription, "sets">): string | null {
+/**
+ * "82.5 kg × 8" for the first working set (bodyweight work: "+10 kg × 8" with weight added), or
+ * nothing without a load: the reason says the reps.
+ */
+function ghostText(
+	p: Pick<Prescription, "sets">,
+	bodyweight: boolean,
+	t: Messages,
+): string | null {
 	const first = p.sets[0];
 	if (!first) return null;
 	const top = p.sets.reduce<number | null>(
 		(m, s) => (s.kg == null ? m : Math.max(m ?? 0, s.kg)),
 		null,
 	);
-	return top == null ? null : `${fmt.kg(top)} kg × ${first.reps}`;
+	if (top == null || (bodyweight && addedKg(top) == null)) return null;
+	return `${loadText(top, bodyweight, t)} × ${first.reps}`;
 }
 
 const phaseKey = {
@@ -381,12 +391,16 @@ function ProgrammeToday({
 								: null;
 							const planned = timed ? null : plannedSets(ctx, e.exerciseId, e);
 							const ghost = planned
-								? ghostText({
-										sets: planned.sets.map((s) => ({
-											kg: s.weightKg,
-											reps: s.reps ?? 0,
-										})),
-									})
+								? ghostText(
+										{
+											sets: planned.sets.map((s) => ({
+												kg: s.weightKg,
+												reps: s.reps ?? 0,
+											})),
+										},
+										isBodyweightLoad(exercises.get(e.exerciseId)),
+										t,
+									)
 								: null;
 							const reason = timed ? timed.text : planned?.prescription.text;
 							return (

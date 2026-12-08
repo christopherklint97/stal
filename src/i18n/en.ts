@@ -211,6 +211,10 @@ export const en = {
 		colDone: "Done",
 		setOptions: "Set {n} options",
 		weightOf: "Set {n} weight, kg",
+		/** Bodyweight work: the kg column is weight added; empty means bodyweight alone. */
+		colAddedKg: "+kg",
+		bw: "BW",
+		addedWeightOf: "Set {n} added weight, kg (empty = bodyweight)",
 		repsOf: "Set {n} reps",
 		completeSet: "Complete set {n}",
 		undoSet: "Undo set {n}",

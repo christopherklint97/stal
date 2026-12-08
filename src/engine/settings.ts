@@ -10,6 +10,19 @@ export type LoadType =
 	| "band"
 	| "other";
 
+/**
+ * Bodyweight work (dips, pull-ups, hanging leg raises): the kg logged is weight added on top
+ * (a belt or vest), and none means bodyweight alone. One answer for the logger, the engine,
+ * every screen that shows a set, the CSV and the coach.
+ */
+export const isBodyweightLoad = (
+	exercise: { loadType?: string | null } | null | undefined,
+): boolean => exercise?.loadType === "bodyweight";
+
+/** Weight added to a bodyweight set, or null for bodyweight alone (0 counts as none). */
+export const addedKg = (kg: number | null | undefined): number | null =>
+	kg != null && kg > 0 ? kg : null;
+
 export type PlateStock = { kg: number; pairs: number };
 
 export type GymSettings = {

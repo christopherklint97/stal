@@ -156,7 +156,11 @@ export function EntryCard({
 				) : (
 					<>
 						<span className="text-center">
-							{mode === "band" ? t.health.logger.colBand : "kg"}
+							{mode === "band"
+								? t.health.logger.colBand
+								: mode === "bw"
+									? t.workout.colAddedKg
+									: "kg"}
 						</span>
 						<span aria-hidden> </span>
 						<span className="text-center">{t.workout.colReps}</span>
@@ -177,7 +181,7 @@ export function EntryCard({
 							// Holds show last time's seconds; Health & energy holds keep their own view.
 							last={
 								prev && !(health && mode === "time")
-									? lastText(prev, mode === "time")
+									? lastText(prev, mode === "time", mode === "bw", t)
 									: null
 							}
 							mode={mode}

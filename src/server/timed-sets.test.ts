@@ -214,7 +214,7 @@ describe("timed sets on the server screens", () => {
 		const { text } = await call<null>(u, "GET", "/api/export?format=csv");
 		const [head, ...lines] = text.trim().split("\r\n");
 		const cols = head.split(",");
-		expect(cols.slice(-2)).toEqual(["seconds", "target_seconds"]);
+		expect(cols.slice(-3, -1)).toEqual(["seconds", "target_seconds"]);
 		const at = (line: string, col: string) =>
 			line.split(",")[cols.indexOf(col)];
 		const planks = lines.filter((l) => at(l, "exercise_id") === PLANK);
