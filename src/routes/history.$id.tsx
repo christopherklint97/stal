@@ -7,6 +7,7 @@ import { NumInput } from "#/components/workout/num-input.tsx";
 import { QuickEffort } from "#/components/workout/quick-effort.tsx";
 import { SetMenu } from "#/components/workout/set-menu.tsx";
 import { PR_PRIORITY } from "#/engine/records.ts";
+import { isBodyweightLoad } from "#/engine/settings.ts";
 import { isTimedEntry, isTimedSet, tonnageOf } from "#/engine/timed.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import type { ActiveSession, SessionDetail } from "#/lib/api-types.ts";
@@ -257,8 +258,14 @@ function SessionPage() {
 								<ol className="mt-2 space-y-1">
 									{e.sets.map((s, i) => {
 										const pr = prBySet.get(s.id);
-										// A hold reads "60 s", never "– kg × –", and no RIR even if one is stored.
-										const view = setView(s, timedEntry(e) || isTimedSet(s), t);
+										// A hold reads "60 s", never "– kg × –", and no RIR even if one is stored;
+										// bodyweight work "BW × 10" or "+10 kg × 8".
+										const view = setView(
+											s,
+											timedEntry(e) || isTimedSet(s),
+											t,
+											isBodyweightLoad(exercises.get(e.exerciseId)),
+										);
 										return (
 											<li
 												key={s.id}
@@ -398,12 +405,19 @@ function EditEntry({
 									</span>
 								)}
 							</button>
-							{mode === "kg" ? (
+							{mode === "kg" || mode === "bw" ? (
 								<>
 									<NumInput
-										label={format(t.workout.weightOf, { n: index })}
+										label={format(
+											mode === "bw"
+												? t.workout.addedWeightOf
+												: t.workout.weightOf,
+											{ n: index },
+										)}
 										value={s.weightKg}
 										ghost={s.targetWeightKg}
+										// Bodyweight work: empty reads as bodyweight alone.
+										empty={mode === "bw" ? t.workout.bw : undefined}
 										onChange={(v) => onSet(s.id, { weightKg: v })}
 									/>
 									<span className="text-muted-foreground" aria-hidden>
@@ -421,7 +435,7 @@ function EditEntry({
 									decimals={false}
 									onChange={(v) => onSet(s.id, { seconds: v })}
 								/>
-							) : mode === "kg" || mode === "reps" ? (
+							) : mode === "kg" || mode === "bw" || mode === "reps" ? (
 								<NumInput
 									label={format(t.workout.repsOf, { n: index })}
 									value={s.reps}

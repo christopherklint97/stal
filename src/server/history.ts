@@ -13,6 +13,8 @@ import {
 	emptyBests,
 	type PrSet,
 } from "#/engine/records.ts";
+import { addedKg, isBodyweightLoad } from "#/engine/settings.ts";
+import { tr } from "#/engine/text.ts";
 import { heldOf, isTimed, isTimedEntry, tonnageOf } from "#/engine/timed.ts";
 import type {
 	ActiveSession,
@@ -22,12 +24,19 @@ import type {
 } from "#/lib/api-types.ts";
 import type { EntryRow, SessionRow, SetRow, SetType } from "#/lib/sync-ops.ts";
 import { mineAnd, owned } from "./context.ts";
-import { localName } from "./exercises.ts";
+import { loadTypesOf, localName } from "./exercises.ts";
 import { HttpError } from "./http.ts";
 import { countedSets } from "./records.ts";
 
-const fmtTop = (w: number | null, r: number | null) =>
-	w == null || r == null ? null : `${Number(w.toFixed(2))} × ${r}`;
+const fmtTop = (w: number | null, r: number | null, bodyweight = false) => {
+	if (r == null) return null;
+	// Bodyweight work: "BW × 10" alone, "+10 × 8" with weight added (src/lib/set-view.ts).
+	if (bodyweight) {
+		const added = addedKg(w);
+		return `${added == null ? tr({ en: "BW", sv: "KV" }) : `+${Number(added.toFixed(2))}`} × ${r}`;
+	}
+	return w == null ? null : `${Number(w.toFixed(2))} × ${r}`;
+};
 
 /** Per exercise: last session's sets (ghost values), recent session-best e1RMs and bests. */
 export function performanceSummary(excludeSessionId?: string) {
@@ -213,6 +222,7 @@ export function listHistory(
 		)
 		.all()
 		.filter((s) => s.completedAt != null);
+	const loadTypes = loadTypesOf(entries.map((e) => e.exerciseId));
 	const prCounts = new Map<string, number>();
 	for (const p of db
 		.select({
@@ -259,16 +269,27 @@ export function listHistory(
 							bestSeconds: held.length ? Math.max(...held) : null,
 						};
 					}
+					const bodyweight = isBodyweightLoad({
+						loadType: loadTypes.get(e.exerciseId),
+					});
+					// Bodyweight alone has no e1RM: the most added weight, then the most reps.
+					const better = (
+						x: (typeof mine)[number],
+						best: (typeof mine)[number],
+					) =>
+						bodyweight
+							? (addedKg(x.weightKg) ?? 0) - (addedKg(best.weightKg) ?? 0) ||
+								(x.reps ?? 0) - (best.reps ?? 0)
+							: (x.e1rmKg ?? 0) - (best.e1rmKg ?? 0);
 					const top = mine.reduce<(typeof mine)[number] | null>(
-						(best, x) =>
-							!best || (x.e1rmKg ?? 0) > (best.e1rmKg ?? 0) ? x : best,
+						(best, x) => (!best || better(x, best) > 0 ? x : best),
 						null,
 					);
 					return {
 						exerciseId: e.exerciseId,
 						name: localName(e),
 						sets: mine.length,
-						top: top ? fmtTop(top.weightKg, top.reps) : null,
+						top: top ? fmtTop(top.weightKg, top.reps, bodyweight) : null,
 					};
 				}),
 		};

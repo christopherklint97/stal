@@ -5,6 +5,7 @@
 //
 // Modes:
 // - ramp:      comeback ramp-in weeks; e1RM-based loads at RPE 6–7 (src/engine/comeback.ts).
+//              Bodyweight work with no weight added gets reps at the ramp's RIR instead.
 // - lp:        linear progression on main lifts after the ramp. Add load each exposure while
 //              every set hits its reps and the top set is ≤ RPE 8.5; after 2 stalls switch to
 //              rpe (02 §1.1 recommended defaults; ACSM 2009 / NSCA [W]).
@@ -37,7 +38,7 @@ import {
 	READINESS_MAX_SET_CUT,
 	type ReadinessLevel,
 } from "./readiness.ts";
-import type { GymSettings, LoadType } from "./settings.ts";
+import { addedKg, type GymSettings, type LoadType } from "./settings.ts";
 import { DEFAULT_RIR, MAX_JUMP, suggestLoad } from "./suggest.ts";
 import { num, tr } from "./text.ts";
 import { timedReasonText } from "./timed.ts";
@@ -260,8 +261,13 @@ type ReasonCode =
 	  }
 	| { code: "dp_add_reps"; reps: number[] }
 	| { code: "dp_hold"; dropped: number }
-	| { code: "deload"; kind: "planned" | "reactive" }
-	| { code: "bodyweight"; reps: number[] }
+	/** `bodyweight`: bodyweight alone, so no load to lighten. */
+	| { code: "deload"; kind: "planned" | "reactive"; bodyweight?: boolean }
+	/**
+	 * Bodyweight alone: reps per set. In a ramp-in week (`rir` set) the ramp's effort goes with
+	 * them, never "pick a weight".
+	 */
+	| { code: "bodyweight"; reps: number[]; rir?: number }
 	/**
 	 * A hold or carry (src/engine/timed.ts): `seconds` per set next time, from the shortest hold
 	 * last time (`shortest`; null the first time). Only in "What changed for next time".
@@ -447,6 +453,16 @@ function reasonBody(r: Reason): string {
 				sv: `Samma vikt: ${r.dropped} färre reps än gången innan`,
 			});
 		case "deload":
+			if (r.bodyweight)
+				return r.kind === "reactive"
+					? tr({
+							en: "Deload (signals agreed): half the sets at bodyweight, RIR 3+",
+							sv: "Deload (signalerna är överens): halva seten med kroppsvikt, RIR 3+",
+						})
+					: tr({
+							en: "Planned deload: half the sets at bodyweight, RIR 3+",
+							sv: "Planerad deload: halva seten med kroppsvikt, RIR 3+",
+						});
 			return r.kind === "reactive"
 				? tr({
 						en: "Deload (signals agreed): half the sets, 95 % load, RIR 3+",
@@ -456,11 +472,21 @@ function reasonBody(r: Reason): string {
 						en: "Planned deload: half the sets, 95 % load, RIR 3+",
 						sv: "Planerad deload: halva seten, 95 % vikt, RIR 3+",
 					});
-		case "bodyweight":
+		case "bodyweight": {
+			if (r.rir != null) {
+				const reps = r.reps.every((n) => n === r.reps[0])
+					? String(r.reps[0])
+					: r.reps.join(", ");
+				return tr({
+					en: `Ramp-in: ${reps} reps at RIR ${r.rir}, bodyweight`,
+					sv: `Upptrappning: ${reps} reps på RIR ${num(r.rir)}, kroppsvikt`,
+				});
+			}
 			return tr({
 				en: `Bodyweight: aim for ${r.reps.join(", ")}`,
 				sv: `Kroppsvikt: sikta på ${r.reps.join(", ")}`,
 			});
+		}
 		case "timed":
 			return timedReasonText(r.seconds, r.shortest);
 		case "estimate":
@@ -766,6 +792,12 @@ export function prescribe(input: PrescribeInput): Prescription {
 			deload === "reactive"
 				? Math.max(1, Math.round(plan.sets * DELOAD_SETS))
 				: plan.sets;
+		if (bodyweightOnly(input))
+			return finish(input, "deload", repeat(sets, null, plan.repMax), {
+				code: "deload",
+				kind: deload,
+				bodyweight: true,
+			});
 		const last = lastComparable(input.state, plan.repMin, plan.repMax);
 		const lastTop = last ? topKg(last) : null;
 		const deloadRir = Math.max(rir, DELOAD_MIN_RIR);
@@ -788,6 +820,8 @@ export function prescribe(input: PrescribeInput): Prescription {
 	}
 
 	if (input.phase === "ramp_in") {
+		// Bodyweight alone: reps at the ramp's effort, nothing to pick a weight for.
+		if (bodyweightOnly(input)) return bodyweight(input, rir);
 		const base = e1rmBased(input, plan.repMax, rir, input.loadMultiplier ?? 1);
 		const est =
 			base.kg == null
@@ -825,7 +859,26 @@ export function prescribe(input: PrescribeInput): Prescription {
 	return doubleProgression(input, rir);
 }
 
-function bodyweight(input: PrescribeInput): Prescription {
+/**
+ * Bodyweight work with no weight added on its last comparable exposure (or none logged yet):
+ * reps targets only. Weight added there (weighted dips) keeps the kg path: the logger's ghost
+ * follows last time's added weight.
+ */
+function bodyweightOnly(input: PrescribeInput): boolean {
+	if (input.loadType !== "bodyweight") return false;
+	const last = lastComparable(
+		input.state,
+		input.plan.repMin,
+		input.plan.repMax,
+	);
+	return !last || !working(last).some((s) => addedKg(s.kg) != null);
+}
+
+/**
+ * Reps per set: one more than last time, up to the top of the range (the top the first time).
+ * `rampRir`: a ramp-in week, prescribed at that effort.
+ */
+function bodyweight(input: PrescribeInput, rampRir?: number): Prescription {
 	const { plan } = input;
 	const last = lastComparable(input.state, plan.repMin, plan.repMax);
 	const prev = last ? working(last) : [];
@@ -835,9 +888,11 @@ function bodyweight(input: PrescribeInput): Prescription {
 	});
 	return finish(
 		input,
-		"double",
+		rampRir != null ? "ramp" : "double",
 		reps.map((r) => ({ kg: null, reps: r })),
-		{ code: "bodyweight", reps },
+		rampRir != null
+			? { code: "bodyweight", reps, rir: rampRir }
+			: { code: "bodyweight", reps },
 	);
 }
 

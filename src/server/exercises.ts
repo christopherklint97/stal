@@ -104,6 +104,14 @@ export function listExercises(ids?: string[]): ExerciseSummary[] {
 		}));
 }
 
+/** How each exercise's load is entered for the current user (listExercises), by id. */
+export function loadTypesOf(ids: readonly string[]): Map<string, LoadType> {
+	if (ids.length === 0) return new Map();
+	return new Map(
+		listExercises([...new Set(ids)]).map((e) => [e.id, e.loadType]),
+	);
+}
+
 const LOAD_TYPES = [
 	"barbell",
 	"dumbbell",

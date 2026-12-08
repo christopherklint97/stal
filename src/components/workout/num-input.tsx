@@ -13,6 +13,7 @@ export function NumInput({
 	decimals = true,
 	className,
 	done,
+	empty = "–",
 }: {
 	value: number | null;
 	ghost: number | null;
@@ -21,6 +22,8 @@ export function NumInput({
 	decimals?: boolean;
 	className?: string;
 	done?: boolean;
+	/** Placeholder with no ghost value ("BW" for bodyweight work). */
+	empty?: string;
 }) {
 	const [draft, setDraft] = useState(value == null ? "" : String(value));
 	useEffect(() => {
@@ -40,7 +43,7 @@ export function NumInput({
 				done && "border-transparent bg-transparent",
 				className,
 			)}
-			placeholder={ghost == null ? "–" : String(ghost)}
+			placeholder={ghost == null ? empty : String(ghost)}
 			value={draft}
 			onFocus={(e) => e.currentTarget.select()}
 			onChange={(e) => {

@@ -6,7 +6,8 @@ behind a Cloudflare tunnel, and speaks English and Swedish.
 
 - **Fast logging:** last time's numbers pre-filled as ghost values, one tap to complete a set,
   one tap to add one. Set types (warm-up, working, drop, AMRAP, failure), optional RPE or RIR,
-  notes, and swapping an exercise mid-session.
+  notes, and swapping an exercise mid-session. Bodyweight moves (dips, pull-ups, leg raises) log
+  reps, with the kg field for weight added on top: left empty they read "BW × 10".
 - **Offline first:** the workout lives on the phone (IndexedDB). Every change goes to a write
   queue first and syncs when the server is reachable; nothing logged is lost to a dead signal.
 - **Rest timer:** starts on its own after a set, keeps the screen on, and asks the server for a
