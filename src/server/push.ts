@@ -1,7 +1,7 @@
 // Web push to a user's devices. A subscription (one browser on one device) belongs to the user
 // who last subscribed with it, so a shared phone only gets the signed-in account's pushes.
 import { eq } from "drizzle-orm";
-import webpush from "web-push";
+import * as webpush from "web-push";
 import { db } from "#/db/index.ts";
 import { pushSubscriptions } from "#/db/schema/index.ts";
 import { mine, mineAnd, owned, uid } from "./context.ts";
@@ -49,6 +49,17 @@ export async function pushToUser(
 	ttlSeconds = 300,
 ): Promise<number> {
 	if (!pushEnabled) return 0;
+	return sendToUser(msg, ttlSeconds);
+}
+
+/**
+ * The send path behind `pushToUser`, minus the "is push configured" check: it uses whatever
+ * VAPID details web-push holds (set above from env; tests set throwaway keys).
+ */
+export async function sendToUser(
+	msg: PushMessage,
+	ttlSeconds = 300,
+): Promise<number> {
 	const subs = db
 		.select()
 		.from(pushSubscriptions)
