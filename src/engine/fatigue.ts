@@ -20,10 +20,7 @@ import { isFlat, liftTrend } from "./trend.ts";
 const DAY = 86_400_000;
 
 export type SignalCode =
-	| "e1rm_flat"
-	| "rep_dropoff"
-	| "missed_reps"
-	| "low_readiness";
+	"e1rm_flat" | "rep_dropoff" | "missed_reps" | "low_readiness";
 
 export type Signal = {
 	code: SignalCode;

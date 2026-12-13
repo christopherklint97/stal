@@ -276,11 +276,7 @@ export function prescriptionFor(
  * previous set in this session ("previous").
  */
 export type GhostSource =
-	| "engine"
-	| "last"
-	| "previous"
-	| "lightest"
-	| `estimate:${string}`;
+	"engine" | "last" | "previous" | "lightest" | `estimate:${string}`;
 
 export type Ghost = {
 	weightKg: number | null;

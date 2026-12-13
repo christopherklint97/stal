@@ -46,9 +46,7 @@ export type Bump = { at: number; exerciseId: string };
 
 /** How a rung's exercise is loaded: bodyweight, a band, or kg with a step. */
 export type LoadKind =
-	| { kind: "bw" }
-	| { kind: "band" }
-	| { kind: "kg"; step: number };
+	{ kind: "bw" } | { kind: "band" } | { kind: "kg"; step: number };
 
 export type PatternState = {
 	pattern: Pattern;

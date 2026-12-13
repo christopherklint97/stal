@@ -45,12 +45,7 @@ import { timedReasonText } from "./timed.ts";
 import type { Point } from "./trend.ts";
 
 export type Progression =
-	| "ramp"
-	| "lp"
-	| "rpe"
-	| "double"
-	| "deload"
-	| "calibrate";
+	"ramp" | "lp" | "rpe" | "double" | "deload" | "calibrate";
 
 export type ExposureSet = {
 	setType: string;
