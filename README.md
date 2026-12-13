@@ -62,7 +62,13 @@ behind a Cloudflare tunnel, and speaks English and Swedish.
     gym), with Stål's own entries for the gaps (band rows, chair and wall variations, carries).
     Reps rise within 8–15, then the next band, a heavier dumbbell or a harder variation; holds
     add 5 seconds. One effort chip per exercise (Easy / Good / Hard / Couldn't finish) drives
-    it. Sets log as reps, band × reps, kg × reps or seconds.
+    it. Sets log as reps, band × reps, kg × reps or seconds. Too easy? "Harder version" (in an
+    exercise's menu, the swap list or its how-to sheet on Today) moves that movement one step up
+    from now on, after a plain-words confirmation; not while light, pregnancy or postpartum mode
+    or a pain flag keeps it easy. Placed at the bottom by her answers, an easy first time at the
+    top of the range moves two steps instead of one (not for legs and hips at 65+).
+  - **How to do it:** exercise names on Today and in the logger open the steps (in her
+    language), the muscles worked and, for the dataset's exercises, a start and end picture.
   - **Daily check-in** (energy, mood, sleep, feeling ill): a low day offers gentler options and
     never adds; ten low days in two weeks shows a fixed note to talk to a doctor or vårdcentral
     and keeps the week light. Walks and other activities are logged by hand.
@@ -99,7 +105,9 @@ bun run typecheck
 bun run test
 ```
 
-The exercise library is seeded from `vendor/free-exercise-db` on first start.
+The exercise library is seeded from `vendor/free-exercise-db` on first start. Its pictures for
+the exercises the plans use live in `public/exercise-images`; `bun scripts/exercise-images.ts`
+downloads them again from the pinned dataset commit (see `vendor/free-exercise-db/NOTICE.md`).
 
 The coach is off without `OPENROUTER_API_KEY`. For local work on the coach screens,
 `COACH_FIXTURES=1` swaps the model for scripted replies (ignored in production). Tests never
@@ -165,7 +173,8 @@ Only the owner account gets Garmin sync (see below).
   Changing the password in Settings has its own limit (5 wrong current passwords per 15
   minutes).
 - **Default deny:** everything needs a session except the sign-in page, `GET /api/health` and
-  static build files (JavaScript, CSS, icons; they contain no data). Pages redirect to the
+  static build files (JavaScript, CSS, icons, the vendored exercise pictures; they contain no
+  data). Pages redirect to the
   sign-in page, API calls get 401.
 - **Cross-site requests:** every write must carry an `Origin` equal to `PUBLIC_URL` (and
   `Sec-Fetch-Site: same-origin` when sent), the sign-in form included.

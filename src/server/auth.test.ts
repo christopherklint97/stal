@@ -634,6 +634,7 @@ describe("gate", () => {
 			"/sw.js",
 			"/manifest.webmanifest",
 			"/assets/x.js",
+			"/exercise-images/Bodyweight_Squat/0.jpg",
 		])
 			expect(gate(req(p)).kind).toBe("public");
 		const page = gate(

@@ -508,8 +508,13 @@ export function isPublicPath(method: string, pathname: string): boolean {
 	const m = method.toUpperCase();
 	if (pathname === "/login") return m === "GET" || m === "HEAD" || m === "POST";
 	if (!(m === "GET" || m === "HEAD")) return false;
-	// Hashed build files carry no data (an old build's are served from the archive).
-	return PUBLIC_EXACT.has(pathname) || pathname.startsWith("/assets/");
+	// Hashed build files and the vendored exercise pictures carry no data (an old build's
+	// files are served from the archive).
+	return (
+		PUBLIC_EXACT.has(pathname) ||
+		pathname.startsWith("/assets/") ||
+		pathname.startsWith("/exercise-images/")
+	);
 }
 
 export const publicOrigin = () => new URL(env.PUBLIC_URL).origin;

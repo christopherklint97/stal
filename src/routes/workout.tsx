@@ -1,6 +1,8 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Dumbbell, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
+import { HarderButton, HarderSheet } from "#/components/harder.tsx";
+import { HowToSheet } from "#/components/how-to.tsx";
 import { SyncStatus } from "#/components/sync-status.tsx";
 import {
 	Button,
@@ -58,6 +60,7 @@ import {
 	setModeOf,
 	setsOf,
 	swapExercise,
+	swapPlanned,
 	toggleComplete,
 	updateEntry,
 	updateSession,
@@ -107,6 +110,8 @@ function WorkoutPage() {
 		{ mode: "add" } | { mode: "swap"; entryId: string } | null
 	>(null);
 	const [finishing, setFinishing] = useState(false);
+	const [howTo, setHowTo] = useState<string | null>(null);
+	const [harderFor, setHarderFor] = useState<string | null>(null);
 	const [feedback, setFeedback] = useState<Feedback>({});
 
 	const entries = useMemo(
@@ -145,6 +150,11 @@ function WorkoutPage() {
 	const selectedEntry = active.entries.find((e) => e.id === entryMenu) ?? null;
 	const warmupEntry = active.entries.find((e) => e.id === warmupFor) ?? null;
 	const generalWarmup = generalWarmupEntry(active);
+	// A Health & energy strength slot (`pattern@level`) can go one rung up.
+	const harderSlot = (entryId: string | null) => {
+		const e = active.entries.find((x) => x.id === entryId);
+		return e?.progression === "health" && e.slot?.includes("@") ? e.slot : null;
+	};
 	const profile = boot.health?.profile;
 	const plain = !profile?.detailed;
 	const effortUser = effortUserOf(boot);
@@ -290,6 +300,7 @@ function WorkoutPage() {
 						onSetMenu={setSetMenu}
 						onAddSet={() => apply((s) => addSet(s, entry.id, Date.now()))}
 						onMenu={() => setEntryMenu(entry.id)}
+						onHowTo={() => setHowTo(entry.exerciseId)}
 						rest={{
 							onStart: () => {
 								unlockAudio();
@@ -374,6 +385,14 @@ function WorkoutPage() {
 					if (entryMenu) setPicker({ mode: "swap", entryId: entryMenu });
 					setEntryMenu(null);
 				}}
+				onHarder={
+					harderSlot(entryMenu)
+						? () => {
+								setHarderFor(entryMenu);
+								setEntryMenu(null);
+							}
+						: undefined
+				}
 				onChange={(patch) =>
 					selectedEntry &&
 					apply((s) => updateEntry(s, selectedEntry.id, patch, Date.now()))
@@ -416,6 +435,29 @@ function WorkoutPage() {
 					if (picker.mode === "add") apply((s) => addExercise(s, ctx, e.id));
 					else apply((s) => swapExercise(s, ctx, picker.entryId, e.id));
 				}}
+				extra={
+					picker?.mode === "swap" && harderSlot(picker.entryId) ? (
+						<HarderButton
+							onClick={() => {
+								setHarderFor(picker.entryId);
+								setPicker(null);
+							}}
+						/>
+					) : undefined
+				}
+			/>
+			<HarderSheet
+				slot={harderSlot(harderFor)}
+				at={active.session.startedAt}
+				onOpenChange={(o) => !o && setHarderFor(null)}
+				onApplied={(planned) => {
+					const id = harderFor;
+					if (id) apply((s) => swapPlanned(s, id, planned, Date.now()));
+				}}
+			/>
+			<HowToSheet
+				exerciseId={howTo}
+				onOpenChange={(o) => !o && setHowTo(null)}
 			/>
 			<Sheet
 				open={finishing}

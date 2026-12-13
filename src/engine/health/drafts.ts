@@ -3,7 +3,8 @@
 // pattern at the same or an easier rung, move a session within the week, use the 10-minute
 // version, change an aerobic session's kind of movement (same minutes), and update her
 // equipment, days or minutes. It may not advance a rung, raise targets, start the walk–run path
-// or work around a paused plan. Pure: the server builds the context, this module answers, with
+// or work around a paused plan. Her own "Harder version" request goes through the same check
+// with `harderOk`: one rung up, never on a slot kept conservative. Pure: the server builds the context, this module answers, with
 // the same Validation shape as the other drafts.
 import { tr } from "../text.ts";
 import type { Rung } from "./ladders.ts";
@@ -67,6 +68,16 @@ export type HealthCtx = {
 	name: (exerciseId: string) => string;
 	/** The walk–run path is allowed (not pregnant, no screen block) and she opted in. */
 	runOk: boolean;
+	/**
+	 * The slot is kept on reps only (light, pregnancy or postpartum mode, or an amber pain flag on
+	 * its region). Unknown means conservative.
+	 */
+	conservative?: (slot: string) => boolean;
+	/**
+	 * She asked for the harder version herself: one rung up is allowed where the slot isn't
+	 * conservative. Coach drafts never set this; they stay at the same or an easier rung.
+	 */
+	harderOk?: boolean;
 };
 
 type V = { code: string; message: string };
@@ -147,6 +158,8 @@ const DISLIKE: Partial<Record<ActivityKind, Modality>> = {
 };
 
 const SLOT = new RegExp(`^(${PATTERNS.join("|")})@(none|bands|db|gym)$`);
+/** A strength slot id, `pattern@level`. */
+export const isHealthSlot = (slot: string) => SLOT.test(slot);
 
 export function validateHealthDraft(
 	payload: HealthDraftPayload,
@@ -235,7 +248,11 @@ export function validateHealthDraft(
 			return done();
 		}
 		const ladder = ctx.ladder(payload.slot);
-		const to = ladder.findIndex((r) => r.ex === payload.toExerciseId);
+		// Her harder version may be the next rung's slow or paused take on the same exercise.
+		const to =
+			ctx.harderOk && ladder[rank + 1]?.ex === payload.toExerciseId
+				? rank + 1
+				: ladder.findIndex((r) => r.ex === payload.toExerciseId);
 		if (to < 0) {
 			violations.push({
 				code: "not_on_ladder",
@@ -246,13 +263,23 @@ export function validateHealthDraft(
 			});
 			return done();
 		}
-		if (to > rank) {
+		const oneUp =
+			to === rank + 1 &&
+			ctx.harderOk === true &&
+			ctx.conservative?.(payload.slot) === false;
+		if (to > rank && !oneUp) {
 			violations.push({
 				code: "harder_rung",
-				message: tr({
-					en: "A swap can only go to the same or an easier version. The next step comes from the plan, when the current one feels good.",
-					sv: "Ett byte kan bara gå till samma eller en lättare variant. Nästa steg kommer från planen när den nuvarande känns bra.",
-				}),
+				message:
+					ctx.harderOk && to > rank + 1
+						? tr({
+								en: "A harder version goes one step at a time.",
+								sv: "En svårare variant tas ett steg i taget.",
+							})
+						: tr({
+								en: "A swap can only go to the same or an easier version. The next step comes from the plan, when the current one feels good.",
+								sv: "Ett byte kan bara gå till samma eller en lättare variant. Nästa steg kommer från planen när den nuvarande känns bra.",
+							}),
 			});
 			return done();
 		}

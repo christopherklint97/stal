@@ -10,7 +10,7 @@ import {
 	strengthRefs,
 } from "#/engine/estimate.ts";
 import { GROUP_OF } from "#/engine/groups.ts";
-import type { SessionPlan } from "#/engine/health/session.ts";
+import type { PlannedExercise, SessionPlan } from "#/engine/health/session.ts";
 import { nextUp } from "#/engine/health/week.ts";
 import { LOWER_BODY } from "#/engine/muscles.ts";
 import { minLoad } from "#/engine/plates.ts";
@@ -1402,6 +1402,89 @@ export function removeExercise(
  * original exercise; the remaining sets move to the new one, placed right after it. The new
  * entry records what it replaced (planned-vs-actual).
  */
+/**
+ * The harder version she confirmed, in the logger: the entry becomes the slot's new exercise
+ * as planned (sets still to do, ghost reps, band and load), keeping its slot so what she logs
+ * counts for that movement. Done sets stay on the old entry.
+ */
+export function swapPlanned(
+	s: ActiveSession,
+	entryId: string,
+	p: PlannedExercise,
+	now: number,
+): Step {
+	const old = s.entries.find((e) => e.id === entryId);
+	if (!old) return { state: s, changes: [] };
+	const oldSets = setsOf(s, entryId);
+	const done = oldSets.filter((x) => x.completedAt != null);
+	const todo = oldSets.filter(
+		(x) => x.completedAt == null && x.setType !== "warmup",
+	);
+	const sets = Math.max(1, todo.length);
+	const entry: EntryRow = {
+		...newEntry(
+			s.session.id,
+			p.exerciseId,
+			old.position + 1,
+			{
+				sets,
+				repMin: p.timed ? null : p.repMin,
+				repMax: p.timed ? null : p.repMax,
+				targetRir: p.targetRir,
+				targetLoadKg: p.loadKg,
+				restSeconds: old.restSeconds,
+				supersetGroup: old.supersetGroup,
+			} as Partial<RoutineExerciseDto>,
+			now,
+		),
+		replacedExerciseId: old.exerciseId,
+		progression: "health",
+		targetReason: p.reason,
+		slot: old.slot ?? p.slot,
+		effort: null,
+	};
+	const created = Array.from({ length: sets }, (_, j) => ({
+		...newSet(
+			entry,
+			j,
+			{ weightKg: p.loadKg, reps: p.timed ? null : p.target },
+			now,
+		),
+		band: p.band,
+		seconds: null,
+		targetSeconds: p.timed ? p.target : null,
+	}));
+	const removedSets = oldSets
+		.filter((x) => x.completedAt == null)
+		.map((x) => ({ ...x, deletedAt: now, updatedAt: now }));
+	const shifted = s.entries
+		.filter((e) => e.id !== entryId && e.position > old.position)
+		.map((e) => ({ ...e, position: e.position + 1, updatedAt: now }));
+	const keepOld = done.length > 0;
+	const oldRow = keepOld ? old : { ...old, deletedAt: now, updatedAt: now };
+	const entries = [
+		...s.entries.filter((e) => e.id !== entryId && e.position <= old.position),
+		...(keepOld ? [old] : []),
+		entry,
+		...shifted,
+	].sort((a, b) => a.position - b.position);
+	const removedIds = new Set(removedSets.map((x) => x.id));
+	return {
+		state: {
+			...s,
+			entries,
+			sets: [...s.sets.filter((x) => !removedIds.has(x.id)), ...created],
+		},
+		changes: [
+			...(keepOld ? [] : [{ kind: "entry" as const, row: oldRow }]),
+			{ kind: "entry", row: entry },
+			...shifted.map((row) => ({ kind: "entry" as const, row })),
+			...removedSets.map((row) => ({ kind: "set" as const, row })),
+			...created.map((row) => ({ kind: "set" as const, row })),
+		],
+	};
+}
+
 export function swapExercise(
 	s: ActiveSession,
 	ctx: Ctx,

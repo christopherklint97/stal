@@ -64,6 +64,7 @@ import {
 	type Weekday,
 } from "#/engine/health/profile.ts";
 import {
+	type Bump,
 	type Exposure,
 	type LoadKind,
 	type PatternState,
@@ -812,12 +813,61 @@ export function setOverride(slot: string, exerciseId: string | null) {
 		.run();
 }
 
+const HARDER_KEY = "health.harder";
+/** Requests kept per slot (the latest; older ones are long replayed into the logs). */
+const HARDER_KEEP = 20;
+
+/** Her "Harder version" requests per slot (`pattern@level` → requests, oldest first). */
+export function harderRequests(): Record<string, Bump[]> {
+	const row = db
+		.select()
+		.from(userSettings)
+		.where(mineAnd(userSettings, eq(userSettings.key, HARDER_KEY)))
+		.get();
+	return (row?.value as Record<string, Bump[]> | undefined) ?? {};
+}
+
+/** Record a request (validated by the caller); a swap to an easier version in the slot ends. */
+export function addHarderRequest(slot: string, exerciseId: string, at: number) {
+	const next = { ...harderRequests() };
+	next[slot] = [...(next[slot] ?? []), { at, exerciseId }].slice(-HARDER_KEEP);
+	db.insert(userSettings)
+		.values({ userId: uid(), key: HARDER_KEY, value: next })
+		.onConflictDoUpdate({
+			target: [userSettings.userId, userSettings.key],
+			set: { value: next },
+		})
+		.run();
+	setOverride(slot, null);
+}
+
 export type StatesCtx = {
 	p: HealthProfile;
 	mode: HealthMode;
 	hold: boolean;
 	now: number;
 };
+
+/**
+ * Patterns kept on reps only: light, pregnancy or postpartum mode, or an amber flag (or a joint
+ * she named in the screen) on one of the pattern's regions.
+ */
+export function conservativePatterns(
+	c: Pick<StatesCtx, "p" | "mode" | "now">,
+	flags = activePainFlags(c.now),
+): Set<Pattern> {
+	const amber = new Set<string>([
+		...flags.filter((f) => f.level === "amber").map((f) => f.region as string),
+		...c.p.screen.regions,
+	]);
+	return new Set(
+		PATTERNS.filter(
+			(pattern) =>
+				conservativeMode(c.mode) ||
+				PATTERN_REGIONS[pattern].some((r) => amber.has(r)),
+		),
+	);
+}
 
 /**
  * Every pattern's current rung at an equipment level; red-flagged regions are left out. With
@@ -829,17 +879,16 @@ export function patternStates(
 	level: EquipLevel,
 	logged = exposures(),
 	swaps?: Readonly<Record<string, string>>,
+	bumps: Readonly<Record<string, readonly Bump[]>> = harderRequests(),
 ): Map<Pattern, PatternState> {
 	const flags = activePainFlags(c.now);
 	const red = new Set(
 		flags.filter((f) => f.level === "red").map((f) => f.region as string),
 	);
-	const amber = new Set<string>([
-		...flags.filter((f) => f.level === "amber").map((f) => f.region as string),
-		...c.p.screen.regions,
-	]);
+	const kept = conservativePatterns(c, flags);
 	const filter = filterOf(c.p);
 	const tier = activityTier(c.p);
+	const older = c.p.ageBand === "65+";
 	const easiest = c.mode === "light" || c.mode === "postpartum";
 	const ladders = new Map(
 		PATTERNS.map((p) => [p, ladderFor(p, level, filter)]),
@@ -852,15 +901,19 @@ export function patternStates(
 		const ladder = ladders.get(pattern) ?? [];
 		if (ladder.length === 0) continue;
 		const slot = `${pattern}@${level}`;
+		const lower =
+			pattern === "squat" || pattern === "lunge" || pattern === "hinge";
 		const ctx: ProgressCtx = {
 			pattern,
 			level,
 			ladder,
-			startRank: easiest ? 0 : startRank(tier, pattern, c.p.ageBand === "65+"),
+			startRank: easiest ? 0 : startRank(tier, pattern, older),
 			startSets: c.p.activity.strengthDays === 0 ? 1 : HEALTH.setsStart[tier],
-			conservative:
-				conservativeMode(c.mode) || regions.some((r) => amber.has(r)),
+			conservative: kept.has(pattern),
 			hold: c.hold,
+			// Placed at the bottom by her answers: an easy first time moves two rungs. Not at
+			// 65+ on the legs and hips, which already start one easier for a reason.
+			fastStart: !easiest && tier === "inactive" && !(older && lower),
 			bands: c.p.equipment.bands,
 			dumbbellsKg: [
 				...c.p.equipment.dumbbellsKg,
@@ -869,7 +922,7 @@ export function patternStates(
 			loadOf,
 			now: c.now,
 		};
-		let s = replay(ctx, logged.get(slot) ?? []);
+		let s = replay(ctx, logged.get(slot) ?? [], bumps[slot] ?? []);
 		const swap = swaps?.[slot];
 		const at = swap ? ladder.findIndex((r) => r.ex === swap) : -1;
 		if (at >= 0 && at <= s.rank) s = swapTo(ctx, s, at);

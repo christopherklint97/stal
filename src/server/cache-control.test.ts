@@ -54,6 +54,15 @@ describe("cacheControlFor", () => {
 		expect(of("/shared", 200, html, "private, max-age=60")).toBeNull();
 	});
 
+	test("exercise pictures are cached for a year", () => {
+		expect(
+			of("/exercise-images/Bodyweight_Squat/0.jpg", 200, "image/jpeg"),
+		).toBe("public, max-age=31536000, immutable");
+		expect(of("/exercise-images/Nope/0.jpg", 404, "text/html")).toBe(
+			"no-store",
+		);
+	});
+
 	test("other responses are left alone", () => {
 		expect(of("/api/health", 200, "application/json")).toBeNull();
 		expect(of("/logo192.png", 200, "image/png")).toBeNull();

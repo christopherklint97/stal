@@ -1,5 +1,6 @@
 // Today for the Health & energy goal (research 05 §4): the daily check-in, Next up with its
 // 10-minute version, the week's queue and three plain weekly bars. No streaks, no red marks.
+
 import { Link } from "@tanstack/react-router";
 import {
 	AlertTriangle,
@@ -37,6 +38,8 @@ import type {
 import { refresh } from "#/lib/app-store.ts";
 import { useExerciseMap, useFetch, useStartPlanned } from "#/lib/hooks.ts";
 import { cn } from "#/lib/utils.ts";
+import { HarderButton, HarderSheet } from "./harder.tsx";
+import { HowToName, HowToSheet } from "./how-to.tsx";
 import { CheckinPrompts, GateBanner, PlannedRunCard } from "./run.tsx";
 import {
 	Button,
@@ -325,6 +328,8 @@ function NextUp({
 	const exercises = useExerciseMap();
 	const start = useStart(h);
 	const [rested, setRested] = useState(false);
+	const [howTo, setHowTo] = useState<{ id: string; slot: string } | null>(null);
+	const [harder, setHarder] = useState<string | null>(null);
 	const plans = h.sessions[item.id];
 	const short = h.welcomeBack || item.version === "short";
 	const plan = plans ? (short ? plans.short : plans.full) : null;
@@ -370,6 +375,20 @@ function NextUp({
 
 	return (
 		<Card className="border-primary">
+			<HowToSheet
+				exerciseId={howTo?.id ?? null}
+				onOpenChange={(o) => !o && setHowTo(null)}
+			>
+				{howTo?.slot.includes("@") && (
+					<HarderButton
+						onClick={() => {
+							setHarder(howTo.slot);
+							setHowTo(null);
+						}}
+					/>
+				)}
+			</HowToSheet>
+			<HarderSheet slot={harder} onOpenChange={(o) => !o && setHarder(null)} />
 			<p className="font-semibold text-primary-ink text-sm">
 				{t.health.today.nextUp}
 			</p>
@@ -385,19 +404,30 @@ function NextUp({
 				<p className="mt-2 text-muted-foreground text-sm">{item.run.note}</p>
 			)}
 			{plan && (
-				<ul className="mt-3 space-y-1.5">
-					{plan.exercises.map((e) => (
-						<li key={e.slot} className="flex items-baseline gap-2 text-sm">
-							<span className="min-w-0 flex-1 truncate font-medium">
-								{exercises.get(e.exerciseId)?.name ?? e.exerciseId}
-							</span>
-							<span className="shrink-0 text-muted-foreground tabular">
-								{e.timed
-									? format(t.health.logger.seconds, { n: e.target })
-									: `${e.sets} × ${e.target}`}
-							</span>
-						</li>
-					))}
+				<ul className="mt-2">
+					{plan.exercises.map((e) => {
+						const name = exercises.get(e.exerciseId)?.name ?? e.exerciseId;
+						const amount = e.timed
+							? format(t.health.logger.seconds, { n: e.target })
+							: `${e.sets} × ${e.target}`;
+						return (
+							<li key={e.slot} className="text-sm">
+								<HowToName
+									name={name}
+									label={`${format(t.exercises.howToOpen, { name })}, ${amount}`}
+									className="my-0 w-full"
+									onOpen={() => setHowTo({ id: e.exerciseId, slot: e.slot })}
+								>
+									<span className="min-w-0 flex-1 truncate font-medium underline decoration-muted-foreground/50 decoration-dotted underline-offset-4">
+										{name}
+									</span>
+									<span className="shrink-0 text-muted-foreground tabular">
+										{amount}
+									</span>
+								</HowToName>
+							</li>
+						);
+					})}
 				</ul>
 			)}
 			{rested ? (

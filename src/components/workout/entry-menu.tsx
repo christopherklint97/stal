@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowLeftRight, Flame, LineChart, Trash2 } from "lucide-react";
 import { fmt, useT } from "#/i18n/index.ts";
 import type { EntryRow } from "#/lib/sync-ops.ts";
+import { HarderButton } from "../harder.tsx";
 import {
 	Button,
 	buttonClass,
@@ -18,6 +19,7 @@ export function EntryMenu({
 	onOpenChange,
 	onWarmup,
 	onSwap,
+	onHarder,
 	onChange,
 	onRemove,
 	noWarmup = false,
@@ -30,6 +32,8 @@ export function EntryMenu({
 	onOpenChange: (o: boolean) => void;
 	onWarmup: () => void;
 	onSwap: () => void;
+	/** Health & energy strength slots: one rung up (the sheet checks whether it's allowed). */
+	onHarder?: () => void;
 	onChange: (patch: Partial<Pick<EntryRow, "notes" | "restSeconds">>) => void;
 	onRemove: () => void;
 }) {
@@ -50,6 +54,7 @@ export function EntryMenu({
 						{t.workout.swap}
 					</Button>
 				</div>
+				{onHarder && <HarderButton onClick={onHarder} />}
 				<div>
 					<p className="mb-1.5 flex justify-between font-medium text-sm">
 						<span>{t.workout.restLabel}</span>

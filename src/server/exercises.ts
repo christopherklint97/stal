@@ -16,6 +16,7 @@ import { kgLoadType, type LoadType } from "#/engine/settings.ts";
 import { isTimed, isTimedSet } from "#/engine/timed.ts";
 import { currentLocale } from "#/i18n/locale.ts";
 import type { ExerciseDetail, ExerciseSummary } from "#/lib/api-types.ts";
+import { exerciseImages } from "#/lib/exercise-images.ts";
 import type { SetType } from "#/lib/sync-ops.ts";
 import { mine, mineAnd, uid } from "./context.ts";
 import { HttpError } from "./http.ts";
@@ -315,6 +316,7 @@ export function exerciseDetail(id: string): ExerciseDetail {
 				currentLocale() === "sv" && e.instructionsSv?.length
 					? e.instructionsSv
 					: e.instructions,
+			images: summary.custom ? [] : exerciseImages(id),
 			level: e.level,
 			source: e.source,
 		},

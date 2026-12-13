@@ -473,6 +473,7 @@ function GoalSettings() {
 						{g.editAnswers}
 					</Link>
 				)}
+				{h && <p className="text-muted-foreground text-xs">{g.startHint}</p>}
 				{goal === "health" ? (
 					<Button
 						variant="ghost"

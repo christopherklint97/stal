@@ -212,11 +212,31 @@ function ExercisePage() {
 						</p>
 					</Link>
 				))}
-				{exercise.instructions.length > 0 && (
+				{(exercise.instructions.length > 0 || exercise.images.length > 0) && (
 					<details className="rounded-2xl border bg-card p-4 text-sm">
 						<summary className="cursor-pointer font-semibold">
 							{t.exercises.instructions}
 						</summary>
+						{exercise.images.length > 0 && (
+							<div className="mt-2 grid grid-cols-2 gap-2">
+								{exercise.images.map((src, i) => (
+									<img
+										key={src}
+										src={src}
+										alt={format(t.exercises.picture, {
+											name: exercise.name,
+											n: i + 1,
+											total: exercise.images.length,
+										})}
+										width={850}
+										height={567}
+										loading="lazy"
+										decoding="async"
+										className="aspect-[3/2] w-full rounded-xl border bg-white object-contain"
+									/>
+								))}
+							</div>
+						)}
 						<ol className="mt-2 list-decimal space-y-1 pl-5">
 							{exercise.instructions.map((line) => (
 								<li key={line}>{line}</li>
