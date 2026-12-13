@@ -57,7 +57,7 @@ function seconds(e: PlannedExercise): number {
 const total = (es: PlannedExercise[]) =>
 	WARMUP_S + es.reduce((n, e) => n + seconds(e), 0);
 
-function planned(
+export function planned(
 	s: PatternState,
 	sets: number,
 	restS: number,

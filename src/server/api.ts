@@ -80,6 +80,7 @@ import {
 	saveGoal,
 	updateItem,
 } from "./health.ts";
+import { harderInput, harderVersion } from "./health-drafts.ts";
 import { listHistory, sessionDetail } from "./history.ts";
 import { HttpError, json } from "./http.ts";
 import {
@@ -597,6 +598,11 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 		},
 	],
 	["DELETE", "/api/activities/:id", ({ params }) => deleteActivity(params.id)],
+	[
+		"POST",
+		"/api/week/harder",
+		async ({ request }) => harderVersion(await body(request, harderInput)),
+	],
 	[
 		"PATCH",
 		"/api/week/items/:id",

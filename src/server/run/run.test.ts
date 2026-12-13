@@ -909,7 +909,9 @@ describe("Garmin Personal API adapter (fake network)", () => {
 				.all()
 				.map((m) => m.userId),
 		);
-		expect([...metricOwners]).toEqual([owner.id]);
+		// Other test files share this database, so only these two users count.
+		expect(metricOwners.has(owner.id)).toBe(true);
+		expect(metricOwners.has(member.id)).toBe(false);
 		const own = await call<{ status: { configured: boolean } }>(
 			"GET",
 			"/api/garmin",

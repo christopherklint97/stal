@@ -407,6 +407,7 @@ export const health: Messages["health"] = {
 		REENTRY: "Mjukstart efter ett uppehåll.",
 		HOLD: "Ligger kvar den här veckan.",
 		SWAPPED: "Varianten du valde i stället.",
+		HARDER: "Den svårare varianten du bad om: hitta din nivå först.",
 	},
 	effort: {
 		q: "Hur kändes det?",
@@ -442,5 +443,20 @@ export const health: Messages["health"] = {
 			"Din historik finns kvar. Planen under I dag ändras efter målet.",
 		assessed: "Jag har undersökts av en läkare",
 		detailed: "Visa träningstermer",
+		startHint:
+			"Dina svar om hur aktiv du är avgör var varje övning börjar. Sedan följer planen det du loggar, och under ett pass finns en svårare variant i varje övnings meny.",
+	},
+	harder: {
+		button: "Svårare variant",
+		hint: "Ett steg upp, från och med nu",
+		title: "Svårare variant",
+		loading: "Letar fram nästa steg …",
+		confirm: "{to} i stället för {from}, från och med nu.",
+		firstTime:
+			"Första gången handlar om att hitta din nivå: sluta medan det fortfarande känns bra och tryck sedan på hur det kändes. För tungt? Byt tillbaka till den lättare i övningens meny.",
+		use: "Ta den svårare varianten",
+		keep: "Behåll den nuvarande",
+		done: "{name} från och med nu.",
+		ok: "OK",
 	},
 };

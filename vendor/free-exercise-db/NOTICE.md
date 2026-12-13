@@ -8,5 +8,15 @@ Unlicense (see `LICENSE` in this directory). Thanks to its authors and contribut
 Changes made here: the `images` field was removed and entries are sorted by `id`, one per
 line. Everything else is unchanged.
 
-`scripts/seed-exercises.ts` loads it into the database on start; Stål keeps the dataset's
+`src/server/exercise-seed.ts` loads it into the database on start; Stål keeps the dataset's
 ids so history stays linked if the file is updated.
+
+## Pictures
+
+`public/exercise-images/<id>/0.jpg` and `1.jpg` (start and end position) are the dataset's
+pictures from the same commit and under the same Unlicense, unchanged. Only the exercises
+Stål prescribes are included (the Health & energy ladders, balance and mobility lists, the
+comeback programme's templates and the runner-strength additions): 138 pictures for 69
+exercises, about 8 MB. `bun scripts/exercise-images.ts` downloads them again from the pinned
+commit and rewrites `src/lib/exercise-images.ts`, the list of exercises that have pictures.
+Stål's own `stal-` exercises have no pictures and show their steps as text.

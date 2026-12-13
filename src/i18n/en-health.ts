@@ -405,6 +405,7 @@ export const health = {
 		REENTRY: "Easing back in after a break.",
 		HOLD: "Holding steady this week.",
 		SWAPPED: "The version you chose instead.",
+		HARDER: "The harder version you asked for: find your level first.",
 	} as Record<string, string>,
 	effort: {
 		q: "How did it feel?",
@@ -440,5 +441,20 @@ export const health = {
 			"Your history stays. The plan on Today changes to match the goal.",
 		assessed: "I've been assessed by a doctor",
 		detailed: "Show training terms",
+		startHint:
+			"Your answers about how active you are decide where each exercise starts. After that the plan follows what you log, and during a workout each exercise's menu has a harder version.",
+	},
+	harder: {
+		button: "Harder version",
+		hint: "One step up, from now on",
+		title: "Harder version",
+		loading: "Finding the next step…",
+		confirm: "{to} instead of {from}, from now on.",
+		firstTime:
+			"The first time is for finding your level: stop while it still feels good, then tap how it felt. Too much? Swap back to the easier one from the exercise's menu.",
+		use: "Use the harder version",
+		keep: "Keep the current one",
+		done: "{name} from now on.",
+		ok: "OK",
 	},
 };

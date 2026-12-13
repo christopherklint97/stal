@@ -9,6 +9,7 @@ import type { EntryRow, SetRow } from "#/lib/sync-ops.ts";
 import { cn } from "#/lib/utils.ts";
 import { ghostOf, setModeOf } from "#/lib/workout.ts";
 import { PrescriptionText } from "../exercise-line.tsx";
+import { HowToName } from "../how-to.tsx";
 import { SourceTag } from "../source.tsx";
 import { Chip } from "../ui.tsx";
 import { QuickEffort } from "./quick-effort.tsx";
@@ -37,6 +38,7 @@ export function EntryCard({
 	onSetMenu,
 	onAddSet,
 	onMenu,
+	onHowTo,
 	rest,
 	health,
 	plainEffort = false,
@@ -54,6 +56,8 @@ export function EntryCard({
 	onSetMenu: (setId: string) => void;
 	onAddSet: () => void;
 	onMenu: () => void;
+	/** Open the exercise's how-to sheet (steps and pictures). */
+	onHowTo?: () => void;
 	/** Start rest by hand, and change this exercise's rest time. */
 	rest: { onStart: () => void; onChange: (seconds: number) => void };
 	health?: HealthEntry;
@@ -86,7 +90,15 @@ export function EntryCard({
 								{entry.supersetGroup}
 							</span>
 						)}
-						{exercise?.name ?? entry.exerciseId}
+						{onHowTo ? (
+							<HowToName
+								name={exercise?.name ?? entry.exerciseId}
+								onOpen={onHowTo}
+								className="inline-flex align-middle"
+							/>
+						) : (
+							(exercise?.name ?? entry.exerciseId)
+						)}
 					</h2>
 					<p className="text-muted-foreground text-xs">
 						{health ? (

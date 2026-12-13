@@ -35,7 +35,14 @@ export type Reason =
 	| "CONSERVATIVE"
 	| "REENTRY"
 	| "HOLD"
-	| "SWAPPED";
+	| "SWAPPED"
+	| "HARDER";
+
+/**
+ * She asked for the harder version of a slot (one rung up): from `at` the slot is on that rung,
+ * calibrating it like a first time. Replayed with the exposures, like everything else.
+ */
+export type Bump = { at: number; exerciseId: string };
 
 /** How a rung's exercise is loaded: bodyweight, a band, or kg with a step. */
 export type LoadKind =
@@ -76,6 +83,11 @@ export type ProgressCtx = {
 	conservative: boolean;
 	/** Energy trend low or the week's completion under 70 %: no advances this week (§6.4). */
 	hold: boolean;
+	/**
+	 * Her answers put her at the bottom (inactive tier, not 65+ on a lower-body pattern): an easy
+	 * first calibration at the top of the range moves two rungs instead of one.
+	 */
+	fastStart?: boolean;
 	/** Her bands, light → heavy. */
 	bands: readonly string[];
 	/** Dumbbells she owns, kg (home levels); empty = any step. */
@@ -251,7 +263,11 @@ export function step(
 			return { ...toRung(ctx, s, s.rank - 1), reason: "CALIBRATE_DOWN" };
 		if (!noAdvance && !timed(s.rung) && weakest >= HI && effort === "easy")
 			return {
-				...toRung(ctx, s, s.rank + 1),
+				...toRung(
+					ctx,
+					s,
+					s.rank + (ctx.fastStart && s.reason === "CALIBRATE" ? 2 : 1),
+				),
 				justAdvanced: true,
 				reason: "CALIBRATE_UP",
 			};
@@ -326,23 +342,48 @@ export function step(
 	};
 }
 
+/**
+ * Her request for the harder version: exactly one rung above where the slot is, never while it
+ * is kept conservative (a request the ladder no longer matches is ignored). The new rung starts
+ * with a calibration, and the request counts as activity for the re-entry rule.
+ */
+export function bump(ctx: ProgressCtx, s: PatternState, b: Bump): PatternState {
+	// The next rung by position: tempo rungs repeat their exercise.
+	if (ctx.conservative || ctx.ladder[s.rank + 1]?.ex !== b.exerciseId) return s;
+	const n = toRung(ctx, s, s.rank + 1);
+	return {
+		...n,
+		target: timed(n.rung) ? holdStart(n.rung) : HI,
+		calibrating: true,
+		justAdvanced: false,
+		reason: "HARDER",
+		lastAt: Math.max(s.lastAt ?? b.at, b.at),
+	};
+}
+
 /** The slot's state after all its exposures, as prescribed for a session starting `ctx.now`. */
 export function replay(
 	ctx: ProgressCtx,
 	exposures: readonly Exposure[],
+	bumps: readonly Bump[] = [],
 ): PatternState {
 	if (ctx.ladder.length === 0) throw new Error(`empty ladder: ${ctx.pattern}`);
 	let s = initial(ctx);
-	const sorted = [...exposures].sort((a, b) => a.at - b.at);
+	// A request made during a session carries the session's start: it comes before what was
+	// logged in that session.
+	const events = [
+		...bumps.map((b) => ({ at: b.at, b, e: null })),
+		...exposures.map((e) => ({ at: e.at, b: null, e })),
+	].sort((x, y) => x.at - y.at || (x.b ? -1 : 0) - (y.b ? -1 : 0));
 	let before = s;
-	for (const e of sorted) {
+	for (const ev of events) {
 		before = s;
-		s = step(ctx, s, e);
+		s = ev.b ? bump(ctx, s, ev.b) : step(ctx, s, ev.e as Exposure);
 	}
 	// The weekly gate (§6.4): a low-energy or low-completion week holds the latest advance.
 	if (
 		ctx.hold &&
-		sorted.length > 0 &&
+		exposures.length > 0 &&
 		[
 			"NEXT_VARIATION",
 			"NEXT_BAND",

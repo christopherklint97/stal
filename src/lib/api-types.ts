@@ -14,7 +14,7 @@ import type {
 	HealthProfile,
 } from "#/engine/health/profile.ts";
 import type { Reminder } from "#/engine/health/reminders.ts";
-import type { SessionPlan } from "#/engine/health/session.ts";
+import type { PlannedExercise, SessionPlan } from "#/engine/health/session.ts";
 import type {
 	ActivityKind,
 	Intensity,
@@ -225,6 +225,21 @@ export type HealthQueueItem = QueueItem & {
 };
 
 /** Today and this week for the Health & energy goal (research 05). */
+/**
+ * "Harder version" for a slot: what it would be (preview) or what she now does (applied, with
+ * the planned exercise for the logger). A refusal is plain text for her.
+ */
+export type HarderDto =
+	| {
+			ok: true;
+			from: string;
+			fromTempo: "3-1-1" | "pause" | null;
+			to: string;
+			toTempo: "3-1-1" | "pause" | null;
+			planned: PlannedExercise | null;
+	  }
+	| { ok: false; message: string };
+
 export type HealthDto = {
 	profile: HealthProfile;
 	mode: HealthMode;
@@ -327,6 +342,8 @@ export type SessionDetail = {
 export type ExerciseDetail = {
 	exercise: ExerciseSummary & {
 		instructions: string[];
+		/** Picture URLs (start and end position); empty when there are none. */
+		images: string[];
 		level: string | null;
 		source: string;
 	};

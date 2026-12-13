@@ -18,6 +18,7 @@ import {
 	runPathAllowed,
 } from "./profile.ts";
 import {
+	type Bump,
 	type Exposure,
 	type LoadKind,
 	type ProgressCtx,
@@ -381,6 +382,99 @@ describe("progression", () => {
 		expect(s.sets).toBe(1);
 	});
 
+	test("harder version on request: one rung up, calibrating there, kept by later logs", () => {
+		const c = ctx();
+		const asked: Bump = { at: NOW - 6 * DAY, exerciseId: "stal-knee-push-up" };
+		const s = replay(c, [], [asked]);
+		expect(s.rung.ex).toBe("stal-knee-push-up");
+		expect(s.reason).toBe("HARDER");
+		expect(s.calibrating).toBe(true);
+		expect(s.target).toBe(15);
+		// What she logs afterwards progresses from the new rung.
+		const later = replay(c, [ex(4, "stal-knee-push-up", [10, 9])], [asked]);
+		expect(later.rung.ex).toBe("stal-knee-push-up");
+		expect(later.reason).toBe("ADD_REP");
+		// Logged before the request: it counts on the old rung, then the request moves up.
+		const before = replay(c, [ex(1, "Incline_Push-Up", [12, 12])], [asked]);
+		expect(before.rung.ex).toBe("stal-knee-push-up");
+		expect(before.reason).toBe("HARDER");
+		// Asked during a workout (the session's start): that workout is the new rung's first.
+		const during = ex(3, "stal-knee-push-up", [15, 15], "easy");
+		const s3 = replay(
+			c,
+			[during],
+			[{ at: during.at, exerciseId: "stal-knee-push-up" }],
+		);
+		expect(s3.reason).toBe("CALIBRATE_UP");
+		expect(s3.rung.ex).toBe("Pushups");
+	});
+
+	test("harder version: never two rungs at once, never while kept conservative", () => {
+		const twoUp: Bump = { at: NOW - 6 * DAY, exerciseId: "Pushups" };
+		expect(replay(ctx(), [], [twoUp]).rung.ex).toBe("Incline_Push-Up");
+		const kept = replay(
+			ctx({ conservative: true }),
+			[],
+			[{ at: NOW - 6 * DAY, exerciseId: "stal-knee-push-up" }],
+		);
+		expect(kept.rung.ex).toBe("Incline_Push-Up");
+		expect(kept.reason).toBe("CALIBRATE");
+		// A request the ladder no longer has (equipment changed) is ignored.
+		expect(
+			replay(ctx(), [], [{ at: NOW - DAY, exerciseId: "Goblet_Squat" }]).rung
+				.ex,
+		).toBe("Incline_Push-Up");
+	});
+
+	test("harder version on a tempo rung: the next rung by position", () => {
+		const c = ctx({
+			pattern: "squat",
+			ladder: ladderFor("squat", "none", f),
+			startRank: 1,
+		});
+		expect(c.ladder[1]?.ex).toBe("Bodyweight_Squat");
+		const s = replay(
+			c,
+			[],
+			[{ at: NOW - 6 * DAY, exerciseId: "Bodyweight_Squat" }],
+		);
+		expect(s.rank).toBe(2);
+		expect(s.tempo).toBe("3-1-1");
+		expect(s.reason).toBe("HARDER");
+	});
+
+	test("fast start: placed at the bottom, an easy first time moves two rungs", () => {
+		const easyFirst = [ex(1, "stal-wall-push-up", [15, 15], "easy")];
+		const fast = replay(ctx({ startRank: 0, fastStart: true }), easyFirst);
+		expect(fast.reason).toBe("CALIBRATE_UP");
+		expect(fast.rung.ex).toBe("stal-knee-push-up");
+		// Without it (not inactive, or 65+ on the legs): one rung.
+		expect(replay(ctx({ startRank: 0 }), easyFirst).rung.ex).toBe(
+			"Incline_Push-Up",
+		);
+		// Kept conservative: no move at all.
+		expect(
+			replay(
+				ctx({ startRank: 0, fastStart: true, conservative: true }),
+				easyFirst,
+			).rung.ex,
+		).toBe("stal-wall-push-up");
+		// Not easy, or not at the top: the normal first-time rules.
+		expect(
+			replay(ctx({ startRank: 0, fastStart: true }), [
+				ex(1, "stal-wall-push-up", [15, 15], "good"),
+			]).rung.ex,
+		).toBe("stal-wall-push-up");
+		// Only her first calibration: after a harder version she asked for, one rung.
+		const asked: Bump = { at: NOW - 8 * DAY, exerciseId: "Incline_Push-Up" };
+		const after = replay(
+			ctx({ startRank: 0, fastStart: true }),
+			[ex(1, "Incline_Push-Up", [15, 15], "easy")],
+			[asked],
+		);
+		expect(after.rung.ex).toBe("stal-knee-push-up");
+	});
+
 	test("the weekly gate holds the latest advance", () => {
 		const s = replay(ctx({ hold: true }), [
 			ex(1, "Incline_Push-Up", [12, 12]),
@@ -704,6 +798,57 @@ describe("drafts", () => {
 		name: (id) => id,
 		runOk: false,
 	});
+	const harderCtx = (over: Partial<HealthCtx> = {}): HealthCtx => {
+		const ladder = ladderFor("push", "none", filterOf(secondUser()));
+		return {
+			...ctx(secondUser()),
+			ladder: () => ladder,
+			rank: () => 1,
+			current: () => ladder[1]?.ex ?? null,
+			...over,
+		};
+	};
+	const swapTo = (ex: string) => ({
+		kind: "health_swap" as const,
+		slot: "push@none",
+		toExerciseId: ex,
+	});
+
+	test("harder version: one rung up when she asks and the slot isn't kept easy", () => {
+		const yes = { harderOk: true, conservative: () => false };
+		expect(
+			validateHealthDraft(swapTo("stal-knee-push-up"), harderCtx(yes)).ok,
+		).toBe(true);
+		// The coach never gets a harder rung.
+		const coach = validateHealthDraft(
+			swapTo("stal-knee-push-up"),
+			harderCtx({ conservative: () => false }),
+		);
+		expect(coach.violations.map((v) => v.code)).toEqual(["harder_rung"]);
+		// Light, pregnancy or postpartum mode, or an amber region: the same-or-easier rule.
+		const kept = validateHealthDraft(
+			swapTo("stal-knee-push-up"),
+			harderCtx({ harderOk: true, conservative: () => true }),
+		);
+		expect(kept.violations.map((v) => v.code)).toEqual(["harder_rung"]);
+		expect(kept.violations[0]?.message).toBe(coach.violations[0]?.message);
+		// Unknown counts as kept easy.
+		expect(
+			validateHealthDraft(
+				swapTo("stal-knee-push-up"),
+				harderCtx({ harderOk: true }),
+			).ok,
+		).toBe(false);
+		// Two rungs up: one step at a time.
+		const two = validateHealthDraft(swapTo("Pushups"), harderCtx(yes));
+		expect(two.violations.map((v) => v.code)).toEqual(["harder_rung"]);
+		expect(two.violations[0]?.message).toMatch(/one step at a time/);
+		// Easier and the same rung stay allowed.
+		expect(
+			validateHealthDraft(swapTo("stal-wall-push-up"), harderCtx(yes)).ok,
+		).toBe(true);
+	});
+
 	const stairs = {
 		kind: "health_modality" as const,
 		itemId: "W-1",

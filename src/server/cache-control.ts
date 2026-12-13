@@ -4,6 +4,9 @@
 /** Files that must be revalidated on every use: a stale copy keeps a device on an old build. */
 const REVALIDATE = new Set(["/sw.js", "/manifest.webmanifest"]);
 
+/** Vendored exercise pictures: they only change with a new dataset commit. */
+const PICTURES = "/exercise-images/";
+
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
 /**
@@ -16,6 +19,7 @@ const REDIRECTS = new Set([301, 302, 303, 307, 308]);
  *   document in its HTTP cache and shows that copy, unvalidated, when it restores a page:
  *   weeks-old HTML whose hashed CSS and JS no longer exist.
  * - The service worker and the manifest are revalidated every time.
+ * - Exercise pictures (public/exercise-images, from a pinned dataset commit) are kept a year.
  */
 export function cacheControlFor(response: {
 	pathname: string;
@@ -24,6 +28,8 @@ export function cacheControlFor(response: {
 	current: string | null;
 }): string | null {
 	if (response.status >= 400) return "no-store";
+	if (response.pathname.startsWith(PICTURES) && response.status === 200)
+		return "public, max-age=31536000, immutable";
 	if (response.current) return null;
 	if (REVALIDATE.has(response.pathname)) return "no-cache";
 	if (REDIRECTS.has(response.status)) return "no-store";

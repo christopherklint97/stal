@@ -1,5 +1,5 @@
 import { Plus, Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { format, useT } from "#/i18n/index.ts";
 import type { ExerciseSummary } from "#/lib/api-types.ts";
 import { NONE, useApp } from "#/lib/app-store.ts";
@@ -50,11 +50,14 @@ export function ExercisePicker({
 	onOpenChange,
 	title,
 	onPick,
+	extra,
 }: {
 	open: boolean;
 	onOpenChange: (o: boolean) => void;
 	title: string;
 	onPick: (e: ExerciseSummary) => void;
+	/** Shown above the search (a swap's harder version). */
+	extra?: ReactNode;
 }) {
 	const t = useT();
 	const exercises = useApp((s) => s.boot?.exercises ?? NONE);
@@ -75,6 +78,7 @@ export function ExercisePicker({
 	return (
 		<>
 			<Sheet open={open} onOpenChange={onOpenChange} title={title}>
+				{extra && <div className="mb-3">{extra}</div>}
 				<div className="sticky top-0 z-10 -mx-5 space-y-2 bg-card px-5 pb-2">
 					<div className="relative">
 						<Search
