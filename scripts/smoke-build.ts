@@ -6,12 +6,14 @@
 // - CF-Connecting-IP from loopback is the rate-limit key: one address gets locked, another
 //   isn't; a parallel burst runs at most two password checks.
 // - Pages carry a per-response CSP nonce and every inline script has it.
+// - /assets files of an earlier build are served from the asset archive (the request reaches
+//   src/server.ts instead of Nitro's static 404); unknown ones are a plain 404.
 // SMOKE_BROWSER=1 also loads the app in Chromium (Playwright; CHROMIUM=/path for a system
 // browser) and fails on any CSP violation, then checks that an injected inline script is blocked.
 // SMOKE_PORT picks the port (default 3297).
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -169,6 +171,24 @@ try {
 		if (!up) await Bun.sleep(500);
 	}
 	if (!up) throw new Error(`server did not start:\n${log}`);
+
+	// An earlier build's hashed file, as the archive keeps it on the data volume.
+	mkdirSync(join(dir, "asset-archive"), { recursive: true });
+	writeFileSync(join(dir, "asset-archive", "old-build-smoke.js"), "void 0;\n");
+	const archived = await fetch(`${base}/assets/old-build-smoke.js`);
+	check(
+		archived.status === 200 &&
+			(archived.headers.get("cache-control") ?? "").includes("immutable"),
+		"an earlier build's /assets file is served from the archive",
+		{ status: archived.status, cc: archived.headers.get("cache-control") },
+	);
+	const missing = await fetch(`${base}/assets/no-such-build-file.js`);
+	check(
+		missing.status === 404 &&
+			(missing.headers.get("content-type") ?? "").startsWith("text/plain"),
+		"an unknown /assets file is a plain 404",
+		{ status: missing.status, type: missing.headers.get("content-type") },
+	);
 
 	// The peer address is known: no CF header, still signs in (not 503).
 	const direct = await login(username, password);
