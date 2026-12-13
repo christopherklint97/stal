@@ -14,11 +14,7 @@ import { tr } from "../text.ts";
 import type { PlanItem, PlanSnapshot } from "../validate.ts";
 
 export type Exposure =
-	| "quad"
-	| "hip_abduction"
-	| "hip_extension"
-	| "calf_straight"
-	| "calf_bent";
+	"quad" | "hip_abduction" | "hip_extension" | "calf_straight" | "calf_bent";
 
 export type RunnerAdd = {
 	routineId: string;

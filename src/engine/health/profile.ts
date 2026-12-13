@@ -105,10 +105,7 @@ export const JOINT_REGIONS = [
 export type JointRegion = (typeof JOINT_REGIONS)[number];
 
 export type PregnancyStatus =
-	| "none"
-	| "pregnant"
-	| "postpartum"
-	| "undisclosed";
+	"none" | "pregnant" | "postpartum" | "undisclosed";
 
 export type HealthProfile = {
 	ageBand: AgeBand | null;
@@ -227,11 +224,7 @@ export function activityTier(p: Pick<HealthProfile, "activity">): ActivityTier {
  * | blocked (chest pain or fainting, not yet assessed: no plan at all).
  */
 export type HealthMode =
-	| "normal"
-	| "light"
-	| "pregnancy"
-	| "postpartum"
-	| "blocked";
+	"normal" | "light" | "pregnancy" | "postpartum" | "blocked";
 
 const WEEK = 7 * 86_400_000;
 

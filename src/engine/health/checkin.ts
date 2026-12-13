@@ -106,9 +106,7 @@ export function adjustToday(
 }
 
 export type WellnessFlag =
-	| "PERSISTENT_LOW_ENERGY"
-	| "PERSISTENT_LOW_MOOD"
-	| "ENERGY_TREND_LOW";
+	"PERSISTENT_LOW_ENERGY" | "PERSISTENT_LOW_MOOD" | "ENERGY_TREND_LOW";
 
 const mean = (xs: number[]) =>
 	xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;

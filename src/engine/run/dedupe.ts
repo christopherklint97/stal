@@ -18,9 +18,7 @@ export type MatchRun = {
 };
 
 export type Match =
-	| { kind: "duplicate"; id: string }
-	| { kind: "enrich"; id: string }
-	| null;
+	{ kind: "duplicate"; id: string } | { kind: "enrich"; id: string } | null;
 
 const close = (a: number, b: number, pct: number, min = 0) =>
 	Math.abs(a - b) <= Math.max(min, pct * Math.max(a, b));
