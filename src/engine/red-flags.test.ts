@@ -1,9 +1,15 @@
 // Swedish rules, the self-harm reply and pregnancy warning signs (research 05 §5.4, §6.4).
-import { afterEach, describe, expect, test } from "bun:test";
-import { setLocaleResolver } from "#/i18n/locale.ts";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { type Locale, setLocaleResolver } from "#/i18n/locale.ts";
 import { checkRedFlags } from "./red-flags.ts";
 
-afterEach(() => setLocaleResolver(() => "en"));
+// English unless a test says otherwise; afterwards the resolver that was plugged in (the
+// server's, once a server test loaded it) is put back.
+let resolver: () => Locale = () => "en";
+beforeEach(() => {
+	resolver = setLocaleResolver(() => "en");
+});
+afterEach(() => setLocaleResolver(resolver));
 
 describe("Swedish red flags", () => {
 	test.each([
