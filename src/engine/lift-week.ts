@@ -1,6 +1,7 @@
 // The lifting week on the calendar: which days are lifting days, rest days, done or missed, and
 // when the next session is. The programme is completion-based (a missed session shifts, it is
-// never skipped), so the next sessions in order go on the open lifting days from today on.
+// never skipped), so the next sessions in order go on the open lifting days from today on. How
+// often he lifts comes from these days, never from how many sessions a programme week holds.
 
 import { weekday, weekOf } from "./run/days.ts";
 import { DEFAULT_LIFT_WEEKDAYS } from "./run/schedule.ts";
@@ -70,6 +71,19 @@ export function liftWeek(input: LiftWeekInput): LiftWeek {
 		d++
 	)
 		if (liftOn(d) && doneOn(d).length === 0) planned.set(d, input.next[i++]);
+	// A workout done on a day off this week stands in for a lifting day that passed without
+	// one: four sessions in a week are four sessions, whichever days they fell on.
+	const passed = (d: number) =>
+		liftOn(d) && d < today && d >= input.startDay && doneOn(d).length === 0;
+	let cover = input.done.filter(
+		(s) => s.day >= week && s.day < week + 7 && !liftOn(s.day),
+	).length;
+	const covered = new Set<number>();
+	for (let d = week; d < week + 7 && cover > 0; d++)
+		if (passed(d)) {
+			covered.add(d);
+			cover--;
+		}
 	const days = Array.from({ length: 7 }, (_, k): LiftWeekDay => {
 		const day = week + k;
 		const done = doneOn(day);
@@ -90,7 +104,7 @@ export function liftWeek(input: LiftWeekInput): LiftWeek {
 				sessionId: null,
 				routineId: p.id,
 			};
-		if (liftOn(day) && day < today && day >= input.startDay)
+		if (passed(day) && !covered.has(day))
 			return {
 				day,
 				status: "missed",
@@ -149,4 +163,31 @@ export function fitWeekdays(
 			? [...own].sort(order).slice(0, daysPerWeek)
 			: [...own, ...new Set(fill)].slice(0, daysPerWeek);
 	return days.sort((x, y) => x - y);
+}
+
+/**
+ * Sessions planned and done in one calendar week (Mon–Sun) up to `today`: planned is the
+ * lifting days of the week's schedule from the programme's start on, done every finished
+ * workout in it. A programme week holds as many sessions as his days a week, but it doesn't
+ * line up with the calendar once a session shifts, so it is never the count for a week.
+ */
+export function weekCount(input: {
+	week: number;
+	today: number;
+	startDay: number;
+	weekdays: readonly number[];
+	doneDays: readonly number[];
+}): { planned: number; done: number } {
+	const { week } = input;
+	let planned = 0;
+	for (
+		let d = Math.max(week, input.startDay);
+		d <= Math.min(input.today, week + 6);
+		d++
+	)
+		if (input.weekdays.includes(weekday(d))) planned++;
+	const done = input.doneDays.filter(
+		(d) => d >= week && d < week + 7 && d <= input.today,
+	).length;
+	return { planned, done };
 }

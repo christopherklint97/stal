@@ -9,8 +9,11 @@ export const isLocale = (v: unknown): v is Locale =>
 
 let resolver: () => Locale = () => "en";
 
-export function setLocaleResolver(fn: () => Locale): void {
+/** Plug in who decides the language; returns the one it replaces (tests put it back). */
+export function setLocaleResolver(fn: () => Locale): () => Locale {
+	const before = resolver;
 	resolver = fn;
+	return before;
 }
 
 export const currentLocale = (): Locale => resolver();

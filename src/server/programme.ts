@@ -3,7 +3,7 @@
 // prescribed at session start from logged history (src/engine/progression.ts), falling back to
 // the setup baselines. The plan is completion-based: the next session is the first one not done,
 // so a missed day shifts the plan instead of skipping work.
-import { eq, gte, inArray, isNotNull, isNull, ne } from "drizzle-orm";
+import { eq, gte, inArray, isNotNull, isNull, lt, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db/index.ts";
 import {
@@ -40,6 +40,7 @@ import {
 	fitWeekdays,
 	moveLiftDay,
 	validWeekdays,
+	weekCount,
 } from "#/engine/lift-week.ts";
 import { dayOf, isoOf, localDay, weekday, weekOf } from "#/engine/run/days.ts";
 import type { GroupSignals, VolumeChange } from "#/engine/volume.ts";
@@ -413,6 +414,89 @@ function recentSessions(now: number, tz: string): ProgrammeDto["recent"] {
 			sets: sets.get(r.id)?.sets ?? 0,
 			exercises: sets.get(r.id)?.exercises.size ?? 0,
 		}));
+}
+
+export type CalendarWeek = {
+	/** Lifting days of the week's schedule up to today, from the programme's start on. */
+	planned: number;
+	/** Finished workouts in the week up to today, whichever days they fell on. */
+	done: number;
+	/** Working sets done in them. */
+	setsDone: number;
+	/** What those workouts planned: a programme session's sets, else what was done. */
+	setsPlanned: number;
+};
+
+/**
+ * One calendar week (Mon–Sun, starting on day `week`) of the active programme, up to now:
+ * the weekly review and the coach count sessions here, not by programme week.
+ */
+export function calendarWeek(
+	programme: ProgrammeDto,
+	week: number,
+	now = Date.now(),
+): CalendarWeek {
+	const tz = userTz();
+	const today = localDay(now, tz);
+	const rows = db
+		.select({
+			id: sessions.id,
+			routineId: sessions.routineId,
+			at: sessions.startedAt,
+			tz: sessions.tz,
+		})
+		.from(sessions)
+		.where(
+			mineAnd(
+				sessions,
+				isNull(sessions.deletedAt),
+				isNotNull(sessions.endedAt),
+				gte(sessions.startedAt, (week - 1) * DAY),
+				lt(sessions.startedAt, (week + 8) * DAY),
+			),
+		)
+		.all()
+		.map((r) => ({ ...r, day: localDay(r.at, r.tz || tz) }))
+		.filter((r) => r.day >= week && r.day < week + 7 && r.day <= today);
+	const count = weekCount({
+		week,
+		today,
+		startDay: dayOf(programme.startDate),
+		weekdays:
+			liftWeekdaysFor(week) ?? defaultLiftWeekdays(programme.daysPerWeek),
+		doneDays: rows.map((r) => r.day),
+	});
+	const sets = new Map<string, number>();
+	if (rows.length)
+		for (const x of db
+			.select({ sessionId: setLogs.sessionId })
+			.from(setLogs)
+			.where(
+				mineAnd(
+					setLogs,
+					inArray(
+						setLogs.sessionId,
+						rows.map((r) => r.id),
+					),
+					isNotNull(setLogs.completedAt),
+					isNull(setLogs.deletedAt),
+					ne(setLogs.setType, "warmup"),
+				),
+			)
+			.all())
+			sets.set(x.sessionId, (sets.get(x.sessionId) ?? 0) + 1);
+	const routine = new Map(programme.sessions.map((r) => [r.id, r]));
+	let setsDone = 0;
+	let setsPlanned = 0;
+	for (const r of rows) {
+		const n = sets.get(r.id) ?? 0;
+		const planned = r.routineId ? routine.get(r.routineId) : undefined;
+		setsDone += n;
+		setsPlanned += planned
+			? planned.exercises.reduce((m, e) => m + e.sets, 0)
+			: n;
+	}
+	return { ...count, setsDone, setsPlanned };
 }
 
 /** Monday-based nominal date offset of a planned session, in days from the start. */

@@ -11,6 +11,7 @@ import { MAIN_LIFT_EXERCISE } from "#/engine/comeback.ts";
 import { SIGNAL_TEXT } from "#/engine/fatigue.ts";
 import { e1rmPoints, type LiftState } from "#/engine/progression.ts";
 import { readinessLevel, readinessScore } from "#/engine/readiness.ts";
+import { localDay, weekOf } from "#/engine/run/days.ts";
 import { addedKg, isBodyweightLoad } from "#/engine/settings.ts";
 import {
 	formatSeconds,
@@ -41,8 +42,9 @@ import { listExercises } from "../exercises.ts";
 import { goalOf } from "../goal.ts";
 import { healthToday } from "../health.ts";
 import { performanceSummary } from "../history.ts";
-import { activeConfig, activeProgramme } from "../programme.ts";
+import { activeConfig, activeProgramme, calendarWeek } from "../programme.ts";
 import { countedSets } from "../records.ts";
+import { userTz } from "../run/runs.ts";
 import { getSettings } from "../settings.ts";
 import type { ToolSpec } from "./client.ts";
 import { RUN_READ_TOOLS } from "./run-tools.ts";
@@ -124,7 +126,11 @@ export const fn = (
 function overview({ data }: ToolCtx) {
 	const p = data.programme;
 	const week = p?.weeks.find((w) => w.week === p.currentWeek);
-	const thisWeek = p?.sessions.filter((s) => s.week === p.currentWeek) ?? [];
+	// This calendar week's lifting days and workouts, not the programme week's sessions (the
+	// two drift apart as soon as a session shifts).
+	const cal = p
+		? calendarWeek(p, weekOf(localDay(data.now, userTz())), data.now)
+		: null;
 	const last = data.engine.checkins.at(-1);
 	return {
 		programme: p
@@ -138,8 +144,8 @@ function overview({ data }: ToolCtx) {
 							? "deload (reactive)"
 							: week.phase
 						: "finished",
-					sessionsDoneThisWeek: thisWeek.filter((s) => s.doneSessionId).length,
-					sessionsPlannedThisWeek: thisWeek.length,
+					sessionsDoneThisWeek: cal?.done ?? 0,
+					liftingDaysSoFarThisWeek: cal?.planned ?? 0,
 					planShiftedDays: p.shiftDays,
 				}
 			: null,

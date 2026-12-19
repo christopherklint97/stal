@@ -15,6 +15,7 @@ import { currentUser, mine, mineAnd, uid } from "../context.ts";
 import { activePainFlags, weeklyVolume } from "../engine.ts";
 import { coachFixtures } from "../env.ts";
 import { goalOf } from "../health.ts";
+import { calendarWeek } from "../programme.ts";
 import { runReview } from "../run/plan.ts";
 import { ungroundedNumbers } from "./agent.ts";
 import {
@@ -66,7 +67,10 @@ export function weekFacts(start: number, now = Date.now()): ReviewFacts {
 	const data = loadCoachData(Math.min(now, end));
 	const p = data.programme;
 	const planned = p?.sessions.filter((s) => s.week === p.currentWeek) ?? [];
-	const prog = p?.progress.find((w) => w.week === p.currentWeek);
+	// Planned vs done is the calendar week's: its lifting days against every workout in it. A
+	// programme week runs out of step with the calendar once a session shifts, so counting it
+	// read four workouts in a week as "3 of 4".
+	const cal = p ? calendarWeek(p, Math.round(start / DAY), now) : null;
 	const done = db
 		.select({ id: sessions.id })
 		.from(sessions)
@@ -151,12 +155,11 @@ export function weekFacts(start: number, now = Date.now()): ReviewFacts {
 	return reviewFacts(
 		{
 			weekStart: new Date(start).toISOString().slice(0, 10),
-			// Planned-vs-done comes from the programme week (the same numbers the programme page
-			// shows); without a programme, every finished session this week counts.
-			sessionsDone: prog ? prog.doneSessions : done.length,
-			sessionsPlanned: prog ? prog.plannedSessions : planned.length,
-			setsDone: prog?.doneSets ?? 0,
-			setsPlanned: prog?.plannedSets ?? 0,
+			// Without a programme, every finished session this week counts and none is planned.
+			sessionsDone: cal ? cal.done : done.length,
+			sessionsPlanned: cal ? cal.planned : 0,
+			setsDone: cal?.setsDone ?? 0,
+			setsPlanned: cal?.setsPlanned ?? 0,
 			volume: volume
 				.filter((v) => v.target > 0 || v.done > 0)
 				.map((v) => ({

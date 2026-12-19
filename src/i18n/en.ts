@@ -89,7 +89,7 @@ export const en = {
 		weekOf: "Week {week} of {weeks}",
 		dayOf: "Day {day} of {days}",
 		start: "Start workout",
-		thisWeek: "This week",
+		programmeWeek: "Programme week {week} of {weeks}",
 		done: "Done",
 		notDone: "Not done",
 		view: "View",

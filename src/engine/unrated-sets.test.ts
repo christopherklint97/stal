@@ -1,7 +1,7 @@
 // Unrated sets (no RPE/RIR logged) and the no-surprise rule: a session done exactly as
 // prescribed never lowers the next load for the same rep target.
-import { afterEach, describe, expect, test } from "bun:test";
-import { setLocaleResolver } from "#/i18n/locale.ts";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { type Locale, setLocaleResolver } from "#/i18n/locale.ts";
 import { comebackSpecs, SPINAL_MIN_RIR, TEMPLATES } from "./comeback.ts";
 import { e1rm, effectiveRir, prescriptionE1rm } from "./e1rm.ts";
 import {
@@ -16,7 +16,13 @@ import {
 } from "./progression.ts";
 import { DEFAULT_SETTINGS, type LoadType } from "./settings.ts";
 
-afterEach(() => setLocaleResolver(() => "en"));
+// English unless a test says otherwise; afterwards the resolver that was plugged in (the
+// server's, once a server test loaded it) is put back.
+let resolver: () => Locale = () => "en";
+beforeEach(() => {
+	resolver = setLocaleResolver(() => "en");
+});
+afterEach(() => setLocaleResolver(resolver));
 
 const DAY = 86_400_000;
 const T0 = Date.UTC(2026, 10, 30);
