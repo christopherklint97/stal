@@ -1,5 +1,5 @@
-# syntax=docker/dockerfile:1.7
-FROM oven/bun:1.4 AS deps
+# syntax=docker/dockerfile:1.29
+FROM oven/bun:1.5 AS deps
 WORKDIR /app
 COPY package.json bun.lock ./
 # Persistent BuildKit cache for Bun's global package cache: re-installs are near-instant.
@@ -12,7 +12,7 @@ ENV NODE_ENV=production
 RUN --mount=type=cache,target=/app/node_modules/.vite,sharing=locked \
     bun run build
 
-FROM oven/bun:1.4-slim AS runtime
+FROM oven/bun:1.5-slim AS runtime
 WORKDIR /app
 # Loopback only: the container shares the host network (docker-compose.yml) so the tunnel's
 # connections arrive from 127.0.0.1, the one peer whose CF-Connecting-IP header is trusted.
