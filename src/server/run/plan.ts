@@ -62,6 +62,7 @@ import type {
 	RunningDto,
 	RunPlanDto,
 } from "#/lib/api-types.ts";
+import { extraOf } from "#/lib/extra.ts";
 import { mineAnd, owned, uid } from "../context.ts";
 import { runDayAdjustment } from "../daily-checkin.ts";
 import { exerciseInfos, recentCheckins, weeklyVolume } from "../engine.ts";
@@ -382,6 +383,7 @@ function liftDays(
 			at: sessions.startedAt,
 			tz: sessions.tz,
 			routineId: sessions.routineId,
+			planItem: sessions.planItem,
 		})
 		.from(sessions)
 		.where(
@@ -412,7 +414,10 @@ function liftDays(
 			done: true,
 		};
 	});
-	const doneDays = new Set(out.map((l) => l.day));
+	// An extra workout done on a day leaves that day's planned session to come.
+	const doneDays = new Set(
+		done.filter((s) => extraOf(s.planItem) == null).map((s) => s.day),
+	);
 	const next = (programme?.sessions ?? [])
 		.filter((s) => !s.doneSessionId)
 		.sort((a, b) => a.week - b.week || a.day - b.day);
@@ -431,6 +436,20 @@ function liftDays(
 			done: false,
 		});
 	});
+	// Extra workouts still to come are lifting too: the same rules apply to them.
+	for (const x of programme?.extras ?? []) {
+		const day = dayOf(x.date);
+		if (x.doneSessionId || day < Math.max(week, today) || day >= week + 7)
+			continue;
+		const r = x.routineId ? routineById.get(x.routineId) : undefined;
+		out.push({
+			day,
+			id: `extra:${x.id}`,
+			name: x.name,
+			heavyLower: r ? isHeavyLower(r.exercises) : false,
+			done: false,
+		});
+	}
 	return out;
 }
 

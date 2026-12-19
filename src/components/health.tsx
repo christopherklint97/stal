@@ -16,11 +16,12 @@ import {
 	Plus,
 	Timer,
 	Trash2,
+	X,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import type { DailyCheckin, DayOption } from "#/engine/health/checkin.ts";
-import { modeNotes } from "#/engine/health/profile.ts";
+import { modeNotes, type Weekday } from "#/engine/health/profile.ts";
 import type { SessionPlan } from "#/engine/health/session.ts";
 import {
 	ACTIVITY_KINDS,
@@ -29,7 +30,7 @@ import {
 	type Intensity,
 } from "#/engine/health/week.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
-import { api } from "#/lib/api.ts";
+import { ApiError, api } from "#/lib/api.ts";
 import type {
 	HealthDto,
 	HealthQueueItem,
@@ -633,6 +634,11 @@ function WeekQueue({
 									)}
 								>
 									{itemTitle(t, q)}
+									{q.extra && (
+										<span className="ml-2 rounded bg-muted px-1.5 font-normal text-muted-foreground text-xs">
+											{t.health.week.extra}
+										</span>
+									)}
 								</span>
 								<span className="block text-muted-foreground text-xs">
 									{q.run?.runId && checkDue.has(q.run.runId)
@@ -662,6 +668,7 @@ function WeekQueue({
 					);
 				})}
 			</ul>
+			{h.mode !== "blocked" && <AddExtra health={h} />}
 			{why.length > 0 && (
 				<details className="px-4 pb-3 text-sm">
 					<summary className="min-h-10 cursor-pointer py-2 font-medium text-primary-ink">
@@ -675,6 +682,131 @@ function WeekQueue({
 				</details>
 			)}
 		</section>
+	);
+}
+
+/** Add a session on top of her week: strength, mobility or a walk, today or a later day. */
+function AddExtra({ health: h }: { health: HealthDto }) {
+	const t = useT();
+	const [open, setOpen] = useState(false);
+	const [kind, setKind] = useState<"strength" | "mobility" | "aerobic" | null>(
+		null,
+	);
+	const [day, setDay] = useState<number | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [failed, setFailed] = useState<string | null>(null);
+	const walk = h.queue.find((q) => q.kind === "aerobic")?.modality;
+	const kinds = [
+		["strength", t.health.targets.strength],
+		["mobility", t.health.targets.mobility],
+		["aerobic", t.health.activity.kinds[walk ?? "brisk_walk"]],
+	] as const;
+	const days = [0, 1, 2, 3, 4, 5, 6].filter((d) => d >= h.weekday);
+	// Never a second strength session on a day: one planned there (or done) takes the day.
+	const strengthOn = new Set(
+		h.queue
+			.filter(
+				(q) =>
+					q.kind === "strength" &&
+					(q.done || (q.status === "planned" && !q.dropped)),
+			)
+			.map((q) => q.day as number),
+	);
+	const close = () => {
+		setOpen(false);
+		setKind(null);
+		setDay(null);
+		setFailed(null);
+	};
+	async function add() {
+		if (kind == null || day == null) return;
+		setBusy(true);
+		setFailed(null);
+		try {
+			await api("/api/week/items", { method: "POST", body: { kind, day } });
+			await refresh();
+			close();
+		} catch (e) {
+			setFailed(
+				e instanceof ApiError && e.status === 409 && kind === "strength"
+					? t.health.week.addStrengthTaken
+					: t.health.week.addFailed,
+			);
+		} finally {
+			setBusy(false);
+		}
+	}
+	return (
+		<>
+			<div className="px-2 pb-2">
+				<Button
+					variant="ghost"
+					className="w-full"
+					onClick={() => setOpen(true)}
+				>
+					<Plus className="size-5" aria-hidden />
+					{t.health.week.add}
+				</Button>
+			</div>
+			<Sheet
+				open={open}
+				onOpenChange={(o) => !o && close()}
+				title={t.health.week.addTitle}
+				description={t.health.week.addBody}
+			>
+				<div className="space-y-4">
+					<fieldset>
+						<legend className="mb-2 font-medium text-sm">
+							{t.health.week.addKind}
+						</legend>
+						<div className="flex flex-wrap gap-1.5">
+							{kinds.map(([k, label]) => (
+								<Chip
+									key={k}
+									active={kind === k}
+									onClick={() => {
+										setKind(k);
+										if (k === "strength" && day != null && strengthOn.has(day))
+											setDay(null);
+									}}
+								>
+									{label}
+								</Chip>
+							))}
+						</div>
+					</fieldset>
+					<fieldset>
+						<legend className="mb-2 font-medium text-sm">
+							{t.health.week.addDay}
+						</legend>
+						<div className="flex flex-wrap gap-1.5">
+							{days.map((d) => (
+								<Chip
+									key={d}
+									active={day === d}
+									disabled={kind === "strength" && strengthOn.has(d)}
+									className="min-w-12 px-2 capitalize disabled:opacity-40"
+									onClick={() => setDay(d)}
+								>
+									{d === h.weekday
+										? t.health.today.today
+										: t.health.weekday[d as Weekday]}
+								</Chip>
+							))}
+						</div>
+					</fieldset>
+					{failed && <p className="text-destructive text-sm">{failed}</p>}
+					<Button
+						variant="primary"
+						className="w-full"
+						disabled={kind == null || day == null || busy}
+						onClick={() => void add()}
+					>
+						{t.health.week.addDo}
+					</Button>
+				</div>
+			</Sheet>
+		</>
 	);
 }
 
@@ -704,6 +836,17 @@ function ItemSheet({
 		setBusy(true);
 		try {
 			await api(`/api/week/items/${item.id}`, { method: "PATCH", body });
+			await refresh();
+			onClose();
+		} finally {
+			setBusy(false);
+		}
+	}
+	async function remove() {
+		if (!item) return;
+		setBusy(true);
+		try {
+			await api(`/api/week/items/${item.id}`, { method: "DELETE" });
 			await refresh();
 			onClose();
 		} finally {
@@ -792,41 +935,56 @@ function ItemSheet({
 							</div>
 						)
 					)}
-					{!item.run && item.status === "planned" && days.length > 1 && (
-						<fieldset>
-							<legend className="mb-2 font-medium text-sm">
-								{t.health.week.moveTo}
-							</legend>
-							<div className="flex flex-wrap gap-1.5">
-								{days.map((d) => (
-									<Chip
-										key={d}
-										active={item.day === d}
-										disabled={busy}
-										className="min-w-12 px-2 capitalize"
-										onClick={() => void patch({ day: d })}
-									>
-										{t.health.weekday[d]}
-									</Chip>
-								))}
-							</div>
-						</fieldset>
-					)}
-					{!item.run && (
+					{!item.run &&
+						!item.extra &&
+						item.status === "planned" &&
+						days.length > 1 && (
+							<fieldset>
+								<legend className="mb-2 font-medium text-sm">
+									{t.health.week.moveTo}
+								</legend>
+								<div className="flex flex-wrap gap-1.5">
+									{days.map((d) => (
+										<Chip
+											key={d}
+											active={item.day === d}
+											disabled={busy}
+											className="min-w-12 px-2 capitalize"
+											onClick={() => void patch({ day: d })}
+										>
+											{t.health.weekday[d]}
+										</Chip>
+									))}
+								</div>
+							</fieldset>
+						)}
+					{item.extra ? (
 						<Button
 							variant="ghost"
 							className="w-full"
 							disabled={busy}
-							onClick={() =>
-								void patch({
-									status: item.status === "skipped" ? "planned" : "skipped",
-								})
-							}
+							onClick={() => void remove()}
 						>
-							{item.status === "skipped"
-								? t.health.today.unskip
-								: t.health.today.skip}
+							<X className="size-5" aria-hidden />
+							{t.health.week.remove}
 						</Button>
+					) : (
+						!item.run && (
+							<Button
+								variant="ghost"
+								className="w-full"
+								disabled={busy}
+								onClick={() =>
+									void patch({
+										status: item.status === "skipped" ? "planned" : "skipped",
+									})
+								}
+							>
+								{item.status === "skipped"
+									? t.health.today.unskip
+									: t.health.today.skip}
+							</Button>
+						)
 					)}
 				</div>
 			)}

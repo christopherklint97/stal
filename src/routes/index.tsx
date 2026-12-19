@@ -20,6 +20,7 @@ import {
 import { PrescriptionText } from "#/components/exercise-line.tsx";
 import { GoalPrompt, HealthToday } from "#/components/health.tsx";
 import {
+	ExtraToday,
 	liftWeekOf,
 	runDays,
 	TodayStatus,
@@ -78,9 +79,11 @@ function Today() {
 	const [checkFor, setCheckFor] = useState<{
 		routine: RoutineDto;
 		title: string;
+		/** An extra workout on top of the plan: its plan item. */
+		planItem?: string;
 	} | null>(null);
-	const begin = (routine: RoutineDto, title: string) =>
-		setCheckFor({ routine, title });
+	const begin = (routine: RoutineDto, title: string, planItem?: string) =>
+		setCheckFor({ routine, title, planItem });
 
 	if (!ready) return null;
 	if (!boot)
@@ -136,6 +139,7 @@ function Today() {
 								now={now}
 								canStart={!active}
 								onStart={(r) => begin(r, r.name)}
+								onStartExtra={begin}
 								running={ui.running ? running.data : null}
 								onMoved={running.reload}
 							/>
@@ -230,7 +234,7 @@ function Today() {
 				onStart={(checkin) => {
 					const c = checkFor;
 					setCheckFor(null);
-					if (c) void start(c.routine, c.title, checkin);
+					if (c) void start(c.routine, c.title, checkin, c.planItem ?? null);
 				}}
 			/>
 		</>
@@ -307,6 +311,7 @@ function ProgrammeToday({
 	now,
 	canStart,
 	onStart,
+	onStartExtra,
 	running,
 	onMoved,
 }: {
@@ -315,6 +320,7 @@ function ProgrammeToday({
 	now: number;
 	canStart: boolean;
 	onStart: (r: ProgrammeDto["sessions"][number]) => void;
+	onStartExtra: (r: RoutineDto, title: string, planItem: string) => void;
 	running: RunningDto | null;
 	onMoved: () => void;
 }) {
@@ -446,6 +452,12 @@ function ProgrammeToday({
 					)}
 				</Card>
 			)}
+			<ExtraToday
+				programme={programme}
+				today={liftWeek.today.day}
+				canStart={canStart}
+				onStart={onStartExtra}
+			/>
 			<WeekStrip
 				week={liftWeek}
 				programme={programme}

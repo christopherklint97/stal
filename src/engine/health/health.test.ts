@@ -31,6 +31,7 @@ import {
 	nextUp,
 	type PlanInput,
 	planWeek,
+	refitWalks,
 	reshuffle,
 } from "./week.ts";
 
@@ -611,6 +612,56 @@ describe("week", () => {
 		expect(first?.id).toBe("S-A");
 		const after = nextUp(w.queue, new Set(["S-A"]), true);
 		expect(after?.kind).not.toBe("strength");
+	});
+
+	test("a session she added keeps its day: no reshuffle moves it or puts strength there", () => {
+		const w = planWeek(input());
+		const free = ([3, 4, 5, 6] as const).find(
+			(d) => !w.queue.some((q) => q.kind === "strength" && q.day === d),
+		);
+		if (free == null) throw new Error("no free day");
+		const extra = {
+			id: "S-X1",
+			kind: "strength" as const,
+			label: "A" as const,
+			minutes: 20,
+			modality: null,
+			day: free,
+			version: "full" as const,
+			status: "planned" as const,
+			extra: true,
+		};
+		const r = reshuffle([...w.queue, extra], new Set(), 3, secondUser(), false);
+		expect(r.queue.find((q) => q.id === "S-X1")).toEqual(extra);
+		const strength = r.queue.filter(
+			(q) => q.kind === "strength" && !q.dropped && q.day === free,
+		);
+		expect(strength.map((q) => q.id)).toEqual(["S-X1"]);
+		// Next up only on its day; her planned sessions come first.
+		expect(nextUp([extra], new Set(), false, 2)).toBeNull();
+		expect(nextUp([extra], new Set(), false, free)?.id).toBe("S-X1");
+	});
+
+	test("a walk she added stays when runs refit her walks, on top of her minutes", () => {
+		const w = planWeek(input());
+		const extra = {
+			id: "WX1",
+			kind: "aerobic" as const,
+			label: null,
+			minutes: 30,
+			modality: "brisk_walk" as const,
+			day: 6 as const,
+			version: "full" as const,
+			status: "planned" as const,
+			extra: true,
+		};
+		const walks = (q: typeof w.queue) =>
+			q
+				.filter((x) => x.kind === "aerobic" && !x.extra)
+				.reduce((n, x) => n + x.minutes, 0);
+		const out = refitWalks([...w.queue, extra], w.queue, new Set());
+		expect(out).toContainEqual(extra);
+		expect(walks(out)).toBe(walks(w.queue));
 	});
 
 	test("movement minutes: vigorous counts double, easy not at all", () => {

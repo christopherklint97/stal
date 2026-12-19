@@ -38,6 +38,7 @@ import type { SignalCode } from "#/engine/fatigue.ts";
 import {
 	defaultLiftWeekdays,
 	fitWeekdays,
+	liftWeek,
 	moveLiftDay,
 	validWeekdays,
 	weekCount,
@@ -50,6 +51,7 @@ import type {
 	RoutineDto,
 	WeekProgress,
 } from "#/lib/api-types.ts";
+import { extraOf } from "#/lib/extra.ts";
 import { mineAnd, owned, uid } from "./context.ts";
 import { HttpError } from "./http.ts";
 import { loadRoutines } from "./routines.ts";
@@ -89,7 +91,14 @@ export type Config = {
 	liftWeekdays?: number[];
 	/** One week's lifting weekdays after a move "this week only", by the week's Monday. */
 	weekLiftWeekdays?: Record<string, number[]>;
+	/**
+	 * Extra workouts he added on top of the plan (this week's): one of the programme's
+	 * sessions by its place in the week (`slot`, the routine's day), on a date.
+	 */
+	extras?: Extra[];
 };
+
+export type Extra = { id: string; date: string; slot: number; name: string };
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -301,27 +310,55 @@ export function moveLiftingDay(
 	const week = weekOf(today);
 	const from = dayOf(input.from);
 	const to = dayOf(input.to);
-	if ([from, to].some((d) => d < today || d >= week + 7))
-		throw new HttpError(400, "move within this week, from today on");
-	const trained = new Set(
-		db
-			.select({ at: sessions.startedAt, tz: sessions.tz })
-			.from(sessions)
-			.where(
-				mineAnd(
-					sessions,
-					isNull(sessions.deletedAt),
-					isNotNull(sessions.endedAt),
-					gte(sessions.startedAt, (week - 1) * DAY),
-				),
-			)
-			.all()
-			.map((x) => localDay(x.at, x.tz || tz)),
-	);
+	if (to < today || to >= week + 7 || from < week || from >= week + 7)
+		throw new HttpError(400, "move within this week, to today or later");
+	const done = db
+		.select({
+			id: sessions.id,
+			title: sessions.title,
+			at: sessions.startedAt,
+			tz: sessions.tz,
+			planItem: sessions.planItem,
+		})
+		.from(sessions)
+		.where(
+			mineAnd(
+				sessions,
+				isNull(sessions.deletedAt),
+				isNotNull(sessions.endedAt),
+				gte(sessions.startedAt, (week - 1) * DAY),
+			),
+		)
+		.all()
+		.map((x) => ({
+			id: x.id,
+			title: x.title,
+			day: localDay(x.at, x.tz || tz),
+			extra: extraOf(x.planItem) != null,
+		}));
+	// An extra workout done on a day doesn't take it: the planned session can still go there.
+	const trained = new Set(done.filter((x) => !x.extra).map((x) => x.day));
 	if (trained.has(from) || trained.has(to))
 		throw new HttpError(409, "that day already has a session done");
 	const standing = standingWeekdays(p).weekdays;
 	const override = weekOverride(p, week);
+	if (from < today) {
+		// A session missed earlier this week (a lifting day that passed without one and wasn't
+		// made up by another workout) can still go on a free day from today on: this week only,
+		// so his usual days stay, and the day it left is no longer missed.
+		if (input.every)
+			throw new HttpError(400, "a missed session moves for this week only");
+		const days = override ?? standing;
+		const status = liftWeek({
+			today,
+			startDay: dayOf(p.startDate),
+			weekdaysFor: (w) => (w === week ? days : standing),
+			done,
+			next: [],
+		}).days[from - week].status;
+		if (status !== "missed")
+			throw new HttpError(400, "only a missed session moves from a past day");
+	}
 	const moved = moveLiftDay(override ?? standing, from, to);
 	if (!moved)
 		throw new HttpError(400, "move a lifting day to a day without lifting");
@@ -370,6 +407,7 @@ function recentSessions(now: number, tz: string): ProgrammeDto["recent"] {
 			startedAt: sessions.startedAt,
 			endedAt: sessions.endedAt,
 			tz: sessions.tz,
+			planItem: sessions.planItem,
 		})
 		.from(sessions)
 		.where(
@@ -413,6 +451,7 @@ function recentSessions(now: number, tz: string): ProgrammeDto["recent"] {
 			minutes: Math.round(((r.endedAt ?? r.startedAt) - r.startedAt) / 60_000),
 			sets: sets.get(r.id)?.sets ?? 0,
 			exercises: sets.get(r.id)?.exercises.size ?? 0,
+			...(extraOf(r.planItem) != null ? { extra: true } : {}),
 		}));
 }
 
@@ -549,6 +588,8 @@ export function activeProgramme(now = Date.now()): ProgrammeDto | null {
 		config.weeks,
 	);
 	const done = new Map<string, { id: string; startedAt: number; tz: string }>();
+	/** Extra workouts done, by the extra's id. */
+	const extrasDone = new Map<string, string>();
 	if (planned.length > 0)
 		for (const s of db
 			.select({
@@ -556,6 +597,7 @@ export function activeProgramme(now = Date.now()): ProgrammeDto | null {
 				routineId: sessions.routineId,
 				startedAt: sessions.startedAt,
 				tz: sessions.tz,
+				planItem: sessions.planItem,
 			})
 			.from(sessions)
 			.where(
@@ -569,8 +611,12 @@ export function activeProgramme(now = Date.now()): ProgrammeDto | null {
 					isNull(sessions.deletedAt),
 				),
 			)
-			.all())
-			if (s.routineId) done.set(s.routineId, s);
+			.all()) {
+			// An extra workout is on top of the plan: it never takes a planned session's turn.
+			const extra = extraOf(s.planItem);
+			if (extra != null) extrasDone.set(extra, s.id);
+			else if (s.routineId) done.set(s.routineId, s);
+		}
 
 	// Planned vs actual: sessions and working sets per week.
 	const doneIds = [...done.values()].map((d) => d.id);
@@ -664,7 +710,112 @@ export function activeProgramme(now = Date.now()): ProgrammeDto | null {
 			),
 		},
 		recent: recentSessions(now, tz),
+		extras: extrasOf(config, planned, currentWeek, week, extrasDone),
 	};
+}
+
+/**
+ * This week's extra workouts, each started from the current programme week's session in its
+ * slot (so its phase and loads are the week's), done or not.
+ */
+function extrasOf(
+	config: Config,
+	planned: readonly RoutineDto[],
+	currentWeek: number | null,
+	week: number,
+	done: ReadonlyMap<string, string>,
+): NonNullable<ProgrammeDto["extras"]> {
+	const last = config.weeks.at(-1)?.week ?? 1;
+	return (config.extras ?? [])
+		.filter((x) => dayOf(x.date) >= week && dayOf(x.date) < week + 7)
+		.map((x) => {
+			const r = routineFor(planned, currentWeek ?? last, x.slot);
+			return {
+				id: x.id,
+				date: x.date,
+				slot: x.slot,
+				name: r?.name ?? x.name,
+				routineId: r?.id ?? null,
+				doneSessionId: done.get(x.id) ?? null,
+			};
+		})
+		.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** The programme week's session in a slot (its day within the week), else the nearest week's. */
+function routineFor(
+	planned: readonly RoutineDto[],
+	week: number,
+	slot: number,
+): RoutineDto | undefined {
+	const inSlot = planned.filter((r) => r.day === slot);
+	return (
+		inSlot.find((r) => r.week === week) ??
+		inSlot
+			.filter((r) => (r.week ?? 0) < week)
+			.sort((a, b) => (b.week ?? 0) - (a.week ?? 0))[0] ??
+		inSlot[0]
+	);
+}
+
+export const extraInput = z.object({
+	date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+	/** The programme session's place in the week (its day: 1 = the week's first session). */
+	slot: z.number().int().min(1).max(7),
+	/** The hard clashes he confirmed (their signatures from the held reply). */
+	confirm: z.array(z.string().max(100)).max(50).optional(),
+});
+
+/**
+ * Add an extra workout on top of the plan, today or later this week: one of the programme
+ * week's sessions again, at most one a day. It doesn't shift or use up the next planned session.
+ */
+export function addExtra(
+	input: z.infer<typeof extraInput>,
+	now = Date.now(),
+): Extra {
+	const p = activeRow();
+	const dto = activeProgramme(now);
+	if (!p || !dto) throw new HttpError(409, "no programme");
+	const today = localDay(now, userTz());
+	const week = weekOf(today);
+	const day = dayOf(input.date);
+	if (day < today || day >= week + 7)
+		throw new HttpError(400, "add it to today or a later day this week");
+	const r = routineFor(
+		dto.sessions,
+		dto.currentWeek ?? dto.weeks.at(-1)?.week ?? 1,
+		input.slot,
+	);
+	if (!r) throw new HttpError(400, "no such session in the programme");
+	const config = p.config as Config;
+	// Only this week's are kept; a past week's are history (their sessions stay logged).
+	const kept = (config.extras ?? []).filter((x) => dayOf(x.date) >= week);
+	if (kept.some((x) => x.date === input.date))
+		throw new HttpError(409, "that day already has an extra workout");
+	const extra: Extra = {
+		id: crypto.randomUUID().replaceAll("-", "").slice(0, 12),
+		date: input.date,
+		slot: input.slot,
+		name: r.name,
+	};
+	saveConfig(db, p.id, { ...config, extras: [...kept, extra] });
+	return extra;
+}
+
+/** Take back an extra workout that isn't done. */
+export function removeExtra(id: string, now = Date.now()): void {
+	const p = activeRow();
+	if (!p) throw new HttpError(409, "no programme");
+	const config = p.config as Config;
+	const extras = config.extras ?? [];
+	if (!extras.some((x) => x.id === id)) throw new HttpError(404, "not found");
+	if (activeProgramme(now)?.extras?.find((x) => x.id === id)?.doneSessionId)
+		throw new HttpError(409, "that extra workout is done");
+	saveConfig(db, p.id, {
+		...config,
+		extras: extras.filter((x) => x.id !== id),
+	});
 }
 
 /** Turn the current week into a reactive deload (prescriptions halve the sets). */

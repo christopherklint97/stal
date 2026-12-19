@@ -83,6 +83,7 @@ import {
 	type ActivityKind,
 	DEFAULT_INTENSITY,
 	type Intensity,
+	modalities,
 	movementMinutes,
 	nextUp,
 	type PlanInput,
@@ -504,8 +505,10 @@ function historyOf(weekStart: string, tz: string): WeekHistory | null {
 		.get();
 	if (!row) return null;
 	const w = weekDone(weekStart, tz);
-	const planned = row.queue.length;
-	const doneN = row.queue.filter((q) => w.done.has(q.id)).length;
+	// What she added on top of her week is extra: it never lowers (or pads) her completion.
+	const queue = row.queue.filter((q) => !q.extra);
+	const planned = queue.length;
+	const doneN = queue.filter((q) => w.done.has(q.id)).length;
 	return {
 		targets: row.targets,
 		movementMin: w.movementMin,
@@ -702,6 +705,105 @@ export function updateItem(
 		.where(owned(planWeeks, row.id))
 		.run();
 	return queue.find((q) => q.id === id) as QueueItem;
+}
+
+export const extraItemInput = z.object({
+	kind: z.enum(["strength", "mobility", "aerobic"]),
+	day: weekdayZ,
+});
+
+/** Minutes of a session she adds, by kind, when her week has none of that kind to copy. */
+const EXTRA_MINUTES = { strength: 20, mobility: 8, aerobic: 20 } as const;
+const EXTRA_PREFIX = {
+	strength: "S-X",
+	mobility: "MX",
+	aerobic: "WX",
+} as const;
+
+/**
+ * Add a session on top of her week, today or later: built like her planned ones (her mode's
+ * limits apply, an easy version in a conservative mode). Never a second strength session on a
+ * day; nothing while her mode pauses training. Runs come only from the run plan.
+ */
+export function addExtraItem(
+	input: z.infer<typeof extraItemInput>,
+	now = Date.now(),
+): QueueItem {
+	const { health: p } = goalOf();
+	if (!p) throw new HttpError(409, "no health profile");
+	if (healthMode(p, now) === "blocked")
+		throw new HttpError(409, "training is paused");
+	const todayN = localDay(now, p.tz);
+	if (input.day < weekday(todayN))
+		throw new HttpError(400, "add it to today or a later day");
+	const weekStart = isoOf(weekOf(todayN));
+	const row = storedWeek(weekStart);
+	if (!row) throw new HttpError(409, "no week plan yet");
+	const day = input.day as Weekday;
+	const live = row.queue.filter((q) => q.status === "planned" && !q.dropped);
+	if (live.some((q) => q.extra && q.kind === input.kind && q.day === day))
+		throw new HttpError(409, "that day already has one");
+	const done = weekDone(weekStart, p.tz);
+	// Her week as Today shows it (after a reshuffle): a strength session planned on the day,
+	// or one done that day, takes it.
+	const shown = healthToday(now)?.queue ?? [];
+	if (
+		input.kind === "strength" &&
+		(shown.some(
+			(q) =>
+				q.kind === "strength" &&
+				q.day === day &&
+				!q.done &&
+				q.status === "planned" &&
+				!q.dropped,
+		) ||
+			done.strengthDays.has(isoOf(dayOf(weekStart) + day)))
+	)
+		throw new HttpError(409, "that day already has a strength session");
+	const same = row.queue.filter((q) => q.kind === input.kind && !q.extra);
+	// Strength: the next of her sessions (A, B, ...) not done yet, so it isn't one she just did.
+	const label =
+		input.kind === "strength"
+			? (same.find((q) => !done.done.has(q.id))?.label ?? same[0]?.label ?? "A")
+			: null;
+	const prefix = EXTRA_PREFIX[input.kind];
+	let n = 1;
+	while (row.queue.some((q) => q.id === `${prefix}${n}`)) n += 1;
+	const item: QueueItem = {
+		id: `${prefix}${n}`,
+		kind: input.kind,
+		label,
+		minutes: same[0]?.minutes ?? EXTRA_MINUTES[input.kind],
+		modality:
+			input.kind === "aerobic"
+				? (same[0]?.modality ?? modalities(p)[0] ?? "brisk_walk")
+				: null,
+		day,
+		version: "full",
+		status: "planned",
+		extra: true,
+	};
+	db.update(planWeeks)
+		.set({ queue: sortQueue([...row.queue, item]), updatedAt: now })
+		.where(owned(planWeeks, row.id))
+		.run();
+	return item;
+}
+
+/** Take back a session she added that isn't done. */
+export function removeExtraItem(id: string, now = Date.now()): void {
+	const { health: p } = goalOf();
+	if (!p) throw new HttpError(409, "no health profile");
+	const weekStart = isoOf(weekOf(localDay(now, p.tz)));
+	const row = storedWeek(weekStart);
+	const item = row?.queue.find((q) => q.id === id);
+	if (!row || !item?.extra) throw new HttpError(404, "not found");
+	if (weekDone(weekStart, p.tz).done.has(id))
+		throw new HttpError(409, "it is done");
+	db.update(planWeeks)
+		.set({ queue: row.queue.filter((q) => q.id !== id), updatedAt: now })
+		.where(owned(planWeeks, row.id))
+		.run();
 }
 
 // --- pattern states and sessions ---

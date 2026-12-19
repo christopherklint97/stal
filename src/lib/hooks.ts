@@ -29,6 +29,8 @@ export function useStartWorkout() {
 		routine: RoutineDto | null,
 		title: string,
 		checkin: Checkin | null = null,
+		/** An extra workout on top of the plan: its plan item (src/lib/extra.ts). */
+		planItem: string | null = null,
 	) => {
 		if (getState().active) {
 			await navigate({ to: "/workout" });
@@ -44,6 +46,7 @@ export function useStartWorkout() {
 				title,
 				programmeId: routine?.programmeId ?? null,
 				checkin,
+				planItem,
 			}),
 		);
 		await navigate({ to: "/workout" });

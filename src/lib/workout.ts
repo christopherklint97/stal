@@ -53,6 +53,7 @@ import type {
 	RoutineDto,
 	RoutineExerciseDto,
 } from "./api-types.ts";
+import { extraOf } from "./extra.ts";
 import { uuidv7 } from "./ids.ts";
 import { exposureOf, foldExposure } from "./lift-state.ts";
 import type { EntryRow, SessionRow, SetRow, SetType } from "./sync-ops.ts";
@@ -464,6 +465,8 @@ export function startSession(
 		programmeId: string | null;
 		/** Pre-workout check-in (also already applied to `ctx.readiness`). */
 		checkin?: Checkin | null;
+		/** An extra workout on top of the plan (src/lib/extra.ts): its plan item. */
+		planItem?: string | null;
 	},
 ): Step {
 	const session: SessionRow = {
@@ -480,6 +483,7 @@ export function startSession(
 		readinessSoreness: from.checkin?.soreness ?? null,
 		readinessStress: from.checkin?.stress ?? null,
 		muscleFeedback: null,
+		...(from.planItem ? { planItem: from.planItem } : {}),
 		updatedAt: ctx.now,
 		deletedAt: null,
 	};
@@ -681,10 +685,10 @@ export function addExercise(
 	}
 	const loadType = loadTypeIn(ctx, exerciseId);
 	// Never logged and loaded in kg: start from an estimate (a Health & energy session keeps
-	// its own plain behaviour).
+	// its own plain behaviour; an extra workout is a programme session).
 	const fresh =
 		last.length === 0 &&
-		!s.session.planItem &&
+		(!s.session.planItem || extraOf(s.session.planItem) != null) &&
 		!ctx.healthGoal &&
 		loadType !== "bodyweight" &&
 		loadType !== "band" &&
@@ -1798,12 +1802,17 @@ export function foldSession(boot: Bootstrap, s: ActiveSession): Bootstrap {
 	// Today's "done" and week strip read these, offline too.
 	const doneOn = isoOf(localDay(s.session.startedAt, s.session.tz));
 	const working = done.filter((x) => x.setType !== "warmup");
+	// An extra workout ticks off its extra, never the planned session it was started from.
+	const extra = extraOf(s.session.planItem);
 	const programme = boot.programme && {
 		...boot.programme,
 		sessions: boot.programme.sessions.map((p) =>
-			p.id === s.session.routineId
+			p.id === s.session.routineId && extra == null
 				? { ...p, doneSessionId: s.session.id, doneOn }
 				: p,
+		),
+		extras: boot.programme.extras?.map((x) =>
+			x.id === extra ? { ...x, doneSessionId: s.session.id } : x,
 		),
 		recent: [
 			...(boot.programme.recent ?? []).filter((r) => r.id !== s.session.id),
@@ -1817,6 +1826,7 @@ export function foldSession(boot: Bootstrap, s: ActiveSession): Bootstrap {
 				),
 				sets: working.length,
 				exercises: new Set(working.map((x) => x.exerciseId)).size,
+				...(extra != null ? { extra: true } : {}),
 			},
 		],
 	};

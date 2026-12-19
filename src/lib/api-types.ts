@@ -142,6 +142,21 @@ export type ProgrammeDto = {
 		minutes: number;
 		sets: number;
 		exercises: number;
+		/** An extra workout, on top of the plan. */
+		extra?: boolean;
+	}[];
+	/**
+	 * This week's extra workouts on top of the plan: one of the programme week's sessions
+	 * (`routineId`, by its place `slot`) again on a day. Doing one never uses up the next
+	 * planned session. Optional: a copy cached by an older build has none.
+	 */
+	extras?: {
+		id: string;
+		date: string;
+		slot: number;
+		name: string;
+		routineId: string | null;
+		doneSessionId: string | null;
 	}[];
 };
 

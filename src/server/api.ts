@@ -68,14 +68,17 @@ import {
 import { exportCsv, exportJson } from "./export.ts";
 import {
 	activityInput,
+	addExtraItem,
 	dailyCheckinInput,
 	deleteActivity,
+	extraItemInput,
 	goalInput,
 	goalOf,
 	itemInput,
 	logActivity,
 	nearToday,
 	refitHealthWeek,
+	removeExtraItem,
 	saveDailyCheckin,
 	saveGoal,
 	updateItem,
@@ -86,13 +89,17 @@ import { HttpError, json } from "./http.ts";
 import {
 	activeConfig,
 	activeProgramme,
+	addExtra,
 	applyReactiveDeload,
 	archiveProgramme,
 	comebackInput,
 	createProgramme,
 	dismissDeload,
+	type Extra,
+	extraInput,
 	moveDayInput,
 	moveLiftingDay,
+	removeExtra,
 	startNextBlock,
 } from "./programme.ts";
 import {
@@ -175,8 +182,44 @@ async function body<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
 
 const id = z.string().min(1).max(64);
 
-/** A lifting-day move rolled back until he confirms it. */
+/** A lifting-day change rolled back until he confirms it. */
 const HELD = new Error("held for a confirm");
+
+/**
+ * A change to the lifting week (a move, an extra workout), checked against the run plan's rules
+ * whenever there is one, shown or not. One that creates a hard clash waits for his confirm of
+ * exactly those clashes: a change made elsewhere in between holds it again with the new list.
+ * A hold is a 409, so an older app shows an error, never a change that didn't happen.
+ */
+function heldOnClash(
+	confirm: readonly string[] | undefined,
+	change: () => void,
+	reply: { error: string; done: (warnings: string[]) => unknown },
+): unknown {
+	const before = new Set(hardClashes().map((c) => c.sig));
+	let created: HardClash[] = [];
+	try {
+		db.transaction(() => {
+			change();
+			created = hardClashes().filter((c) => !before.has(c.sig));
+			const sigs = created.map((c) => c.sig).sort();
+			const seen = [...new Set(confirm ?? [])].sort();
+			if (sigs.length && sigs.join("|") !== seen.join("|")) throw HELD;
+		});
+	} catch (e) {
+		if (e !== HELD) throw e;
+		return json(
+			{
+				error: reply.error,
+				held: true,
+				clashes: created.map((c) => c.text),
+				signatures: created.map((c) => c.sig),
+			},
+			{ status: 409 },
+		);
+	}
+	return reply.done(created.map((c) => c.text));
+}
 
 const routes: [method: string, pattern: string, handler: Handler][] = [
 	[
@@ -392,37 +435,44 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 		"/api/programme/schedule",
 		async ({ request }) => {
 			const input = await body(request, moveDayInput);
-			// The run plan's rules are checked whenever there is one, shown or not. A move that
-			// creates a hard clash waits for his confirm of exactly those clashes: a change made
-			// elsewhere in between holds it again with the new list. A hold is a 409, so an older
-			// app shows an error, never a move that didn't happen.
-			const before = new Set(hardClashes().map((c) => c.sig));
-			let created: HardClash[] = [];
-			try {
-				db.transaction(() => {
-					moveLiftingDay(input);
-					created = hardClashes().filter((c) => !before.has(c.sig));
-					const sigs = created.map((c) => c.sig).sort();
-					const seen = [...new Set(input.confirm ?? [])].sort();
-					if (sigs.length && sigs.join("|") !== seen.join("|")) throw HELD;
-				});
-			} catch (e) {
-				if (e !== HELD) throw e;
-				return json(
-					{
-						error: "this move creates a hard clash with the run plan",
-						held: true,
-						clashes: created.map((c) => c.text),
-						signatures: created.map((c) => c.sig),
-					},
-					{ status: 409 },
-				);
-			}
-			return {
-				programme: activeProgramme(),
-				moved: true,
-				warnings: created.map((c) => c.text),
-			};
+			return heldOnClash(input.confirm, () => moveLiftingDay(input), {
+				error: "this move creates a hard clash with the run plan",
+				done: (warnings) => ({
+					programme: activeProgramme(),
+					moved: true,
+					warnings,
+				}),
+			});
+		},
+	],
+	[
+		"POST",
+		"/api/programme/extras",
+		async ({ request }) => {
+			const input = await body(request, extraInput);
+			let extra: Extra | null = null;
+			return heldOnClash(
+				input.confirm,
+				() => {
+					extra = addExtra(input);
+				},
+				{
+					error: "this workout creates a hard clash with the run plan",
+					done: (warnings) => ({
+						programme: activeProgramme(),
+						extra,
+						warnings,
+					}),
+				},
+			);
+		},
+	],
+	[
+		"DELETE",
+		"/api/programme/extras/:id",
+		({ params }) => {
+			removeExtra(params.id);
+			return { programme: activeProgramme() };
 		},
 	],
 	[
@@ -608,6 +658,19 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 		"/api/week/items/:id",
 		async ({ request, params }) =>
 			updateItem(params.id, await body(request, itemInput)),
+	],
+	[
+		"POST",
+		"/api/week/items",
+		async ({ request }) => addExtraItem(await body(request, extraItemInput)),
+	],
+	[
+		"DELETE",
+		"/api/week/items/:id",
+		({ params }) => {
+			removeExtraItem(params.id);
+			return { removed: true };
+		},
 	],
 	// --- running ---
 	["GET", "/api/running", () => runningState()],
