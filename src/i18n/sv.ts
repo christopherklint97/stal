@@ -92,7 +92,7 @@ export const sv: Messages = {
 		weekOf: "Vecka {week} av {weeks}",
 		dayOf: "Dag {day} av {days}",
 		start: "Starta passet",
-		thisWeek: "Den här veckan",
+		programmeWeek: "Programvecka {week} av {weeks}",
 		done: "Klart",
 		notDone: "Inte gjort",
 		view: "Visa",

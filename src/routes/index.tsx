@@ -452,12 +452,17 @@ function ProgrammeToday({
 				runs={runDays(running, liftWeek.week)}
 				onMoved={onMoved}
 			/>
+			{/* The programme week's sessions: a programme week, not the calendar week above (they
+			    drift apart once a session shifts). */}
 			<section
-				aria-label={t.today.thisWeek}
+				aria-labelledby="programme-week"
 				className="rounded-2xl border bg-card"
 			>
-				<h2 className="px-4 pt-3 font-semibold text-muted-foreground text-sm">
-					{t.today.thisWeek}
+				<h2
+					id="programme-week"
+					className="px-4 pt-3 font-semibold text-muted-foreground text-sm"
+				>
+					{format(t.today.programmeWeek, { week: next.week, weeks: lastWeek })}
 				</h2>
 				<ul className="divide-y">
 					{thisWeek.map((s) => (

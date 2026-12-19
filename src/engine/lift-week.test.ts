@@ -5,6 +5,7 @@ import {
 	liftWeek,
 	moveLiftDay,
 	validWeekdays,
+	weekCount,
 } from "./lift-week.ts";
 import { dayOf } from "./run/days.ts";
 
@@ -64,9 +65,11 @@ describe("the lifting week", () => {
 	});
 
 	test("a missed day is marked, and its session moves to the next lifting day", () => {
-		const w = week(MON + 4);
+		const w = week(MON + 4, { done: [] });
 		expect(w.days[3].status).toBe("missed");
 		expect(w.today).toMatchObject({ status: "planned", name: "Lower 1" });
+		// Wednesday's workout (a day off) stands in for the passed Thursday.
+		expect(week(MON + 4).days[3].status).toBe("rest");
 	});
 
 	test("a lifting day: the next session is due today", () => {
@@ -118,5 +121,51 @@ describe("the lifting week", () => {
 		expect(fitWeekdays([1, 3, 5], 4)).toEqual([0, 1, 3, 5]);
 		expect(fitWeekdays([0, 2, 4], 5)).toEqual([0, 1, 2, 4, 5]);
 		expect(fitWeekdays([0, 2, 4], 3)).toEqual([0, 2, 4]);
+	});
+
+	test("four workouts in a week are four, whichever days: off-day ones stand in for missed days", () => {
+		// Lifting days Mon/Tue/Thu/Fri; he trained Mon, Tue, Wed and Sat.
+		const MON2 = MON + 7;
+		const done = [0, 1, 2, 5].map((k, i) => ({
+			day: MON2 + k,
+			id: `s${i}`,
+			title: `S${i}`,
+		}));
+		const w = week(MON2 + 6, { done, next: next.slice(0, 2) });
+		expect(w.days.map((d) => d.status)).toEqual([
+			"done",
+			"done",
+			"done",
+			"rest",
+			"rest",
+			"done",
+			"rest",
+		]);
+		// One off-day workout for two passed lifting days: the first stays covered, one missed.
+		const fewer = done.filter((s) => s.day !== MON2 + 5);
+		expect(
+			week(MON2 + 6, { done: fewer, next }).days.map((d) => d.status),
+		).toEqual(["done", "done", "done", "rest", "missed", "rest", "rest"]);
+	});
+
+	test("a calendar week's count: its lifting days so far against every workout in it", () => {
+		const MON2 = MON + 7;
+		const count = (today: number, doneDays: number[], startDay = WED) =>
+			weekCount({ week: MON2, today, startDay, weekdays: four, doneDays });
+		// The owner's week of 7 December: four workouts, two of them on days off.
+		const doneDays = [0, 1, 2, 5].map((k) => MON2 + k);
+		expect(count(MON2 + 6, doneDays)).toEqual({ planned: 4, done: 4 });
+		// Mid-week only the days so far are planned; later workouts don't count yet.
+		expect(count(MON2 + 2, doneDays)).toEqual({ planned: 2, done: 3 });
+		// The first week only plans the days from the programme's start on.
+		expect(
+			weekCount({
+				week: MON,
+				today: MON + 6,
+				startDay: WED,
+				weekdays: four,
+				doneDays: [WED, WED + 1, WED + 2],
+			}),
+		).toEqual({ planned: 2, done: 3 });
 	});
 });
