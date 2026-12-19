@@ -82,6 +82,11 @@ export type QueueItem = {
 	dropped?: boolean;
 	/** She moved it or changed its version or modality: a refit keeps it as it is. */
 	edited?: boolean;
+	/**
+	 * She added it on top of her week: it keeps its day (a reshuffle never moves or drops it),
+	 * is only next up on its day, and her week's completion doesn't count it.
+	 */
+	extra?: boolean;
 };
 
 export type Targets = {
@@ -338,8 +343,18 @@ export function reshuffle(
 	strengthDoneToday: boolean,
 ): Reshuffled {
 	const remaining = queue.filter(
-		(q) => !done.has(q.id) && q.status === "planned" && !q.dropped,
+		(q) => !done.has(q.id) && q.status === "planned" && !q.dropped && !q.extra,
 	);
+	// A strength session she added stays on its day: no planned one goes there too.
+	const extraStrength = queue
+		.filter(
+			(q) =>
+				q.extra &&
+				q.kind === "strength" &&
+				q.status === "planned" &&
+				!done.has(q.id),
+		)
+		.map((q) => q.day);
 	const missed = remaining.some((q) => q.day < today);
 	const clash =
 		strengthDoneToday &&
@@ -355,7 +370,7 @@ export function reshuffle(
 
 	const assign = (list: QueueItem[]): QueueItem[] | null => {
 		const used = new Map<Weekday, number>();
-		const sDays = new Set<Weekday>();
+		const sDays = new Set<Weekday>(extraStrength);
 		const out: QueueItem[] = [];
 		const room = (d: Weekday) => cap - (used.get(d) ?? 0);
 		const put = (q: QueueItem, d: Weekday) => {
@@ -443,7 +458,8 @@ export function reshuffle(
 	}
 	const byId = new Map((placed ?? []).map((q) => [q.id, q]));
 	const out = queue.map((q) => {
-		if (done.has(q.id) || q.status !== "planned" || q.dropped) return { ...q };
+		if (done.has(q.id) || q.status !== "planned" || q.dropped || q.extra)
+			return { ...q };
 		return byId.get(q.id) ?? { ...q, dropped: true };
 	});
 	return { queue: sortQueue(out), reasons };
@@ -457,7 +473,7 @@ function dropLast(list: QueueItem[], kind: SessionKind): QueueItem[] {
 /**
  * "Next up": the first session not done, skipped or dropped, never a second strength today.
  * Runs keep the day the run plan gave them (never on consecutive days), so a run is only next
- * up on its own day.
+ * up on its own day, and so is a session she added on top of her week.
  */
 export function nextUp(
 	queue: readonly QueueItem[],
@@ -470,7 +486,7 @@ export function nextUp(
 			!done.has(q.id) &&
 			q.status === "planned" &&
 			!q.dropped &&
-			(q.kind !== "run" || q.day === today),
+			((q.kind !== "run" && !q.extra) || q.day === today),
 	);
 	return (
 		open.find((q) => !(strengthDoneToday && q.kind === "strength")) ??
@@ -492,13 +508,17 @@ export function refitWalks(
 ): QueueItem[] {
 	const keep = (q: QueueItem) =>
 		q.kind !== "aerobic" ||
+		q.extra ||
 		q.edited ||
 		q.status === "skipped" ||
 		kept.has(q.id);
 	const out = stored.filter(keep);
 	const ids = new Set(out.map((q) => q.id));
+	// A walk she added is on top of her minutes, never in place of a planned one.
 	const walks = (q: readonly QueueItem[]) =>
-		q.filter((x) => x.kind === "aerobic").reduce((n, x) => n + x.minutes, 0);
+		q
+			.filter((x) => x.kind === "aerobic" && !x.extra)
+			.reduce((n, x) => n + x.minutes, 0);
 	let left = walks(fresh) - walks(out);
 	let n = 0;
 	for (const f of fresh) {

@@ -130,6 +130,30 @@ export const sv: Messages = {
 			"Den här dagen är bara flyttad den här veckan, så den kan bara flyttas igen den här veckan.",
 		moveStandingTaken:
 			"Den dagen är redan en styrkedag i din vanliga vecka, så det här kan bara flyttas den här veckan.",
+		moveMissedTitle: "Flytta det missade passet",
+		moveMissedBody:
+			"Det hamnar på en ledig dag från i dag. Dina vanliga dagar är kvar som de är.",
+		moveMissedDo: "Flytta det",
+		extra: "Extra",
+		extraName: "Extra: {name}",
+		extraToday: "Extrapass i dag",
+		extraBody:
+			"Utöver planen: ditt nästa planerade pass ligger kvar där det ligger.",
+		extraAdd: "Lägg till ett pass",
+		extraAddTitle: "Lägg till ett extrapass",
+		extraAddBody:
+			"Ett av veckans pass en gång till, utöver planen. Ditt nästa planerade pass flyttas inte.",
+		extraDay: "Dag",
+		extraWhich: "Pass",
+		extraNext: "nästa i din plan",
+		extraDo: "Lägg till",
+		extraFailed: "Det gick inte att lägga till. Försök igen när du är online.",
+		extraTaken: "Den dagen har redan ett extrapass.",
+		extraClash: "Passet bryter mot en regel i din löpplan:",
+		extraKeep: "Lägg inte till det",
+		extraAnyway: "Lägg till ändå",
+		extraRemove: "Ta bort {name}",
+		extras: "Extrapass",
 	},
 	readiness: {
 		title: "Hur känns det i dag?",

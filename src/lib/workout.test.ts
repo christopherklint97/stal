@@ -7,6 +7,7 @@ import type {
 	ExerciseSummary,
 	RoutineDto,
 } from "./api-types.ts";
+import { extraPlanItem } from "./extra.ts";
 import {
 	addExercise,
 	addSet,
@@ -438,6 +439,33 @@ describe("workout", () => {
 		expect(next.recentE1rms.Bench).toEqual([80, 85, 91.8]);
 		expect(next.bests.Bench.weight).toBe(72.5);
 		expect(next.activeSession).toBeNull();
+	});
+
+	test("an extra workout ticks off its extra, never the planned session", () => {
+		let { state } = startSession(ctx(), {
+			routine,
+			title: "Extra: Upper",
+			programmeId: null,
+			planItem: extraPlanItem("x1"),
+		});
+		expect(state.session.planItem).toBe("extra:x1");
+		state = toggleComplete(state, state.sets[0].id, 60).state;
+		const done = finishSession(state, 70).state;
+		const boot = {
+			lastPerformance: {},
+			recentE1rms: {},
+			bests: {},
+			programme: {
+				sessions: [{ id: routine.id, doneSessionId: null, doneOn: null }],
+				extras: [{ id: "x1", doneSessionId: null }],
+				recent: [],
+			},
+			activeSession: done,
+		} as unknown as Parameters<typeof foldSession>[0];
+		const next = foldSession(boot, done);
+		expect(next.programme?.sessions[0].doneSessionId).toBeNull();
+		expect(next.programme?.extras?.[0].doneSessionId).toBe(done.session.id);
+		expect(next.programme?.recent?.at(-1)?.extra).toBe(true);
 	});
 
 	test("finish drops sets that were never done", () => {

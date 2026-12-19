@@ -41,8 +41,11 @@ export type LiftWeekInput = {
 	startDay: number;
 	/** The lifting weekdays of the week starting on `week` (Mon = 0). */
 	weekdaysFor: (week: number) => readonly number[];
-	/** Finished lifting sessions (any, with their local day). */
-	done: readonly { day: number; id: string; title: string }[];
+	/**
+	 * Finished lifting sessions (any, with their local day). An extra workout (on top of the
+	 * plan) doesn't take the day's planned session, but it is a workout done that day.
+	 */
+	done: readonly { day: number; id: string; title: string; extra?: boolean }[];
 	/** Programme sessions not done yet, in order. */
 	next: readonly { id: string; name: string }[];
 };
@@ -60,6 +63,8 @@ export function liftWeek(input: LiftWeekInput): LiftWeek {
 	const { today } = input;
 	const week = weekOf(today);
 	const doneOn = (d: number) => input.done.filter((s) => s.day === d);
+	// The day's planned session is done: an extra workout on top of the plan doesn't count.
+	const taken = (d: number) => doneOn(d).some((s) => !s.extra);
 	const liftOn = (d: number) =>
 		input.weekdaysFor(weekOf(d)).includes(weekday(d));
 	// The next sessions in order on the open lifting days from today (or the start) on.
@@ -70,14 +75,16 @@ export function liftWeek(input: LiftWeekInput): LiftWeek {
 		d < today + 21 && i < input.next.length;
 		d++
 	)
-		if (liftOn(d) && doneOn(d).length === 0) planned.set(d, input.next[i++]);
-	// A workout done on a day off this week stands in for a lifting day that passed without
-	// one: four sessions in a week are four sessions, whichever days they fell on.
+		if (liftOn(d) && !taken(d)) planned.set(d, input.next[i++]);
+	const lifting = (d: number) => liftOn(d) && d >= input.startDay;
+	// Every workout this week beyond one per lifting day (on a day off, a second one on a
+	// day, an extra) stands in for a lifting day that passed without one, earliest first: four
+	// workouts in a week are four, whichever days they fell on.
+	let cover = 0;
+	for (let d = week; d < week + 7; d++)
+		cover += Math.max(0, doneOn(d).length - (lifting(d) ? 1 : 0));
 	const passed = (d: number) =>
-		liftOn(d) && d < today && d >= input.startDay && doneOn(d).length === 0;
-	let cover = input.done.filter(
-		(s) => s.day >= week && s.day < week + 7 && !liftOn(s.day),
-	).length;
+		lifting(d) && d < today && doneOn(d).length === 0;
 	const covered = new Set<number>();
 	for (let d = week; d < week + 7 && cover > 0; d++)
 		if (passed(d)) {
@@ -87,7 +94,8 @@ export function liftWeek(input: LiftWeekInput): LiftWeek {
 	const days = Array.from({ length: 7 }, (_, k): LiftWeekDay => {
 		const day = week + k;
 		const done = doneOn(day);
-		if (done.length)
+		// Only an extra workout on a lifting day still to come leaves its planned session due.
+		if (done.length && (taken(day) || !planned.has(day)))
 			return {
 				day,
 				status: "done",

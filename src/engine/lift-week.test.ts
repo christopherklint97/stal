@@ -30,6 +30,41 @@ const week = (
 		...over,
 	});
 
+describe("extra workouts on top of the plan", () => {
+	const extra = (day: number) => ({
+		day,
+		id: `x${day}`,
+		title: "Extra: Upper 1",
+		extra: true,
+	});
+	test("on a lifting day still to come: the planned session stays due there", () => {
+		// Thursday: an extra done in the morning, Lower 1 still planned for the day.
+		const w = week(WED + 1, {
+			done: [{ day: WED, id: "s1", title: "Upper 1" }, extra(WED + 1)],
+		});
+		expect(w.today).toMatchObject({ status: "planned", routineId: "Lower 1" });
+		expect(w.next?.routineId).toBe("Lower 1");
+	});
+	test("on a day off: a workout done, and it makes up a lifting day that passed", () => {
+		// Nothing on Thursday or Friday; the extra on Saturday makes up Thursday.
+		const w = week(WED + 4, { done: [extra(WED + 3)] });
+		expect(w.days[WED + 3 - MON]).toMatchObject({ status: "done" });
+		expect(w.days[WED + 1 - MON].status).toBe("rest");
+		expect(w.days[WED + 2 - MON].status).toBe("missed");
+	});
+	test("a second workout on a lifting day makes up one that passed, too", () => {
+		const w = week(WED + 4, {
+			done: [{ day: WED + 2, id: "s2", title: "Upper 1" }, extra(WED + 2)],
+		});
+		expect(w.days[WED + 1 - MON].status).toBe("rest");
+		expect(
+			week(WED + 4, { done: [{ day: WED + 2, id: "s2", title: "Upper 1" }] })
+				.days[WED + 1 - MON].status,
+		).toBe("missed");
+		expect(w.days[WED + 2 - MON].status).toBe("done");
+	});
+});
+
 describe("the lifting week", () => {
 	test("right after a workout: done today, and the next session on its day", () => {
 		const w = week(WED);

@@ -126,6 +126,30 @@ export const en = {
 			"This day is only moved this week, so it can only move again this week.",
 		moveStandingTaken:
 			"That day is already a lifting day in your usual week, so this can only move this week.",
+		moveMissedTitle: "Move the missed session",
+		moveMissedBody:
+			"It goes on a free day from today on. Your usual days stay as they are.",
+		moveMissedDo: "Move it",
+		extra: "Extra",
+		extraName: "Extra: {name}",
+		extraToday: "Extra workout today",
+		extraBody:
+			"On top of your plan: your next planned session stays where it is.",
+		extraAdd: "Add a workout",
+		extraAddTitle: "Add an extra workout",
+		extraAddBody:
+			"One of this week's sessions again, on top of your plan. Your next planned session doesn't move.",
+		extraDay: "Day",
+		extraWhich: "Workout",
+		extraNext: "next in your plan",
+		extraDo: "Add it",
+		extraFailed: "Couldn't add it. Try again when you're online.",
+		extraTaken: "That day already has an extra workout.",
+		extraClash: "This workout breaks a rule of your run plan:",
+		extraKeep: "Don't add it",
+		extraAnyway: "Add anyway",
+		extraRemove: "Remove {name}",
+		extras: "Extra workouts",
 	},
 	readiness: {
 		title: "How are you today?",
