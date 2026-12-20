@@ -1,5 +1,5 @@
 // Background jobs (src/server/jobs.ts). Each is idempotent; state lives in the database.
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { lt } from "drizzle-orm";
 import { db, sqlite } from "#/db/index.ts";
@@ -18,13 +18,15 @@ const KEEP_BACKUPS = 14;
 export function backupDatabase(now = new Date()): string | null {
 	if (env.DATABASE_URL === ":memory:") return null;
 	const dir = join(env.DATA_DIR, "backups");
-	mkdirSync(dir, { recursive: true });
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	chmodSync(dir, 0o700);
 	const file = join(dir, `stal-${now.toISOString().slice(0, 10)}.db`);
 	const existing = readdirSync(dir).filter((f) =>
 		/^stal-\d{4}-\d{2}-\d{2}\.db$/.test(f),
 	);
 	if (existing.includes(file.split("/").pop() as string)) return null;
 	sqlite.run("VACUUM INTO ?", [file]);
+	chmodSync(file, 0o600);
 	for (const old of [...existing, file.split("/").pop() as string]
 		.sort()
 		.slice(0, -KEEP_BACKUPS))
