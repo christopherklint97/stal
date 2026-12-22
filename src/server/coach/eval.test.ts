@@ -41,6 +41,7 @@ import {
 	CoachUnavailable,
 	chat,
 	estimateCost,
+	MAX_TOKENS,
 	monthSpend,
 	openRouterChat,
 	requestCostEstimate,
@@ -757,6 +758,12 @@ describe("review fixes", () => {
 		expect(APP_REFERER).toBe("https://github.com/christopherklint97/stal");
 		expect(headers["X-Title"]).toBe("Stål");
 		expect(JSON.stringify(sent)).not.toContain(env.PUBLIC_URL);
+		// High reasoning, kept out of the reply, with room for it under the output cap.
+		const body = JSON.parse(
+			String((sent as { init: RequestInit } | null)?.init.body),
+		);
+		expect(body.reasoning).toEqual({ effort: "high", exclude: true });
+		expect(body.max_tokens).toBe(MAX_TOKENS);
 	});
 
 	test("weekly review: a red flag keeps the model out, amber leads the focus", async () => {

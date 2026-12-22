@@ -22,7 +22,7 @@ const schema = z.object({
 	OPENROUTER_API_KEY: optional,
 	OPENROUTER_BASE_URL: z.string().url().default("https://openrouter.ai/api/v1"),
 	/** Chat model (tool use). */
-	COACH_MODEL_CHAT: z.string().default("anthropic/claude-sonnet-5.5"),
+	COACH_MODEL_CHAT: z.string().default("anthropic/claude-haiku-5.5"),
 	/** Cheap model for summaries (weekly review narrative). */
 	COACH_MODEL_LIGHT: z.string().default("anthropic/claude-haiku-5.5"),
 	/** Default monthly spend cap per user in USD (each user can change theirs in Settings). */
