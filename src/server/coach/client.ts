@@ -199,8 +199,11 @@ export function monthSpend(now = new Date()): Spend {
 
 // --- cost estimates -----------------------------------------------------------------------
 
-/** Output cap per call; also the output side of the worst-case reservation. */
-export const MAX_TOKENS = 1500;
+/**
+ * Output cap per call, reasoning included; also the output side of the worst-case reservation.
+ * Replies are short, but high reasoning needs room or the answer is cut off.
+ */
+export const MAX_TOKENS = 8000;
 
 /**
  * USD per million tokens: Anthropic list prices, which OpenRouter passes through (Haiku at its
@@ -340,9 +343,11 @@ export function withPromptCache(
 /**
  * `require_parameters` skips providers that would silently drop a parameter; no `temperature`
  * because the configured Claude models don't accept it. `data_collection: "deny"` keeps
- * requests away from providers that store or train on prompts.
+ * requests away from providers that store or train on prompts. `exclude` keeps the reasoning text
+ * out of the response; it is still billed as output and counted in `usage.cost`.
  */
 const routing = {
+	reasoning: { effort: "high", exclude: true },
 	provider: { require_parameters: true, data_collection: "deny" },
 	usage: { include: true },
 };
