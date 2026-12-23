@@ -25,8 +25,11 @@ export type ReviewLift = {
 export type ReviewInput = {
 	/** Monday of the reviewed week, YYYY-MM-DD. */
 	weekStart: string;
+	/** The plan's sessions done; without a programme, every workout. */
 	sessionsDone: number;
 	sessionsPlanned: number;
+	/** Workouts besides the planned ones (not in reviews made before it was counted). */
+	sessionsOther?: number;
 	setsDone: number;
 	setsPlanned: number;
 	volume: { group: Group; done: number; target: number }[];
@@ -124,9 +127,10 @@ export function reviewFacts(
 		);
 
 	if (input.sessionsPlanned > 0) {
+		const other = input.sessionsOther ?? 0;
 		const line = tr({
-			en: `${input.sessionsDone} of ${input.sessionsPlanned} planned sessions done.`,
-			sv: `${input.sessionsDone} av ${input.sessionsPlanned} planerade pass gjorda.`,
+			en: `${input.sessionsDone} of ${input.sessionsPlanned} planned sessions done${other ? `, and ${other} other ${other === 1 ? "workout" : "workouts"}` : ""}.`,
+			sv: `${input.sessionsDone} av ${input.sessionsPlanned} planerade pass gjorda${other ? `, och ${other} ${other === 1 ? "annat" : "andra"} pass` : ""}.`,
 		});
 		(input.sessionsDone >= input.sessionsPlanned ? improved : stalled).push(
 			line,

@@ -1,4 +1,4 @@
-// How often he lifts comes from the calendar week (its lifting days and every workout in it),
+// How often he lifts comes from the calendar week (its lifting days and the plan's workouts in it),
 // never from the programme week's session count. Regression: a 4-day programme started on a
 // Wednesday runs a day out of step with the calendar, so the weekly review read four workouts
 // in a week as "3 of 4 planned sessions done".
@@ -11,8 +11,8 @@ import {
 	test,
 } from "bun:test";
 import { db } from "#/db/index.ts";
-import { sessions } from "#/db/schema/index.ts";
 import { asUser, createTestUser } from "#/test/users.ts";
+import { addWorkouts } from "#/test/workouts.ts";
 import { weekFacts } from "./coach/review.ts";
 import { ensureExercises } from "./exercise-seed.ts";
 import { activeProgramme, calendarWeek, createProgramme } from "./programme.ts";
@@ -20,7 +20,6 @@ import { activeProgramme, calendarWeek, createProgramme } from "./programme.ts";
 beforeAll(() => ensureExercises(db));
 afterEach(() => setSystemTime());
 
-const TZ = "Europe/Stockholm";
 const at = (iso: string) => Date.parse(`${iso}T11:00:00Z`);
 
 /** 4 days a week from Wednesday 2 December, the programme's sessions done on `dates` in order. */
@@ -36,23 +35,16 @@ function owner(dates: string[]) {
 			baselines: {},
 		});
 		const planned = activeProgramme()?.sessions ?? [];
-		dates.forEach((date, i) => {
-			const r = planned[i];
-			db.insert(sessions)
-				.values({
-					id: crypto.randomUUID(),
-					userId: u.id,
-					routineId: r.id,
-					programmeId: r.programmeId,
-					title: r.name,
-					startedAt: at(date),
-					endedAt: at(date) + 3_600_000,
-					tz: TZ,
-					updatedAt: at(date),
-					createdAt: at(date),
-				})
-				.run();
-		});
+		addWorkouts(
+			dates.map((date, i) => ({
+				at: at(date),
+				minutes: 60,
+				routineId: planned[i].id,
+				programmeId: planned[i].programmeId,
+				title: planned[i].name,
+				exercises: [{ id: "Barbell_Squat", sets: [{ kg: 60, reps: 5 }] }],
+			})),
+		);
 	});
 	return u;
 }
@@ -108,7 +100,7 @@ describe("sessions per week follow the calendar, not the programme week", () => 
 			if (!p) throw new Error("no programme");
 			return calendarWeek(p, Date.UTC(2026, 10, 30) / 86_400_000, now);
 		});
-		// Thursday and Friday were lifting days; Wednesday's workout was extra.
+		// Thursday and Friday were lifting days; Wednesday's workout came on top.
 		expect(week).toMatchObject({ planned: 2, done: 3 });
 	});
 });

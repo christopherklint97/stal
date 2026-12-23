@@ -17,6 +17,7 @@ import {
 	sessions,
 	setLogs,
 } from "#/db/schema/index.ts";
+import { lastSetAt, workoutMs } from "#/engine/duration.ts";
 import {
 	applySet,
 	type Bests,
@@ -39,7 +40,7 @@ import { loadTypesOf, localName } from "./exercises.ts";
 import { goalOf } from "./goal.ts";
 import { HttpError } from "./http.ts";
 import { programmeHistory } from "./programme.ts";
-import { countedSets } from "./records.ts";
+import { countedSets, recordCounts } from "./records.ts";
 
 const fmtTop = (w: number | null, r: number | null, bodyweight = false) => {
 	if (r == null) return null;
@@ -296,16 +297,7 @@ export function listHistory(
 		),
 	);
 	const loadTypes = loadTypesOf(entries.map((e) => e.exerciseId));
-	const prCounts = new Map<string, number>();
-	for (const p of db
-		.select({
-			sessionId: personalRecords.sessionId,
-			setLogId: personalRecords.setLogId,
-		})
-		.from(personalRecords)
-		.where(mineAnd(personalRecords, inArray(personalRecords.sessionId, ids)))
-		.all())
-		prCounts.set(p.sessionId, (prCounts.get(p.sessionId) ?? 0) + 1);
+	const prCounts = recordCounts(ids);
 	return list.map((s) => {
 		const own = sets.filter((x) => x.sessionId === s.id);
 		const work = own.filter((x) => x.setType !== "warmup");
@@ -314,6 +306,7 @@ export function listHistory(
 			title: s.title,
 			startedAt: s.startedAt,
 			endedAt: s.endedAt,
+			durationMs: workoutMs({ ...s, lastSetAt: lastSetAt(work) }),
 			sets: work.length,
 			// Holds and carries count as sets but add no kg.
 			volumeKg: tonnageOf(work, (x) => ({ timed: timed.has(x.exerciseId) })),

@@ -89,7 +89,7 @@ function HistoryPage() {
 						</div>
 						<p className="tabular text-muted-foreground text-sm">
 							{s.endedAt
-								? fmt.duration(s.endedAt - s.startedAt)
+								? fmt.duration(s.durationMs ?? s.endedAt - s.startedAt)
 								: t.history.unfinished}{" "}
 							· {format(t.workout.setsDone, { n: s.sets })} ·{" "}
 							{fmt.int(s.volumeKg)} kg

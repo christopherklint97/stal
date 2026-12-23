@@ -40,13 +40,7 @@ import type {
 import type { CalendarItem, Collision } from "#/engine/run/schedule.ts";
 import type { Exposure } from "#/engine/run/strength.ts";
 import type { GymSettings, LoadType, UiPrefs } from "#/engine/settings.ts";
-import type {
-	Insight,
-	LiftChange,
-	LiftPoint,
-	Period,
-	WeekFacts,
-} from "#/engine/stats.ts";
+import type { Insight, LiftTrend, Period, WeekFacts } from "#/engine/stats.ts";
 import type { Locale } from "#/i18n/locale.ts";
 import type { EntryRow, SessionRow, SetRow, SetType } from "./sync-ops.ts";
 
@@ -340,8 +334,11 @@ export type HistorySession = {
 	title: string;
 	startedAt: number;
 	endedAt: number | null;
+	/** How long it took (src/engine/duration.ts); a reply cached before this had none. */
+	durationMs?: number;
 	sets: number;
 	volumeKg: number;
+	/** Sets that beat an earlier best. */
 	prs: number;
 	exercises: {
 		exerciseId: string;
@@ -376,12 +373,19 @@ export type SessionDetail = {
 export type ExercisePoint = {
 	sessionId: string;
 	at: number;
+	/** The local day it was done (day number). */
+	day: number;
 	sets: number;
 	e1rm: number | null;
+	/** Effort was rated (RIR or RPE) on a set the estimate can come from. */
+	rated: boolean;
 	/** Heaviest set; for bodyweight work the most weight added (0 = none). */
 	topKg: number | null;
+	/** The most reps in the heaviest set. */
+	topReps: number | null;
 	volumeKg: number;
-	maxReps: number | null;
+	/** The most reps at each weight used (for bodyweight work, weight added); 0 = none. */
+	reps: { kg: number; reps: number }[];
 	/** Holds and carries: the longest, seconds. */
 	seconds: number | null;
 	/** Done in a planned light week (ramp-in or deload). */
@@ -416,6 +420,7 @@ export type ExerciseDetail = {
 			seconds?: number | null;
 		}[];
 	}[];
+	/** The best estimated 1RM, weight and volume ever (one of each kind at most). */
 	records: {
 		kind: string;
 		reps: number | null;
@@ -446,7 +451,7 @@ export type StatsTotals = {
 	/** Weight × reps over the working sets; holds and carries add none. */
 	kg: number;
 	minutes: number;
-	/** Records set, one per kind, as History counts them. */
+	/** Sets that beat an earlier best; a set that beat several counts once. */
 	records: number;
 };
 
@@ -469,11 +474,9 @@ export type StatsWeek = WeekFacts & {
 	minutes: number;
 };
 
-export type StatsLift = {
+export type StatsLift = LiftTrend & {
 	exerciseId: string;
 	name: string;
-	points: LiftPoint[];
-	change: LiftChange;
 };
 
 export type StatsRecord = {
@@ -530,8 +533,6 @@ export type StrengthStats = StatsBase & {
 	balance: { push: number; pull: number; upper: number; lower: number } | null;
 	/** Newest first, at most RECORDS_MAX sets. */
 	records: StatsRecord[];
-	/** Record-setting sets in the period, also those left out of `records`. */
-	recordSets: number;
 };
 
 export type StatsKind = ActivityKind | "strength" | "mobility" | "run";

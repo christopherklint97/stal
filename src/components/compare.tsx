@@ -18,10 +18,12 @@ const doneSets = (entries: Entries) =>
 		.filter((s) => s.setType !== "warmup" && s.completedAt != null);
 
 export function CompareCard({
+	startedAt,
 	entries,
 	previous,
 	exercises,
 }: {
+	startedAt: number;
 	entries: Entries;
 	previous: NonNullable<SessionDetail["previous"]>;
 	exercises: ReadonlyMap<string, ExerciseSummary>;
@@ -71,6 +73,10 @@ export function CompareCard({
 		return [{ id, name: of[0].name, last: show(a), now: show(b), diff }];
 	});
 	if (rows.length === 0) return null;
+	const then = new Date(previous.session.startedAt).getFullYear();
+	const thisYear = [startedAt, Date.now()].every(
+		(at) => new Date(at).getFullYear() === then,
+	);
 	const kg = (sets: typeof now) =>
 		`${fmt.int(tonnageOf(sets, (s) => exercises.get(s.exerciseId)))} kg`;
 	const cell = "whitespace-nowrap py-2 pl-3 text-right align-top";
@@ -82,6 +88,7 @@ export function CompareCard({
 					date: fmt.date(previous.session.startedAt, {
 						day: "numeric",
 						month: "long",
+						...(thisYear ? {} : { year: "numeric" }),
 					}),
 				})}{" "}
 				{previous.light && c.light}

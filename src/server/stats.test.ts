@@ -9,12 +9,15 @@ import {
 	test,
 } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import { activities, runs, sessions, setLogs } from "#/db/schema/index.ts";
 import { defaultHealthProfile } from "#/engine/health/profile.ts";
-import { dayOf } from "#/engine/run/days.ts";
+import { dayOf, isoOf } from "#/engine/run/days.ts";
+import { liftTrend } from "#/engine/stats.ts";
 import type { HealthStats, StrengthStats } from "#/lib/api-types.ts";
+import { measured } from "#/lib/exercise-measures.ts";
+import { ctxFor, prescriptionFor } from "#/lib/workout.ts";
 import { asUser, createTestUser, headersFor, ORIGIN } from "#/test/users.ts";
 import {
 	addWorkouts,
@@ -22,7 +25,10 @@ import {
 	type TestWorkout,
 } from "#/test/workouts.ts";
 import { handleApi } from "./api.ts";
+import { bootstrap } from "./bootstrap.ts";
+import { weekFacts } from "./coach/review.ts";
 import type { RequestUser } from "./context.ts";
+import { weeklyVolume } from "./engine.ts";
 import { ensureExercises } from "./exercise-seed.ts";
 import { exerciseDetail, exerciseSessionsBefore } from "./exercises.ts";
 import { saveGoal } from "./health.ts";
@@ -31,7 +37,10 @@ import {
 	activeProgramme,
 	archiveProgramme,
 	calendarWeek,
+	changeDaysPerWeek,
 	createProgramme,
+	liftWeekdaysFor,
+	moveLiftingDay,
 } from "./programme.ts";
 import { saveUiPrefs } from "./settings.ts";
 import { stats } from "./stats.ts";
@@ -39,6 +48,7 @@ import { stats } from "./stats.ts";
 beforeAll(() => ensureExercises(db));
 afterEach(() => setSystemTime());
 
+const DAY = 86_400_000;
 const BENCH = "Barbell_Bench_Press_-_Medium_Grip";
 const SQUAT = "Barbell_Squat";
 const ROW = "Bent_Over_Barbell_Row";
@@ -106,7 +116,13 @@ describe("what counts", () => {
 		// The exercise page leaves the same things out.
 		const d = asUser(u, () => exerciseDetail(BENCH));
 		expect(d.points).toMatchObject([
-			{ sets: 2, topKg: 80, volumeKg: 800, maxReps: 5 },
+			{
+				sets: 2,
+				topKg: 80,
+				topReps: 5,
+				volumeKg: 800,
+				reps: [{ kg: 80, reps: 5 }],
+			},
 		]);
 		expect(d.sessions).toHaveLength(1);
 		expect(d.records).toEqual([]);
@@ -133,7 +149,15 @@ describe("what counts", () => {
 			exerciseDetail(PULLUP).points?.[0],
 		]);
 		expect(hold).toMatchObject({ seconds: 60, volumeKg: 0, topKg: null });
-		expect(pull).toMatchObject({ topKg: 10, maxReps: 8, volumeKg: 50 });
+		expect(pull).toMatchObject({
+			topKg: 10,
+			topReps: 5,
+			reps: [
+				{ kg: 0, reps: 8 },
+				{ kg: 10, reps: 5 },
+			],
+			volumeKg: 50,
+		});
 	});
 
 	test("totals, weeks, days, History and the exercise pages agree", () => {
@@ -171,8 +195,9 @@ describe("what counts", () => {
 		);
 		expect(t.records).toBe(sum(history, (h) => h.prs));
 		expect(t.records).toBeGreaterThan(0);
-		expect(sum(s.records, (r) => r.kinds.length)).toBe(t.records);
-		expect(s.recordSets).toBe(s.records.length);
+		// A set that beats four things at once is one record, in the tile and in the list.
+		expect(s.records).toHaveLength(t.records);
+		expect(sum(s.records, (r) => r.kinds.length)).toBeGreaterThan(t.records);
 		for (const k of ["workouts", "sets", "kg", "minutes"] as const)
 			expect(sum(s.weeks, (w) => w[k])).toBeCloseTo(t[k], 5);
 		expect(sum(s.days, (d) => d.sets)).toBe(t.sets);
@@ -183,12 +208,15 @@ describe("what counts", () => {
 				sum(s.weeks, (w) => w.groups[m.group] ?? 0),
 				5,
 			);
-		// The best estimate is the same on the exercise page.
-		const bench = asUser(u, () => exerciseDetail(BENCH));
-		const lift = s.lifts.find((l) => l.exerciseId === BENCH);
-		expect(lift?.points.map((p) => p.e1rm)).toEqual(
-			bench.points?.map((p) => Math.round((p.e1rm as number) * 10) / 10) ?? [],
-		);
+		// The lift's line and change are the exercise page's, in every period.
+		const points = asUser(u, () => exerciseDetail(BENCH)).points ?? [];
+		for (const period of ["4w", "3m", "1y", "all"] as const) {
+			const { from, lifts } = strength(u, noon("2026-12-16"), period);
+			const lift = lifts.find((l) => l.exerciseId === BENCH);
+			expect({ levels: lift?.levels, change: lift?.change }).toEqual(
+				liftTrend(measured(points, "e1rm"), dayOf(from)),
+			);
+		}
 		// Records newest first, each with its headline kind first.
 		expect(s.records[0].at).toBeGreaterThanOrEqual(s.records[1].at);
 		const heavier = s.records.find((r) => r.exerciseId === BENCH);
@@ -197,6 +225,74 @@ describe("what counts", () => {
 			"weight",
 			"reps",
 			"volume",
+		]);
+	});
+
+	test("a workout left open ends half an hour after its last set, everywhere", () => {
+		const u = createTestUser();
+		add(u, [
+			{
+				at: noon("2026-12-07"),
+				// Finished 50 hours late.
+				minutes: 50 * 60,
+				setMinutes: 40,
+				exercises: [{ id: BENCH, sets: reps(80, 5) }],
+			},
+			{
+				at: noon("2026-12-09"),
+				minutes: 45,
+				exercises: [{ id: BENCH, sets: reps(80, 5) }],
+			},
+		]);
+		const s = strength(u, noon("2026-12-10"));
+		expect(s.summary.now.minutes).toBe(70 + 45);
+		expect(s.days.map((d) => d.minutes)).toEqual([70, 45]);
+		expect(s.weeks[0].minutes).toBe(115);
+		expect(
+			asUser(u, () => listHistory(null)).map(
+				(h) => (h.durationMs ?? 0) / 60_000,
+			),
+		).toEqual([45, 70]);
+		// What is stored stays as it was.
+		const stored = asUser(u, () => listHistory(null))[1];
+		expect(stored.endedAt).toBe(noon("2026-12-07") + 50 * 3_600_000);
+	});
+
+	test("starting to rate effort is not getting stronger", () => {
+		const u = createTestUser();
+		const week = (i: number) => noon("2026-10-05") + i * 7 * DAY;
+		add(
+			u,
+			Array.from({ length: 10 }, (_, i) => ({
+				at: week(i),
+				exercises: [
+					{ id: BENCH, sets: reps(80, 5, 3, { rir: i < 5 ? null : 3 }) },
+				],
+			})),
+		);
+		const s = strength(u, noon("2026-12-08"));
+		const { levels, change } = s.lifts[0];
+		// The same set reads higher once it is rated …
+		expect(levels[9].value).toBeGreaterThan(levels[0].value + 5);
+		// … so only the rated stretch is held against itself.
+		expect(change.status === "ok" ? change.by : 0).toBe(0);
+		expect(s.insights.map((i) => i.kind)).not.toContain("lift_up");
+	});
+
+	test("the exercise page gets its best three records, not all of them", () => {
+		const u = createTestUser();
+		add(
+			u,
+			Array.from({ length: 12 }, (_, i) => ({
+				at: noon("2026-09-07") + i * 7 * DAY,
+				exercises: [{ id: BENCH, sets: reps(60 + i * 2.5, 5) }],
+			})),
+		);
+		const d = asUser(u, () => exerciseDetail(BENCH));
+		expect(d.records.map((r) => [r.kind, r.weightKg])).toEqual([
+			["e1rm", 87.5],
+			["weight", 87.5],
+			["volume", 87.5],
 		]);
 	});
 
@@ -361,7 +457,7 @@ describe("planned and done", () => {
 				if (!p) throw new Error("no programme");
 				return calendarWeek(p, w.week, TODAY);
 			});
-			expect([w.start, w.planned, w.workouts]).toEqual([
+			expect([w.start, w.planned, w.plannedDone]).toEqual([
 				w.start,
 				count.planned,
 				count.done,
@@ -373,8 +469,8 @@ describe("planned and done", () => {
 		expect(s.weeks[2].targets?.chest).toBeGreaterThan(0);
 		// Ramp-in points say so and are left out of the change.
 		const bench = s.lifts[0];
-		expect(bench.points.filter((p) => p.light)).toHaveLength(8);
-		expect(bench.change).toEqual({ status: "workouts", more: 2 });
+		expect(bench.levels.map((l) => l.counted)).toEqual([false, false, false]);
+		expect(bench.change).toEqual({ status: "weeks", more: 5 });
 		// So there is nothing to say about strength yet.
 		expect(s.insights.map((i) => i.kind)).not.toContain("lift_up");
 	});
@@ -400,6 +496,213 @@ describe("planned and done", () => {
 		});
 	});
 
+	/** The first `n` sessions of the programme, done at noon on `dates`. */
+	const doPlanned = (u: RequestUser, dates: string[], from = 0) =>
+		asUser(u, () => {
+			const planned = activeProgramme()?.sessions ?? [];
+			addWorkouts(
+				dates.map((d, i) => ({
+					at: noon(d),
+					routineId: planned[from + i].id,
+					programmeId: planned[from + i].programmeId,
+					title: planned[from + i].name,
+					exercises: [{ id: BENCH, sets: reps(60, 5) }],
+				})),
+			);
+		});
+	const newPlan = (u: RequestUser, on: string, start: string, days = 4) => {
+		setSystemTime(new Date(noon(on) - 3_600_000));
+		asUser(u, () =>
+			createProgramme({
+				daysPerWeek: days,
+				rampWeeks: 2,
+				monthsOff: 6,
+				startDate: start,
+				baselines: {},
+			}),
+		);
+	};
+	const weekOnToday = (u: RequestUser, monday: string, now: number) =>
+		asUser(u, () => {
+			const p = activeProgramme(now);
+			if (!p) throw new Error("no programme");
+			return calendarWeek(p, dayOf(monday), now);
+		});
+
+	test("own workouts, extras and empty ones never stand in for a planned one", () => {
+		const u = createTestUser();
+		newPlan(u, "2026-11-30", "2026-11-30");
+		doPlanned(u, [
+			"2026-11-30",
+			"2026-12-01",
+			"2026-12-07",
+			"2026-12-08",
+			"2026-12-14",
+			"2026-12-15",
+		]);
+		const first = asUser(u, () => activeProgramme()?.sessions[0]);
+		add(
+			u,
+			["2026-12-03", "2026-12-10", "2026-12-17"].flatMap((d) => [
+				{ at: noon(d), exercises: [{ id: ROW, sets: reps(40, 8) }] },
+				{
+					at: noon(d) + 7_200_000,
+					routineId: first?.id,
+					programmeId: first?.programmeId,
+					planItem: `extra:${d}`,
+					exercises: [{ id: ROW, sets: reps(40, 8) }],
+				},
+			]),
+		);
+		// A planned session opened and closed without a set.
+		const seventh = asUser(u, () => activeProgramme()?.sessions[6]);
+		add(u, [
+			{
+				at: noon("2026-12-18"),
+				routineId: seventh?.id,
+				programmeId: seventh?.programmeId,
+			},
+		]);
+		const now = noon("2026-12-21");
+		const s = strength(u, now);
+		expect(
+			s.weeks.map((w) => [w.workouts, w.plannedDone, w.plannedWeek]),
+		).toEqual([
+			[4, 2, 4],
+			[4, 2, 4],
+			[5, 2, 4],
+			[0, 0, 4],
+		]);
+		expect(s.insights.map((i) => i.kind)).not.toContain("plan_met");
+		// The weekly review counts by the same rule.
+		expect(weekOnToday(u, "2026-12-14", now)).toMatchObject({
+			planned: 4,
+			done: 2,
+			other: 3,
+		});
+		const facts = asUser(u, () => weekFacts(dayOf("2026-12-14") * DAY, now));
+		expect(facts).toMatchObject({
+			sessionsDone: 2,
+			sessionsPlanned: 4,
+			sessionsOther: 3,
+		});
+		expect(facts.stalled).toContain(
+			"2 of 4 planned sessions done, and 3 other workouts.",
+		);
+	});
+
+	test("every planned workout done says so, over more than the period", () => {
+		const u = createTestUser();
+		newPlan(u, "2026-11-02", "2026-11-02", 3);
+		const mondays = Array.from(
+			{ length: 6 },
+			(_, i) => dayOf("2026-11-02") + i * 7,
+		);
+		doPlanned(
+			u,
+			mondays.flatMap((m) => [0, 2, 4].map((d) => isoOf(m + d))),
+		);
+		for (const period of ["4w", "all"] as const)
+			expect(
+				strength(u, noon("2026-12-15"), period).insights.find(
+					(i) => i.kind === "plan_met",
+				),
+			).toEqual({ kind: "plan_met", weeks: 6 });
+	});
+
+	test("a programme that starts in the past plans no day twice", () => {
+		const u = createTestUser();
+		newPlan(u, "2026-11-30", "2026-11-30");
+		doPlanned(u, ["2026-11-30", "2026-12-14"]);
+		// Replaced on the Friday, from the Monday of the same week.
+		newPlan(u, "2026-12-18", "2026-12-14");
+		const now = noon("2026-12-20");
+		const s = strength(u, now);
+		expect(s.weeks.map((w) => w.planned)).toEqual([4, 4, 4]);
+		expect(weekOnToday(u, "2026-12-14", now).planned).toBe(4);
+	});
+
+	test("a past week keeps the days a week it was planned with", () => {
+		const u = createTestUser();
+		newPlan(u, "2026-11-30", "2026-11-30", 5);
+		doPlanned(u, ["2026-11-30"]);
+		setSystemTime(new Date(noon("2026-12-16")));
+		asUser(u, () => changeDaysPerWeek(3));
+		// Two weeks later, one lifting day is moved for good.
+		setSystemTime(new Date(noon("2026-12-28")));
+		asUser(u, () => {
+			const days = liftWeekdaysFor(dayOf("2026-12-28")) as number[];
+			const free = [6, 5, 4, 3, 2].find((d) => !days.includes(d)) as number;
+			const from = Math.max(...days);
+			moveLiftingDay({
+				from: isoOf(dayOf("2026-12-28") + from),
+				to: isoOf(dayOf("2026-12-28") + free),
+				every: true,
+			});
+		});
+		const s = strength(u, noon("2027-01-03"));
+		// The week off (7 December) had five days; this week's change starts the Monday after.
+		expect(s.weeks.map((w) => [w.start, w.planned])).toEqual([
+			["2026-11-30", 5],
+			["2026-12-07", 5],
+			["2026-12-14", 5],
+			["2026-12-21", 3],
+			["2026-12-28", 3],
+		]);
+	});
+
+	test("moving a lifting day changes this week and later, not earlier ones", () => {
+		const u = createTestUser();
+		newPlan(u, "2026-11-30", "2026-11-30");
+		const before = asUser(u, () => liftWeekdaysFor(dayOf("2026-12-07")));
+		setSystemTime(new Date(noon("2026-12-14") - 3_600_000));
+		// Friday to Sunday from now on.
+		asUser(u, () =>
+			moveLiftingDay({ from: "2026-12-18", to: "2026-12-20", every: true }),
+		);
+		asUser(u, () => {
+			expect(liftWeekdaysFor(dayOf("2026-12-07"))).toEqual(before);
+			expect(liftWeekdaysFor(dayOf("2026-12-14"))).toEqual([0, 1, 3, 6]);
+			expect(liftWeekdaysFor(dayOf("2026-12-21"))).toEqual([0, 1, 3, 6]);
+		});
+	});
+
+	test("an exercise removed from a workout counts nowhere", () => {
+		const u = createTestUser();
+		newPlan(u, "2026-11-30", "2026-11-30");
+		const session = asUser(u, () => activeProgramme()?.sessions[0]);
+		add(u, [
+			{
+				at: noon("2026-11-30"),
+				routineId: session?.id,
+				programmeId: session?.programmeId,
+				exercises: [
+					{ id: BENCH, sets: reps(60, 5) },
+					{ id: SQUAT, sets: reps(80, 5), deleted: true },
+				],
+			},
+		]);
+		const now = noon("2026-12-01");
+		const s = strength(u, now);
+		const p = asUser(u, () => activeProgramme(now));
+		expect({
+			statistics: s.summary.now.sets,
+			week: s.weeks[0].sets,
+			history: asUser(u, () => listHistory(null))[0].sets,
+			today: p?.recent?.[0].sets,
+			programme: p?.progress[0].doneSets,
+			review: weekOnToday(u, "2026-11-30", now).setsDone,
+		}).toEqual({
+			statistics: 3,
+			week: 3,
+			history: 3,
+			today: 3,
+			programme: 3,
+			review: 3,
+		});
+		expect(p?.recent?.[0].exercises).toBe(1);
+	});
+
 	test("a workout is compared with the last of the same session", () => {
 		const u = owner();
 		const list = asUser(u, () => listHistory(null, 100)).reverse();
@@ -410,6 +713,71 @@ describe("planned and done", () => {
 		expect(d.previous?.entries[0].sets).toHaveLength(3);
 		expect(asUser(u, () => sessionDetail(list[0].id)).previous).toBeNull();
 	});
+});
+
+test("removed exercises left the weekly volume without touching a prescription", () => {
+	const u = createTestUser();
+	const now = noon("2026-12-13");
+	setSystemTime(new Date(noon("2026-11-30") - 3_600_000));
+	asUser(u, () => {
+		createProgramme({
+			daysPerWeek: 4,
+			rampWeeks: 2,
+			monthsOff: 6,
+			startDate: "2026-11-30",
+			baselines: { bench: { weightKg: 80, reps: 5, rpe: null } },
+		});
+		const planned = activeProgramme()?.sessions ?? [];
+		addWorkouts(
+			[
+				"2026-11-30",
+				"2026-12-01",
+				"2026-12-03",
+				"2026-12-07",
+				"2026-12-08",
+			].map((d, i) => ({
+				at: noon(d),
+				routineId: planned[i].id,
+				programmeId: planned[i].programmeId,
+				exercises: [
+					{ id: BENCH, sets: reps(60 + i * 2.5, 8) },
+					{ id: ROW, sets: reps(50, 10) },
+					{ id: SQUAT, sets: reps(150, 5), deleted: true },
+				],
+			})),
+		);
+	});
+	setSystemTime(new Date(now));
+	/** All the phone prescribes from, every prescription left in the programme, and the week's volume. */
+	const read = () =>
+		asUser(u, () => {
+			const boot = bootstrap();
+			return {
+				boot,
+				next: boot.programme?.sessions
+					.filter((x) => !x.doneSessionId)
+					.map((x) =>
+						x.exercises.map((e) =>
+							prescriptionFor(ctxFor(boot, x.id, now), e.exerciseId, e),
+						),
+					),
+				volume: weeklyVolume(dayOf("2026-12-07") * DAY, now, null),
+			};
+		});
+	const withRows = read();
+	expect(withRows.next?.length).toBeGreaterThan(3);
+	expect(withRows.boot.lastPerformance[SQUAT]).toBeUndefined();
+	expect(withRows.boot.liftStates[SQUAT]).toBeUndefined();
+	// Two workouts of three bench and three row sets, as before; no squats.
+	const done = Object.fromEntries(
+		withRows.volume.map((v) => [v.group, v.done]),
+	);
+	expect(done).toMatchObject({ chest: 6, back: 6, quads: 0 });
+	// With the removed sets really gone, everything is still the same.
+	db.delete(setLogs)
+		.where(and(eq(setLogs.userId, u.id), eq(setLogs.exerciseId, SQUAT)))
+		.run();
+	expect(read()).toEqual(withRows);
 });
 
 test("older workouts of an exercise come a page at a time", () => {

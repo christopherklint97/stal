@@ -21,8 +21,10 @@ import {
 	userExercisePrefs,
 	userProfiles,
 } from "#/db/schema/index.ts";
+import { rirOf } from "#/engine/e1rm.ts";
 import { MUSCLES } from "#/engine/muscles.ts";
 import { REP_PR_MAX } from "#/engine/records.ts";
+import { localDay } from "#/engine/run/days.ts";
 import {
 	addedKg,
 	isBodyweightLoad,
@@ -42,6 +44,7 @@ import { mine, mineAnd, uid } from "./context.ts";
 import { HttpError } from "./http.ts";
 import { programmeHistory } from "./programme.ts";
 import { setCounts } from "./records.ts";
+import { userTz } from "./run/runs.ts";
 
 /** What the current user can see: the shared library and their own custom exercises. */
 export function visibleExercise(): SQL {
@@ -258,6 +261,7 @@ function exerciseHistory(summary: ExerciseSummary) {
 			startedAt: sessions.startedAt,
 			routineId: sessions.routineId,
 			title: sessions.title,
+			tz: sessions.tz,
 			setType: setLogs.setType,
 			weightKg: setLogs.weightKg,
 			reps: setLogs.reps,
@@ -281,7 +285,8 @@ function exerciseHistory(summary: ExerciseSummary) {
 			asc(setLogs.position),
 		)
 		.all();
-	const plan = programmeHistory();
+	const tz = userTz();
+	const plan = programmeHistory(tz);
 	const bodyweight = isBodyweightLoad(summary);
 	const list = new Map<string, ExerciseSession>();
 	const points = new Map<string, ExercisePoint>();
@@ -322,11 +327,14 @@ function exerciseHistory(summary: ExerciseSummary) {
 			p = {
 				sessionId: r.sessionId,
 				at: r.startedAt,
+				day: localDay(r.startedAt, r.tz || tz),
 				sets: 0,
 				e1rm: null,
+				rated: false,
 				topKg: null,
+				topReps: null,
 				volumeKg: 0,
-				maxReps: null,
+				reps: [],
 				seconds: null,
 				light: phase != null && phase !== "build",
 			};
@@ -338,10 +346,22 @@ function exerciseHistory(summary: ExerciseSummary) {
 				p.seconds = Math.max(p.seconds ?? 0, r.seconds);
 			continue;
 		}
-		if (r.e1rmKg != null) p.e1rm = Math.max(p.e1rm ?? 0, r.e1rmKg);
+		if (r.e1rmKg != null) {
+			p.e1rm = Math.max(p.e1rm ?? 0, r.e1rmKg);
+			p.rated ||= rirOf(r) != null;
+		}
 		const kg = bodyweight ? (addedKg(r.weightKg) ?? 0) : r.weightKg;
-		if (kg != null) p.topKg = Math.max(p.topKg ?? 0, kg);
-		if (r.reps != null) p.maxReps = Math.max(p.maxReps ?? 0, r.reps);
+		if (kg != null) {
+			if (p.topKg == null || kg > p.topKg) p.topReps = null;
+			p.topKg = Math.max(p.topKg ?? 0, kg);
+			if (kg === p.topKg && r.reps != null)
+				p.topReps = Math.max(p.topReps ?? 0, r.reps);
+		}
+		if (r.reps != null && r.reps >= 1) {
+			const same = p.reps.find((x) => x.kg === (kg ?? 0));
+			if (same) same.reps = Math.max(same.reps, r.reps);
+			else p.reps.push({ kg: kg ?? 0, reps: r.reps });
+		}
 		p.volumeKg += (r.weightKg ?? 0) * (r.reps ?? 0);
 		// Rows run newest first: >= leaves the first time a weight was reached.
 		if (
@@ -412,8 +432,12 @@ export function exerciseDetail(id: string): ExerciseDetail {
 				isNotNull(sessions.endedAt),
 			),
 		)
-		.orderBy(asc(personalRecords.achievedAt))
+		.orderBy(desc(personalRecords.value), asc(personalRecords.achievedAt))
 		.all();
+	// Years of training set hundreds; the page shows the best of three kinds.
+	const best = (["e1rm", "weight", "volume"] as const).flatMap(
+		(kind) => records.find((r) => r.kind === kind) ?? [],
+	);
 	return {
 		exercise: {
 			...summary,
@@ -429,6 +453,6 @@ export function exerciseDetail(id: string): ExerciseDetail {
 		more: history.sessions.length > EXERCISE_SESSIONS,
 		points: history.points,
 		repBests: history.repBests,
-		records,
+		records: best,
 	};
 }

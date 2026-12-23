@@ -20,6 +20,8 @@ export type TestSet = {
 export type TestWorkout = {
 	at: number;
 	minutes?: number;
+	/** Minutes the sets are spread over, when it was left open after the last one. */
+	setMinutes?: number;
 	title?: string;
 	tz?: string;
 	routineId?: string | null;
@@ -54,6 +56,9 @@ export function addWorkouts(list: readonly TestWorkout[]): string[] {
 					deletedAt: w.deleted ? w.at : null,
 				})
 				.run();
+			const total = w.exercises?.reduce((n, e) => n + e.sets.length, 0) ?? 0;
+			const setMs = ((w.setMinutes ?? w.minutes ?? 45) * 60_000) / total;
+			let nth = 0;
 			w.exercises?.forEach((e, position) => {
 				touched.add(e.id);
 				const entry = randomUUID();
@@ -75,7 +80,8 @@ export function addWorkouts(list: readonly TestWorkout[]): string[] {
 						rir: s.rir ?? null,
 						seconds: s.seconds ?? null,
 					};
-					const doneAt = w.at + (position * 10 + i + 1) * 60_000;
+					nth++;
+					const doneAt = w.at + Math.round(nth * setMs);
 					return {
 						id: randomUUID(),
 						userId,

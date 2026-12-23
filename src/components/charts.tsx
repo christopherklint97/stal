@@ -85,6 +85,8 @@ export type LinePoint = {
 	y: number;
 	xLabel: string;
 	yLabel: string;
+	/** Under the axis at the two ends, when it is shorter than `xLabel`. */
+	tick?: string;
 	/** Drawn hollow: counted differently (the page's legend says how). */
 	hollow?: boolean;
 	/** Marked with a diamond: a record. */
@@ -123,13 +125,31 @@ export function PointMark({
 	);
 }
 
+/**
+ * The least a scale without a zero covers, as a share of its highest value: a wobble of a few
+ * per cent then looks as flat as it is, however little else there is to show.
+ */
+const LEAST_SPAN = 0.1;
+/** Both ends, moved apart evenly where the values lie closer than `least`. */
+function widened(min: number, max: number, least: number): [number, number] {
+	const more = Math.max(0, least - (max - min)) / 2;
+	const low = Math.max(0, min - more);
+	return [low, Math.max(max + more, low + least)];
+}
+
 /** Line over time with a crosshair tooltip (tap or drag along it). */
 export function LineChart({
 	points,
+	dots = [],
+	steady = false,
 	title,
 	tableHeaders,
 }: {
 	points: LinePoint[];
+	/** Single values behind the line, drawn faint. */
+	dots?: { x: number; y: number }[];
+	/** Show at least LEAST_SPAN of the value, so noise stays small. */
+	steady?: boolean;
 	title: string;
 	tableHeaders: [string, string];
 }) {
@@ -137,14 +157,20 @@ export function LineChart({
 	// The points can change under a picked one (another period or measure).
 	const hover = picked != null && picked < points.length ? picked : null;
 	const id = useId();
-	const xs = points.map((p) => p.x);
-	const ys = points.map((p) => p.y);
+	const both = [...points, ...dots];
+	const xs = both.map((p) => p.x);
+	const ys = both.map((p) => p.y);
 	const x0 = Math.min(...xs);
 	const x1 = Math.max(...xs);
-	const pad = Math.max(1, (Math.max(...ys) - Math.min(...ys)) * 0.15);
+	const [low, high] = [Math.min(...ys), Math.max(...ys)];
+	const pad = Math.max(1, (high - low) * 0.15);
 	const ticks = niceTicks(
-		Math.max(0, Math.floor(Math.min(...ys) - pad)),
-		Math.ceil(Math.max(...ys) + pad),
+		// Reps and small weights move in whole steps: at least four of them.
+		...widened(
+			Math.max(0, Math.floor(low - pad)),
+			Math.ceil(high + pad),
+			steady ? Math.max(4, high * LEAST_SPAN) : 0,
+		),
 	);
 	const y0 = ticks[0];
 	const y1 = ticks.at(-1) ?? y0 + 1;
@@ -159,6 +185,9 @@ export function LineChart({
 		.map(
 			(p, i) => `${i ? "L" : "M"}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`,
 		)
+		.join("");
+	const dotPath = dots
+		.map((p) => `M${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}h0`)
 		.join("");
 	// Not redrawn while a finger moves along the line.
 	const table = useMemo(
@@ -239,7 +268,7 @@ export function LineChart({
 						y={H - 6}
 						className="fill-muted-foreground text-[10px]"
 					>
-						{points[0].xLabel}
+						{points[0].tick ?? points[0].xLabel}
 					</text>
 					{points.length > 1 && (
 						<text
@@ -248,9 +277,10 @@ export function LineChart({
 							textAnchor="end"
 							className="fill-muted-foreground text-[10px]"
 						>
-							{points.at(-1)?.xLabel}
+							{points.at(-1)?.tick ?? points.at(-1)?.xLabel}
 						</text>
 					)}
+					<path d={dotPath} {...FAINT_DOTS} />
 					<path
 						d={path}
 						fill="none"
@@ -612,6 +642,16 @@ export function WeekChart({
 	);
 }
 
+/** Lines of no length with round ends: hundreds of dots in one element. */
+const FAINT_DOTS = {
+	fill: "none",
+	stroke: "var(--muted-foreground)",
+	strokeOpacity: 0.45,
+	strokeWidth: 4,
+	strokeLinecap: "round",
+} as const;
+export const faintDotSwatch = <path d="M7,7h0" {...FAINT_DOTS} />;
+
 /** What a kind of mark means: a swatch and its words. */
 export function Legend({
 	items,
@@ -856,11 +896,12 @@ export function Sparkline({
 	const xs = points.map((p) => p.x);
 	const ys = points.map((p) => p.y);
 	const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
-	const [y0, y1] = [Math.min(...ys), Math.max(...ys)];
+	const [low, high] = [Math.min(...ys), Math.max(...ys)];
+	const [y0, y1] = widened(low, high, high * LEAST_SPAN);
 	const sx = (x: number) =>
 		x1 === x0 ? w / 2 : pad + ((x - x0) / (x1 - x0)) * (w - 2 * pad);
 	const sy = (y: number) =>
-		y1 === y0 ? h / 2 : pad + (1 - (y - y0) / (y1 - y0)) * (h - 2 * pad);
+		pad + (1 - (y - y0) / (y1 - y0 || 1)) * (h - 2 * pad);
 	const shown = points.length <= 16 ? points : points.slice(-1);
 	return (
 		<svg viewBox={`0 0 ${w} ${h}`} className="w-full" aria-hidden>

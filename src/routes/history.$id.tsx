@@ -7,6 +7,7 @@ import { Button, Card, EmptyState, PageHeader } from "#/components/ui.tsx";
 import { NumInput } from "#/components/workout/num-input.tsx";
 import { QuickEffort } from "#/components/workout/quick-effort.tsx";
 import { SetMenu } from "#/components/workout/set-menu.tsx";
+import { lastSetAt, workoutMs } from "#/engine/duration.ts";
 import { PR_PRIORITY } from "#/engine/records.ts";
 import { isBodyweightLoad } from "#/engine/settings.ts";
 import { isTimedEntry, isTimedSet, tonnageOf } from "#/engine/timed.ts";
@@ -179,7 +180,9 @@ function SessionPage() {
 						label={t.history.duration}
 						value={
 							session.endedAt
-								? fmt.duration(session.endedAt - session.startedAt)
+								? fmt.duration(
+										workoutMs({ ...session, lastSetAt: lastSetAt(done) }),
+									)
 								: "–"
 						}
 					/>
@@ -189,11 +192,12 @@ function SessionPage() {
 				{prs.length > 0 && (
 					<p className="flex items-center gap-2 rounded-xl bg-primary px-3 py-2 font-semibold text-primary-foreground text-sm">
 						<Trophy className="size-4" aria-hidden />
-						{format(t.history.prs, { n: prs.length })}
+						{format(t.history.prs, { n: prBySet.size })}
 					</p>
 				)}
 				{previous && !editing && (
 					<CompareCard
+						startedAt={session.startedAt}
 						entries={entries}
 						previous={previous}
 						exercises={exercises}

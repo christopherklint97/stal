@@ -6,14 +6,16 @@
 import {
 	and,
 	asc,
-	count,
-	countDistinct,
 	desc,
 	eq,
 	inArray,
 	isNotNull,
 	isNull,
+	lte,
+	max,
 	ne,
+	notExists,
+	sql,
 } from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import {
@@ -31,7 +33,8 @@ import {
 	MAIN_LIFTS,
 	type Phase,
 } from "#/engine/comeback.ts";
-import { round1 } from "#/engine/e1rm.ts";
+import { lastSetAt, workoutMs } from "#/engine/duration.ts";
+import { e1rmOfSet, rirOf, round1 } from "#/engine/e1rm.ts";
 import { groupOf, groupWeights } from "#/engine/groups.ts";
 import { PR_PRIORITY, type PrKind } from "#/engine/records.ts";
 import { regionCoversGroup } from "#/engine/red-flags.ts";
@@ -42,11 +45,11 @@ import {
 	type DayRange,
 	insights,
 	type LiftPoint,
-	liftChange,
+	liftTrend,
 	type Period,
 	periodRange,
+	planMetRun,
 	rangeBefore,
-	weekBests,
 	weekStreak,
 } from "#/engine/stats.ts";
 import { isTimedSet, tonnageOf } from "#/engine/timed.ts";
@@ -71,7 +74,7 @@ import {
 	type ProgrammeHistory,
 	programmeHistory,
 } from "./programme.ts";
-import { setCounts } from "./records.ts";
+import { recordCounts, setCounts } from "./records.ts";
 import { userTz } from "./run/runs.ts";
 import { getUiPrefs } from "./settings.ts";
 
@@ -80,8 +83,6 @@ const DAY_WEEKS = 52;
 export const RECORDS_MAX = 50;
 /** Small charts of lifts: the four main ones first, then the most trained. */
 const LIFTS_MAX = 6;
-/** More workouts with a lift than this: its small chart gets the best of each week. */
-const LIFT_POINTS_MAX = 150;
 /** Exercises listed behind a muscle group. */
 const MUSCLE_EXERCISES_MAX = 8;
 /** A push/pull or upper/lower split of fewer sets than this says nothing. */
@@ -93,7 +94,9 @@ const minutesOf = (ms: number) => Math.max(0, Math.round(ms / 60_000));
 type Workout = {
 	id: string;
 	title: string;
-	at: number;
+	startedAt: number;
+	endedAt: number | null;
+	/** Known once its sets are read (withTime). */
 	minutes: number;
 	routineId: string | null;
 	planItem: string | null;
@@ -107,8 +110,8 @@ function workouts(tz: string, today: number): Workout[] {
 		.select({
 			id: sessions.id,
 			title: sessions.title,
-			at: sessions.startedAt,
-			end: sessions.endedAt,
+			startedAt: sessions.startedAt,
+			endedAt: sessions.endedAt,
 			tz: sessions.tz,
 			routineId: sessions.routineId,
 			planItem: sessions.planItem,
@@ -123,14 +126,9 @@ function workouts(tz: string, today: number): Workout[] {
 		)
 		.orderBy(asc(sessions.startedAt))
 		.all()
-		.map(({ end, tz: z, ...s }) => {
-			const day = localDay(s.at, z || tz);
-			return {
-				...s,
-				minutes: minutesOf((end ?? s.at) - s.at),
-				day,
-				week: weekOf(day),
-			};
+		.map(({ tz: z, ...s }) => {
+			const day = localDay(s.startedAt, z || tz);
+			return { ...s, minutes: 0, day, week: weekOf(day) };
 		})
 		.filter((w) => w.day <= today);
 }
@@ -145,6 +143,7 @@ type WorkingSet = {
 	rir: number | null;
 	seconds: number | null;
 	targetSeconds: number | null;
+	completedAt: number | null;
 	e1rmKg: number | null;
 };
 
@@ -165,6 +164,7 @@ function workingSets(list: readonly Workout[]): WorkingSet[] {
 			rir: setLogs.rir,
 			seconds: setLogs.seconds,
 			targetSeconds: setLogs.targetSeconds,
+			completedAt: setLogs.completedAt,
 			e1rmKg: setLogs.e1rmKg,
 		})
 		.from(setLogs)
@@ -195,7 +195,8 @@ function workingSets(list: readonly Workout[]): WorkingSet[] {
 			rir,
 			s,
 			target,
-			e,
+			completedAt,
+			e1rmKg,
 		]) => ({
 			sessionId,
 			exerciseId,
@@ -206,10 +207,57 @@ function workingSets(list: readonly Workout[]): WorkingSet[] {
 			rir,
 			seconds: s,
 			targetSeconds: target,
-			e1rmKg: e,
+			completedAt,
+			e1rmKg,
 		}),
 	);
 }
+
+/** Fill in how long each workout took, by the same rule as everywhere (src/engine/duration.ts). */
+function withTime(
+	list: readonly Workout[],
+	setsOf: (id: string) => readonly WorkingSet[],
+): void {
+	for (const w of list)
+		w.minutes = minutesOf(
+			workoutMs({ ...w, lastSetAt: lastSetAt(setsOf(w.id)) }),
+		);
+}
+
+/** Workouts finished without a single working set. */
+const emptyWorkouts = () =>
+	new Set(
+		db
+			.select({ id: sessions.id })
+			.from(sessions)
+			.where(
+				mineAnd(
+					sessions,
+					isNull(sessions.deletedAt),
+					isNotNull(sessions.endedAt),
+					notExists(
+						db
+							.select({ one: sql`1` })
+							.from(setLogs)
+							.innerJoin(
+								sessionExercises,
+								eq(sessionExercises.id, setLogs.sessionExerciseId),
+							)
+							.where(
+								and(
+									eq(setLogs.sessionId, sessions.id),
+									isNotNull(setLogs.completedAt),
+									isNull(setLogs.deletedAt),
+									isNull(sessionExercises.deletedAt),
+									ne(setLogs.setType, "warmup"),
+								),
+							),
+					),
+				),
+			)
+			.all()
+			.map((r) => r.id),
+	);
 
 const inRange = (r: DayRange) => (x: { day: number }) =>
 	x.day >= r.from && x.day <= r.to;
@@ -240,9 +288,7 @@ function weekPlan(
 	list: readonly Workout[],
 	plan: ProgrammeHistory,
 ): { info: PlannedWeekInfo | null; light: Exclude<Phase, "build"> | null } {
-	const infos = list.flatMap(
-		(w) => plan.planOf({ routineId: w.routineId, startedAt: w.at }) ?? [],
-	);
+	const infos = list.flatMap((w) => plan.planOf(w) ?? []);
 	const key = (i: PlannedWeekInfo) => `${i.programmeId}:${i.week}`;
 	const votes = new Map<string, number>();
 	for (const i of infos) addTo(votes, key(i), 1);
@@ -287,6 +333,7 @@ function strengthStats(period: Period, now: number): StrengthStats {
 	const bySession = new Map<string, WorkingSet[]>();
 	for (const s of sets) pushTo(bySession, s.sessionId, s);
 	const setsOf = (id: string) => bySession.get(id) ?? [];
+	withTime([...past, ...current], setsOf);
 	const kgOf = (id: string) =>
 		tonnageOf(setsOf(id), (s) => infos.get(s.exerciseId));
 
@@ -297,7 +344,7 @@ function strengthStats(period: Period, now: number): StrengthStats {
 		// Weights have at most two decimals; this only drops float noise.
 		kg: Math.round(list.reduce((n, w) => n + kgOf(w.id), 0) * 100) / 100,
 		minutes: list.reduce((n, w) => n + w.minutes, 0),
-		records: list.reduce((n, w) => n + (prs.get(w.id)?.kinds ?? 0), 0),
+		records: list.reduce((n, w) => n + (prs.get(w.id) ?? 0), 0),
 	});
 
 	// Weeks, over the period and (for the light weeks in the comparison) the one before.
@@ -308,6 +355,9 @@ function strengthStats(period: Period, now: number): StrengthStats {
 		[...byWeek].map(([week, list]) => [week, weekPlan(list, plan)]),
 	);
 	const thisWeek = weekOf(today);
+	const empty = emptyWorkouts();
+	const doneOf = (list: readonly Workout[]) =>
+		plan.doneOf(list.map((w) => ({ ...w, sets: empty.has(w.id) ? 0 : 1 })));
 	const weeks: StatsWeek[] = [];
 	const groupExercises = new Map<Group, Map<string, number>>();
 	const hardTotals = new Map<string, number>();
@@ -342,8 +392,9 @@ function strengthStats(period: Period, now: number): StrengthStats {
 				week,
 				start: isoOf(week),
 				workouts: t.workouts,
-				planned: plan.plannedIn(week, today, p?.info),
-				plannedWeek: plan.plannedIn(week, week + 6, p?.info),
+				planned: plan.plannedIn(week, today),
+				plannedWeek: plan.plannedIn(week, week + 6),
+				plannedDone: doneOf(list),
 				light: p?.light ?? null,
 				groups,
 				targets: p?.info?.targets ?? null,
@@ -353,7 +404,17 @@ function strengthStats(period: Period, now: number): StrengthStats {
 			});
 		}
 
-	const lifts = liftsOf(current, setsOf, infos, plan);
+	const lifts = liftsOf(all, current, bySession, infos, plan, range.from);
+	// Weeks in a row are counted over everything, like the streak, whatever the period.
+	const everyWeek = new Map<number, Workout[]>();
+	for (const w of all) pushTo(everyWeek, w.week, w);
+	const finished: Pick<StatsWeek, "planned" | "plannedDone">[] = [];
+	if (firstDay != null)
+		for (let week = weekOf(firstDay); week < thisWeek; week += 7)
+			finished.push({
+				planned: plan.plannedIn(week, week + 6),
+				plannedDone: doneOf(everyWeek.get(week) ?? []),
+			});
 	const lightIn = (list: readonly Workout[]) =>
 		[...new Set(list.map((w) => w.week))].filter((w) => plans.get(w)?.light)
 			.length;
@@ -401,12 +462,13 @@ function strengthStats(period: Period, now: number): StrengthStats {
 		})),
 		balance: balanceOf(hardTotals, infos),
 		records: latestRecords(new Set(current.map((w) => w.id)), infos),
-		recordSets: current.reduce((n, w) => n + (prs.get(w.id)?.sets ?? 0), 0),
 		insights: insights({
 			weeks,
+			cropped: firstDay != null && weekOf(firstDay) < range.from,
 			thisWeek,
 			lifts,
 			streak,
+			planMet: planMetRun(finished),
 			skip: (g) => flags.some((f) => regionCoversGroup(f.region, g)),
 		}),
 	};
@@ -436,71 +498,105 @@ function daysOf(
 	return [...days].sort(([a], [b]) => a - b).map(([, d]) => d);
 }
 
-/** Session-best e1RM per lift: the main lifts done, then the most trained compound lifts. */
+/**
+ * Estimated 1RM of the lifts done in the period: the main lifts, then the most trained compound
+ * lifts. Their trends are read from every workout with them (liftTrend), so the numbers are the
+ * exercise page's, whatever the period.
+ */
 function liftsOf(
-	list: readonly Workout[],
-	setsOf: (id: string) => readonly WorkingSet[],
+	all: readonly Workout[],
+	current: readonly Workout[],
+	/** The sets read already; a workout without an entry is looked up here. */
+	bySession: ReadonlyMap<string, readonly WorkingSet[]>,
 	infos: ReadonlyMap<string, ExerciseSummary>,
 	plan: ProgrammeHistory,
+	from: number,
 ): StrengthStats["lifts"] {
-	const points = new Map<string, LiftPoint[]>();
-	for (const w of list) {
-		const best = new Map<string, number>();
-		for (const s of setsOf(w.id)) {
-			const e = infos.get(s.exerciseId);
-			// Added weight on bodyweight work is no estimate of a max.
-			if (s.e1rmKg == null || isBodyweightLoad(e) || isTimedSet(s, e)) continue;
-			best.set(s.exerciseId, Math.max(best.get(s.exerciseId) ?? 0, s.e1rmKg));
-		}
-		if (best.size === 0) continue;
-		const phase = plan.planOf({
-			routineId: w.routineId,
-			startedAt: w.at,
-		})?.phase;
-		for (const [id, e1rm] of best)
-			pushTo(points, id, {
-				at: w.at,
-				e1rm: round1(e1rm),
-				light: phase != null && phase !== "build",
-			});
-	}
+	const workoutsWith = new Map<string, number>();
+	for (const w of current)
+		for (const id of new Set(
+			(bySession.get(w.id) ?? []).flatMap((s) => {
+				const e = infos.get(s.exerciseId);
+				// Added weight on bodyweight work is no estimate of a max.
+				return e1rmOfSet(s) == null || isBodyweightLoad(e) || isTimedSet(s, e)
+					? []
+					: s.exerciseId;
+			}),
+		))
+			addTo(workoutsWith, id, 1);
 	const main = MAIN_LIFTS.map((l) => MAIN_LIFT_EXERCISE[l]);
 	const rank = (id: string) => {
 		const i = main.indexOf(id);
 		return i < 0 ? main.length : i;
 	};
-	return [...points]
+	const chosen = [...workoutsWith]
 		.filter(
 			([id]) => main.includes(id) || infos.get(id)?.mechanic === "compound",
 		)
-		.sort(
-			([a, x], [b, y]) =>
-				rank(a) - rank(b) || y.length - x.length || (a < b ? -1 : 1),
-		)
+		.sort(([a, x], [b, y]) => rank(a) - rank(b) || y - x || (a < b ? -1 : 1))
 		.slice(0, LIFTS_MAX)
-		.map(([id, pts]) => ({
-			exerciseId: id,
-			name: infos.get(id)?.name ?? id,
-			points: weekBests(pts, (p) => p.e1rm, LIFT_POINTS_MAX),
-			change: liftChange(pts),
-		}));
-}
-
-/** Records per workout: one per kind a set beat, as History counts them, and the sets. */
-function recordCounts() {
-	return new Map(
-		db
+		.map(([id]) => id);
+	if (chosen.length === 0) return [];
+	/** Per workout and lift: the best estimate, and whether effort was rated. */
+	const bests = new Map<
+		string,
+		Map<string, { e1rm: number; rated: boolean }>
+	>();
+	const add = (id: string, lift: string, e1rm: number, rated: boolean) => {
+		const m = bests.get(id) ?? new Map();
+		const b = m.get(lift);
+		m.set(lift, {
+			e1rm: Math.max(b?.e1rm ?? 0, e1rm),
+			rated: rated || b?.rated === true,
+		});
+		bests.set(id, m);
+	};
+	for (const [id, sets] of bySession)
+		for (const x of sets)
+			if (x.e1rmKg != null && chosen.includes(x.exerciseId))
+				add(id, x.exerciseId, x.e1rmKg, rirOf(x) != null);
+	const older = all.filter((w) => !bySession.has(w.id));
+	if (older.length)
+		for (const r of db
 			.select({
-				sessionId: personalRecords.sessionId,
-				kinds: count(),
-				sets: countDistinct(personalRecords.setLogId),
+				sessionId: setLogs.sessionId,
+				exerciseId: setLogs.exerciseId,
+				e1rm: max(setLogs.e1rmKg),
+				rated: sql<number>`max(coalesce(${setLogs.rir}, ${setLogs.rpe}) is not null)`,
 			})
-			.from(personalRecords)
-			.where(mine(personalRecords))
-			.groupBy(personalRecords.sessionId)
-			.all()
-			.map((r) => [r.sessionId, r]),
-	);
+			.from(setLogs)
+			.innerJoin(
+				sessionExercises,
+				eq(sessionExercises.id, setLogs.sessionExerciseId),
+			)
+			.innerJoin(sessions, eq(sessions.id, setLogs.sessionId))
+			.where(
+				and(
+					setCounts(undefined, true),
+					lte(sessions.startedAt, older[older.length - 1].startedAt),
+					inArray(setLogs.exerciseId, chosen),
+					ne(setLogs.setType, "warmup"),
+					isNotNull(setLogs.e1rmKg),
+				),
+			)
+			.groupBy(setLogs.sessionId, setLogs.exerciseId)
+			.all())
+			if (!bySession.has(r.sessionId) && r.e1rm != null)
+				add(r.sessionId, r.exerciseId, r.e1rm, r.rated === 1);
+	const points = new Map<string, LiftPoint[]>();
+	for (const w of all)
+		for (const [lift, b] of bests.get(w.id) ?? [])
+			pushTo(points, lift, {
+				day: w.day,
+				value: round1(b.e1rm),
+				light: (plan.planOf(w)?.phase ?? "build") !== "build",
+				rated: b.rated,
+			});
+	return chosen.map((id) => ({
+		exerciseId: id,
+		name: infos.get(id)?.name ?? id,
+		...liftTrend(points.get(id) ?? [], from),
+	}));
 }
 
 /** The latest sets that beat something in these workouts, with everything each one beat. */
@@ -610,11 +706,13 @@ function healthStats(period: Period, tz: string, now: number): HealthStats {
 	const running = getUiPrefs().running;
 	const finished = workouts(tz, today);
 	const sets = workingSets(finished);
-	const counts = new Map<string, number>();
-	for (const s of sets) addTo(counts, s.sessionId, 1);
+	const bySession = new Map<string, WorkingSet[]>();
+	for (const s of sets) pushTo(bySession, s.sessionId, s);
+	const setsOf = (id: string) => bySession.get(id) ?? [];
+	withTime(finished, setsOf);
 	// Like the week's count: a workout needs a set or a place in the plan.
 	const all = finished.filter(
-		(w) => (counts.get(w.id) ?? 0) > 0 || w.planItem != null,
+		(w) => setsOf(w.id).length > 0 || w.planItem != null,
 	);
 	const acts = [
 		...db
@@ -646,10 +744,7 @@ function healthStats(period: Period, tz: string, now: number): HealthStats {
 	const moved = acts.filter(inRange(range));
 
 	const days = new Map(
-		daysOf(current, today, (w) => counts.get(w.id) ?? 0).map((d) => [
-			d.date,
-			d,
-		]),
+		daysOf(current, today, (w) => setsOf(w.id).length).map((d) => [d.date, d]),
 	);
 	const kinds = new Map<StatsKind, { count: number; minutes: number }>();
 	const addKind = (kind: StatsKind, minutes: number) => {
@@ -700,9 +795,11 @@ function healthStats(period: Period, tz: string, now: number): HealthStats {
 		days: [...days.values()].sort((a, b) => (a.date < b.date ? -1 : 1)),
 		insights: insights({
 			weeks: [],
+			cropped: false,
 			thisWeek: weekOf(today),
 			lifts: [],
 			streak,
+			planMet: 0,
 		}),
 		totals: {
 			workouts: current.length,

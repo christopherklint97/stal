@@ -4,8 +4,8 @@ import {
 	fitWeekdays,
 	liftWeek,
 	moveLiftDay,
+	plannedDays,
 	validWeekdays,
-	weekCount,
 } from "./lift-week.ts";
 import { dayOf } from "./run/days.ts";
 
@@ -183,24 +183,13 @@ describe("the lifting week", () => {
 		).toEqual(["done", "done", "done", "rest", "missed", "rest", "rest"]);
 	});
 
-	test("a calendar week's count: its lifting days so far against every workout in it", () => {
-		const MON2 = MON + 7;
-		const count = (today: number, doneDays: number[], startDay = WED) =>
-			weekCount({ week: MON2, today, startDay, weekdays: four, doneDays });
-		// The owner's week of 7 December: four workouts, two of them on days off.
-		const doneDays = [0, 1, 2, 5].map((k) => MON2 + k);
-		expect(count(MON2 + 6, doneDays)).toEqual({ planned: 4, done: 4 });
-		// Mid-week only the days so far are planned; later workouts don't count yet.
-		expect(count(MON2 + 2, doneDays)).toEqual({ planned: 2, done: 3 });
+	test("a calendar week's planned count: its lifting days so far", () => {
+		const count = (week: number, today: number) =>
+			plannedDays({ week, today, startDay: WED, weekdays: four });
+		expect(count(MON + 7, MON + 13)).toBe(4);
+		// Mid-week only the days so far are planned.
+		expect(count(MON + 7, MON + 9)).toBe(2);
 		// The first week only plans the days from the programme's start on.
-		expect(
-			weekCount({
-				week: MON,
-				today: MON + 6,
-				startDay: WED,
-				weekdays: four,
-				doneDays: [WED, WED + 1, WED + 2],
-			}),
-		).toEqual({ planned: 2, done: 3 });
+		expect(count(MON, MON + 6)).toBe(2);
 	});
 });

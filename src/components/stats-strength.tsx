@@ -91,7 +91,10 @@ function Insights({
 		i.kind === "lift_up"
 			? format(s.liftUp, { name: i.name, kg: fmt.kg(i.kg), n: i.weeks })
 			: i.kind === "under_target"
-				? format(s.underTarget, { group: t.group[i.group], n: i.weeks })
+				? format(i.atLeast ? s.underTargetAtLeast : s.underTarget, {
+						group: t.group[i.group],
+						n: i.weeks,
+					})
 				: format(i.kind === "plan_met" ? s.planMet : s.streak, { n: i.weeks });
 	return (
 		<StatCard title={s.title}>
@@ -230,7 +233,7 @@ function WeekLegend({ bars, target }: { bars: WeekBar[]; target?: string }) {
 	const t = useT();
 	const w = t.stats.week;
 	const light = bars.some((b) => b.light);
-	const open = bars.some((b) => b.open);
+	const open = bars.find((b) => b.open);
 	const withTarget = target != null && bars.some((b) => b.target);
 	return (
 		<Legend
@@ -248,7 +251,7 @@ function WeekLegend({ bars, target }: { bars: WeekBar[]; target?: string }) {
 						]
 					: []),
 				...(open
-					? [{ key: "open", label: w.open, swatch: barSwatch({ open: true }) }]
+					? [{ key: "open", label: w.open, swatch: barSwatch(open) }]
 					: []),
 				...(withTarget
 					? [{ key: "target", label: target, swatch: targetSwatch }]
@@ -270,17 +273,20 @@ function Consistency({ data }: { data: StrengthStats }) {
 	const c = t.stats.consistency;
 	const { spans, size } = useSpans(data, MAX_BARS);
 	const averageNote = useAverageNote();
-	const bars = useWeekBars()(spans, (s) => ({
-		value: s.workouts,
-		valueLabel:
-			s.planned == null
-				? format(c.doneOnly, { done: oneDecimal(s.workouts) })
-				: format(c.doneOf, {
-						done: oneDecimal(s.workouts),
-						planned: oneDecimal(s.planned),
-					}),
-		target: s.planned,
-	}));
+	const bars = useWeekBars()(spans, (s) => {
+		const other = oneDecimal(s.workouts - s.done);
+		return {
+			value: s.done,
+			valueLabel:
+				s.planned == null
+					? format(c.doneOnly, { done: oneDecimal(s.done) })
+					: format(c.doneOf, {
+							done: oneDecimal(s.done),
+							planned: oneDecimal(s.planned),
+						}) + (other === "0" ? "" : format(c.other, { n: other })),
+			target: s.planned,
+		};
+	});
 	return (
 		<StatCard
 			id="consistency"
@@ -324,14 +330,14 @@ function Strength({ lifts }: { lifts: StrengthStats["lifts"] }) {
 							</span>
 							<span className="mt-auto pt-1">
 								<span className="font-bold text-lg">
-									{fmt.kg(l.points.at(-1)?.e1rm)} kg
+									{fmt.kg(l.levels.at(-1)?.value)} kg
 								</span>
 							</span>
 							<Sparkline
-								points={l.points.map((p) => ({
-									x: p.at,
-									y: p.e1rm,
-									hollow: p.light,
+								points={l.levels.map((p) => ({
+									x: p.day,
+									y: p.value,
+									hollow: !p.counted,
 								}))}
 							/>
 							<span className="text-muted-foreground text-xs">
@@ -341,12 +347,12 @@ function Strength({ lifts }: { lifts: StrengthStats["lifts"] }) {
 					</li>
 				))}
 			</ul>
-			{lifts.some((l) => l.points.some((p) => p.light)) && (
+			{lifts.some((l) => l.levels.some((p) => !p.counted)) && (
 				<Legend
 					items={[
 						{
-							key: "light",
-							label: s.light,
+							key: "early",
+							label: s.early,
 							swatch: <PointMark cx={7} cy={7} r={5} hollow />,
 						},
 					]}
@@ -676,9 +682,12 @@ function Records({ data }: { data: StrengthStats }) {
 					{format(r.all, { n: data.records.length })}
 				</Button>
 			)}
-			{all && data.recordSets > data.records.length && (
+			{all && data.summary.now.records > data.records.length && (
 				<p className="mt-2 text-muted-foreground text-xs">
-					{format(r.latest, { n: data.records.length, total: data.recordSets })}
+					{format(r.latest, {
+						n: data.records.length,
+						total: data.summary.now.records,
+					})}
 				</p>
 			)}
 		</StatCard>

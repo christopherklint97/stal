@@ -1,30 +1,25 @@
 // The exercise page's chart: one line, with the measure and the period to choose, records marked
-// on it. Lifts: estimated 1RM, heaviest set, volume, most reps. Bodyweight work: reps and weight
-// added. Holds and carries: the longest.
+// on it. Lifts: estimated 1RM, heaviest set, most reps at a weight, volume. Bodyweight work: reps
+// and weight added. Holds and carries: the longest. The line, its change and the records come
+// from the same levels as the Strength cards in Statistics (src/engine/stats.ts liftTrend).
 import { LineChart as LineIcon } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { DAY_MS, localDay } from "#/engine/run/days.ts";
-import {
-	highestSoFar,
-	liftChange,
-	type Period,
-	periodRange,
-	weekBests,
-} from "#/engine/stats.ts";
+import { liftTrend, type Period, periodRange } from "#/engine/stats.ts";
 import { formatSeconds } from "#/engine/timed.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import type { ExercisePoint } from "#/lib/api-types.ts";
-import { Legend, LineChart, PointMark } from "./charts.tsx";
-import { changeText, PeriodPicker } from "./stats.tsx";
+import {
+	firstMeasure,
+	type Measure,
+	measured,
+	measuresOf,
+	weightsOf,
+} from "#/lib/exercise-measures.ts";
+import { faintDotSwatch, Legend, LineChart, PointMark } from "./charts.tsx";
+import { axisDay, changeText, dayText, PeriodPicker } from "./stats.tsx";
 import { Card, EmptyState, Segmented } from "./ui.tsx";
 
-type Metric = "e1rm" | "topKg" | "added" | "volumeKg" | "maxReps" | "seconds";
-
-const metricOf = (p: ExercisePoint, m: Metric): number | null =>
-	m === "added" ? p.topKg : p[m];
-
-/** A line of more points than this shows the best of each week. */
-const MAX_POINTS = 150;
 /** Fewer workouts than this in the last three months: start with everything. */
 const RECENT_MIN = 4;
 
@@ -40,107 +35,129 @@ export function ExerciseChart({
 }) {
 	const t = useT();
 	const x = t.stats.exercise;
-	const metrics: Metric[] = timed
-		? ["seconds"]
-		: bodyweight
-			? points.some((p) => p.topKg)
-				? ["maxReps", "added"]
-				: ["maxReps"]
-			: ["e1rm", "topKg", "volumeKg", "maxReps"];
-	const [chosen, setMetric] = useState<Metric>(metrics[0]);
-	const metric = metrics.includes(chosen) ? chosen : metrics[0];
-	const dayOf = (ms: number) =>
-		localDay(ms, Intl.DateTimeFormat().resolvedOptions().timeZone);
-	const from = (p: Period) =>
-		periodRange(p, dayOf(Date.now()), dayOf(points[0]?.at ?? Date.now())).from;
-	const within = <P extends { at: number }>(list: readonly P[], p: Period) =>
-		list.filter((q) => dayOf(q.at) >= from(p));
-	const [period, setPeriod] = useState<Period>(() =>
-		within(points, "3m").length >= RECENT_MIN ? "3m" : "all",
+	const measures = measuresOf(points, { timed, bodyweight });
+	const [chosen, setMeasure] = useState<Measure>(() =>
+		firstMeasure(points, measures),
 	);
+	const measure = measures.includes(chosen) ? chosen : measures[0];
+	const { weights, usual } = useMemo(() => weightsOf(points), [points]);
+	const [pickedKg, setKg] = useState<number | null>(null);
+	const kg = pickedKg != null && weights.includes(pickedKg) ? pickedKg : usual;
 
-	const text = (v: number) =>
-		metric === "seconds"
-			? formatSeconds(v)
-			: metric === "maxReps"
-				? format(x.reps, { n: v })
-				: metric === "volumeKg"
-					? `${fmt.int(v)} kg`
-					: metric === "added"
-						? `+${fmt.kg(v)} kg`
-						: `${fmt.kg(Math.round(v * 10) / 10)} kg`;
-	const known = points.flatMap((p) => {
-		const value = metricOf(p, metric);
-		// A volume of 0 is a workout without weights, not a low point.
-		return value == null || (metric === "volumeKg" && value === 0)
-			? []
-			: [{ at: p.at, value, light: p.light }];
-	});
-	// Judged over all workouts, so a shorter period doesn't invent records.
-	const highest = highestSoFar(known.map((p) => p.value));
-	const shown = within(
-		known.map((p, i) => ({ ...p, mark: highest[i] })),
-		period,
+	const today = localDay(
+		Date.now(),
+		Intl.DateTimeFormat().resolvedOptions().timeZone,
 	);
-	const drawn = weekBests(shown, (p) => p.value, MAX_POINTS);
-	const years =
-		drawn.length > 1 && drawn[drawn.length - 1].at - drawn[0].at > 370 * DAY_MS;
-	const line = drawn.map((p) => ({
-		x: p.at,
-		y: p.value,
-		xLabel: fmt.date(p.at, {
-			day: "numeric",
-			month: "short",
-			...(years ? { year: "2-digit" } : {}),
+	const from = (p: Period) =>
+		periodRange(p, today, points[0]?.day ?? today).from;
+	const [period, setPeriod] = useState<Period>(() =>
+		points.filter((p) => p.day >= from("3m")).length >= RECENT_MIN
+			? "3m"
+			: "all",
+	);
+	const start = from(period);
+
+	const weightText = (n: number) =>
+		n === 0
+			? bodyweight
+				? x.alone
+				: x.without
+			: `${bodyweight ? "+" : ""}${fmt.kg(n)} kg`;
+	const amount = (v: number) =>
+		measure === "seconds"
+			? formatSeconds(v)
+			: measure === "reps"
+				? format(x.reps, { n: v })
+				: measure === "volumeKg"
+					? `${fmt.int(v)} kg`
+					: `${fmt.kg(v)} kg`;
+	const text = (v: number, of: ExercisePoint | undefined) =>
+		measure === "added"
+			? weightText(v)
+			: measure === "topKg" && of?.topReps != null
+				? `${amount(v)} × ${of.topReps}`
+				: amount(v);
+
+	const all = measured(points, measure, kg);
+	const { levels, change } = liftTrend(all, start);
+	const span = levels.length
+		? levels[levels.length - 1].day - levels[0].day
+		: 0;
+	const line = levels.map((l) => ({
+		x: l.day * DAY_MS,
+		y: l.value,
+		xLabel: format(x.window, {
+			date: dayText(l.day, {
+				day: "numeric",
+				month: "short",
+				...(span > 300 ? { year: "2-digit" } : {}),
+			}),
 		}),
-		yLabel: text(p.value),
-		hollow: p.light,
-		mark: p.mark,
-		note:
-			[p.mark && x.mark, p.light && x.light].filter(Boolean).join(" · ") ||
-			undefined,
+		tick: axisDay(l.day, span),
+		yLabel: text(
+			l.value,
+			all.find((p) => p.day === l.from && p.value === l.value)?.of,
+		),
+		hollow: !l.counted,
+		mark: l.high,
+		note: l.high ? x.mark : undefined,
 	}));
+	const dots = levels.length
+		? all
+				.filter((p) => p.day >= Math.min(start, levels[0].day))
+				.map((p) => ({ x: p.day * DAY_MS, y: p.value }))
+		: [];
+	const inPeriod = points.some((p) => p.day >= start);
 	return (
 		<>
 			<PeriodPicker value={period} onChange={setPeriod} />
 			<Card>
-				{metrics.length > 1 && (
+				{measures.length > 1 && (
 					<div className="mb-4">
 						<Segmented
 							label={x.chart}
-							value={metric}
-							options={metrics.map((m) => ({ value: m, label: x.metrics[m] }))}
-							onChange={setMetric}
+							value={measure}
+							options={measures.map((m) => ({
+								value: m,
+								label: x.metrics[m],
+							}))}
+							onChange={setMeasure}
 						/>
 					</div>
 				)}
-				<h2 className="font-semibold">{x.titles[metric]}</h2>
+				<h2 className="font-semibold">{x.titles[measure]}</h2>
 				<p className="mb-2 text-muted-foreground text-xs">
-					{x.help[metric]} {drawn.length < shown.length && x.weekly}
+					{x.help[measure]} {line.length > 0 && x.line}
 				</p>
+				{measure === "reps" && weights.length > 1 && (
+					<label className="mb-3 flex items-center gap-3 text-sm">
+						{x.weight}
+						<select
+							value={kg}
+							onChange={(e) => setKg(Number(e.target.value))}
+							className="tabular min-h-11 flex-1 rounded-xl border bg-card px-3 text-base"
+						>
+							{weights.map((w) => (
+								<option key={w} value={w}>
+									{weightText(w)}
+								</option>
+							))}
+						</select>
+					</label>
+				)}
 				{line.length > 0 ? (
 					<>
 						<LineChart
 							points={line}
-							title={x.titles[metric]}
-							tableHeaders={[t.history.date, x.titles[metric]]}
+							dots={dots}
+							steady
+							title={x.titles[measure]}
+							tableHeaders={[t.history.date, x.titles[measure]]}
 						/>
-						{metric === "e1rm" && (
-							<p className="mt-1 text-sm">
-								{changeText(
-									liftChange(
-										shown.map((p) => ({
-											at: p.at,
-											e1rm: p.value,
-											light: p.light,
-										})),
-									),
-									t,
-								)}
-							</p>
-						)}
+						<p className="mt-1 text-sm">{changeText(change, t, amount)}</p>
 						<Legend
 							items={[
+								{ key: "dot", label: x.dot, swatch: faintDotSwatch },
 								...(line.some((p) => p.mark)
 									? [
 											{
@@ -150,11 +167,11 @@ export function ExerciseChart({
 											},
 										]
 									: []),
-								...(line.length <= 40 && line.some((p) => p.hollow)
+								...(line.some((p) => p.hollow)
 									? [
 											{
-												key: "light",
-												label: x.light,
+												key: "early",
+												label: measure === "e1rm" ? x.earlyRated : x.early,
 												swatch: <PointMark cx={7} cy={7} r={5} hollow />,
 											},
 										]
@@ -162,11 +179,23 @@ export function ExerciseChart({
 							]}
 						/>
 					</>
+				) : measure === "e1rm" && inPeriod ? (
+					<EmptyState
+						icon={<LineIcon className="size-8" />}
+						title={x.noEstimateTitle}
+						body={x.noEstimate}
+					/>
 				) : (
 					<EmptyState
 						icon={<LineIcon className="size-8" />}
 						title={t.exercises.noDataTitle}
-						body={points.length > 0 ? x.noneInPeriod : t.exercises.noDataBody}
+						body={
+							points.length === 0
+								? t.exercises.noDataBody
+								: measure === "reps" && inPeriod
+									? x.noneAtWeight
+									: x.noneInPeriod
+						}
 					/>
 				)}
 			</Card>

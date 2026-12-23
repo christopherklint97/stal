@@ -114,19 +114,21 @@ function ExercisePage() {
 				{!health && !timed && records.length > 0 && (
 					<section
 						aria-label={t.exercises.records}
-						className="grid grid-cols-3 gap-2"
+						className="grid auto-cols-fr grid-flow-col gap-2"
 					>
-						{tiles.map(({ label, r, value }) => (
-							<div
-								key={label}
-								className="rounded-2xl border bg-card px-2 py-3 text-center"
-							>
-								<div className="tabular font-bold">
-									{r ? value(r.value) : "–"}
-								</div>
-								<div className="text-muted-foreground text-xs">{label}</div>
-							</div>
-						))}
+						{/* High-rep work has no estimated 1RM, so no tile for it either. */}
+						{tiles.map(
+							({ label, r, value }) =>
+								r && (
+									<div
+										key={label}
+										className="rounded-2xl border bg-card px-2 py-3 text-center"
+									>
+										<div className="tabular font-bold">{value(r.value)}</div>
+										<div className="text-muted-foreground text-xs">{label}</div>
+									</div>
+								),
+						)}
 					</section>
 				)}
 				{!health && !timed && repBests.length > 0 && (

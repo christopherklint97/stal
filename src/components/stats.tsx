@@ -293,12 +293,15 @@ export const SubHeading = ({
 );
 
 /** How a lift changed, or what is missing before that can be said. */
-export function changeText(c: LiftChange, t: Messages): string {
+export function changeText(
+	c: LiftChange,
+	t: Messages,
+	amount: (by: number) => string = (by) => `${fmt.kg(by)} kg`,
+): string {
 	const s = t.stats.strength;
-	if (c.status === "workouts") return format(s.more, { n: c.more });
-	if (c.status === "weeks") return s.moreWeeks;
-	return format(c.kg === 0 ? s.flat : c.kg > 0 ? s.up : s.down, {
-		kg: fmt.kg(Math.abs(c.kg)),
+	if (c.status === "weeks") return format(s.more, { n: c.more });
+	return format(c.by === 0 ? s.flat : c.by > 0 ? s.up : s.down, {
+		by: amount(Math.abs(c.by)),
 		n: c.weeks,
 	});
 }

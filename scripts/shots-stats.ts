@@ -163,87 +163,117 @@ type PlannedExercise = Pick<
 	"exerciseId" | "sets" | "repMin" | "targetLoadKg"
 >;
 
-if (CASES.includes("start") || CASES.includes("year")) {
-	// Four days a week, the first three weeks as ramp-in, one session missed.
+/** Four days a week from `weeks` weeks ago, begun with a ramp-in; one session was missed. */
+async function programme(weeks: number, rampWeeks: 2 | 3) {
+	const start = monday - weeks * 7;
 	await send("POST", "/api/programme", {
 		daysPerWeek: 4,
-		rampWeeks: 3,
+		rampWeeks,
 		monthsOff: 6,
-		startDate: isoOf(monday - 21),
+		startDate: isoOf(start),
 		baselines: {},
 	});
 	boot = await get<Bootstrap>("/api/bootstrap");
 	const planned = [...(boot.programme?.sessions ?? [])].sort(
 		(a, b) => a.week - b.week || a.day - b.day,
 	);
-	const days = [0, 1, 2, 3]
-		.flatMap((w) =>
-			defaultLiftWeekdays(4).map((wd) => monday - 21 + w * 7 + wd),
+	const done = Array.from({ length: weeks + 1 }, (_, w) =>
+		defaultLiftWeekdays(4).map((wd) => start + w * 7 + wd),
+	)
+		.flat()
+		.filter((d) => d < today && d !== start + defaultLiftWeekdays(4)[1])
+		.map((d, i) => workout(planned[i], d, 0.9 + i * 0.012));
+	add(done);
+	return { planned, done };
+}
+
+if (CASES.includes("start")) {
+	const { done: first } = await programme(3, 3);
+	await openStats("3m");
+	await shot("start-stats");
+	await language("sv");
+	await openStats("4w");
+	await shot("start-stats-4w");
+	await language("en");
+	await page.goto(`/exercises/${encodeURIComponent(BENCH)}`);
+	await page.getByText(en.stats.exercise.recent).waitFor();
+	await shot("start-exercise");
+	// The exercise done most without a single set that gives an estimated 1RM.
+	const byExercise = new Map<string, TestWorkout["exercises"][]>();
+	for (const w of first)
+		for (const e of w.exercises ?? [])
+			if (e.sets.every((x) => x.kg && x.type !== "warmup"))
+				byExercise.set(e.id, [...(byExercise.get(e.id) ?? []), [e]]);
+	const highRep = [...byExercise]
+		.filter(([, list]) =>
+			list.flat().every((e) => e?.sets.every((x) => (x.reps ?? 0) > 10)),
 		)
-		.filter((d) => d < today && d !== monday - 21 + defaultLiftWeekdays(4)[1]);
-	add(days.map((d, i) => workout(planned[i], d, 0.9 + i * 0.012)));
+		.sort((a, b) => b[1].length - a[1].length)[0]?.[0];
+	if (!highRep) throw new Error("no exercise with only high-rep sets");
+	await page.goto(`/exercises/${encodeURIComponent(highRep)}`);
+	await page.getByText(en.stats.exercise.recent).waitFor();
+	await shot("start-exercise-highrep");
+	await page
+		.getByRole("radio", { name: en.stats.exercise.metrics.reps })
+		.click();
+	await shot("start-exercise-highrep-reps", false);
+	await page
+		.getByRole("radio", { name: en.stats.exercise.metrics.e1rm })
+		.click();
+	await shot("start-exercise-highrep-1rm", false);
+	await page.goto("/history");
+	await page.locator('a[href^="/history/"] h2').first().waitFor();
+	await shot("start-history", false);
+	await page.locator('a[href^="/history/"] h2').first().click();
+	await page.getByText(en.stats.compare.title).waitFor();
+	await shot("start-workout");
+}
 
-	if (CASES.includes("start")) {
-		await openStats("3m");
-		await shot("start-stats");
-		await language("sv");
-		await openStats("4w");
-		await shot("start-stats-4w");
-		await language("en");
-		await page.goto(`/exercises/${encodeURIComponent(BENCH)}`);
-		await page.getByText(en.stats.exercise.recent).waitFor();
-		await shot("start-exercise");
-		await page.goto("/history");
-		await page.locator('a[href^="/history/"] h2').first().waitFor();
-		await shot("start-history", false);
-		await page.locator('a[href^="/history/"] h2').first().click();
-		await page.getByText(en.stats.compare.title).waitFor();
-		await shot("start-workout");
+if (CASES.includes("year")) {
+	// Six weeks into a programme, with a year of four a week before it: a few weeks off, and
+	// slowly heavier.
+	db.delete(sessions).where(eq(sessions.userId, user.id)).run();
+	const { planned } = await programme(6, 2);
+	const build = planned.filter((s) => s.week === planned[0].week + 4);
+	const list: TestWorkout[] = [];
+	for (let w = 53; w > 6; w--) {
+		if ([20, 21, 38].includes(w)) continue;
+		defaultLiftWeekdays(4).forEach((wd, i) => {
+			if ((w * 4 + i) % 9 === 4) return;
+			list.push(
+				workout(
+					{ name: build[i].name, exercises: build[i].exercises },
+					monday - w * 7 + wd,
+					0.7 + (53 - w) * 0.0035 + wobble(w) * 0.02,
+				),
+			);
+		});
 	}
-
-	if (CASES.includes("year")) {
-		// The year before it: four a week with a few weeks off, and slowly heavier.
-		const build = planned.filter((s) => s.week === planned[0].week + 4);
-		const list: TestWorkout[] = [];
-		for (let w = 53; w > 3; w--) {
-			if ([20, 21, 38].includes(w)) continue;
-			defaultLiftWeekdays(4).forEach((wd, i) => {
-				if ((w * 4 + i) % 9 === 4) return;
-				list.push(
-					workout(
-						{ name: build[i].name, exercises: build[i].exercises },
-						monday - w * 7 + wd,
-						0.78 + (53 - w) * 0.0035 + wobble(w) * 0.02,
-					),
-				);
-			});
-		}
-		add(list);
-		await openStats("1y");
-		await shot("year-stats");
-		await openStats("3m");
-		await page
-			.getByRole("button", { name: new RegExp(`^${en.group.back}`) })
-			.click();
-		await shot("year-stats-3m");
-		await language("sv");
-		await openStats("1y");
-		await shot("year-stats");
-		await page.goto(`/exercises/${encodeURIComponent(BENCH)}`);
-		await page.getByRole("radio", { name: sv.stats.periods["1y"] }).click();
-		await shot("year-exercise");
-		await language("en");
-		await page.goto(`/exercises/${encodeURIComponent(BENCH)}`);
-		await page.getByRole("radio", { name: en.stats.periods.all }).click();
-		await page
-			.getByRole("radio", { name: en.stats.exercise.metrics.topKg })
-			.click();
-		// A tap on the line shows that workout.
-		const chart = page.getByRole("slider").first();
-		const box = await chart.boundingBox();
-		if (box) await chart.tap({ position: { x: box.width * 0.6, y: 60 } });
-		await shot("year-exercise-heaviest", false);
-	}
+	add(list);
+	await openStats("1y");
+	await shot("year-stats");
+	await openStats("3m");
+	await page
+		.getByRole("button", { name: new RegExp(`^${en.group.back}`) })
+		.click();
+	await shot("year-stats-3m");
+	await language("sv");
+	await openStats("1y");
+	await shot("year-stats");
+	await page.goto(`/exercises/${encodeURIComponent(BENCH)}`);
+	await page.getByRole("radio", { name: sv.stats.periods["1y"] }).click();
+	await shot("year-exercise");
+	await language("en");
+	await page.goto(`/exercises/${encodeURIComponent(BENCH)}`);
+	await page.getByRole("radio", { name: en.stats.periods.all }).click();
+	await page
+		.getByRole("radio", { name: en.stats.exercise.metrics.topKg })
+		.click();
+	// A tap on the line shows that workout.
+	const chart = page.getByRole("slider").first();
+	const box = await chart.boundingBox();
+	if (box) await chart.tap({ position: { x: box.width * 0.6, y: 60 } });
+	await shot("year-exercise-heaviest", false);
 }
 
 if (CASES.includes("health")) {
