@@ -3,6 +3,7 @@
 
 import type { SetMode } from "#/components/workout/set-row.tsx";
 import { type Phase, plannedRest } from "#/engine/comeback.ts";
+import { lastSetAt, workoutMs } from "#/engine/duration.ts";
 import { e1rmOfSet, rirOf, round1 } from "#/engine/e1rm.ts";
 import {
 	estimateE1rm,
@@ -1821,8 +1822,7 @@ export function foldSession(boot: Bootstrap, s: ActiveSession): Bootstrap {
 				title: s.session.title,
 				date: doneOn,
 				minutes: Math.round(
-					((s.session.endedAt ?? s.session.startedAt) - s.session.startedAt) /
-						60_000,
+					workoutMs({ ...s.session, lastSetAt: lastSetAt(working) }) / 60_000,
 				),
 				sets: working.length,
 				exercises: new Set(working.map((x) => x.exerciseId)).size,

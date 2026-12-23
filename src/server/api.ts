@@ -8,6 +8,7 @@ import { db, sqlite } from "#/db/index.ts";
 import { painFlags, users } from "#/db/schema/index.ts";
 import { REMINDER_KINDS } from "#/engine/health/reminders.ts";
 import { workoutName } from "#/engine/run/workout.ts";
+import { PERIODS } from "#/engine/stats.ts";
 import { LOCALES } from "#/i18n/locale.ts";
 import type { SessionDetail } from "#/lib/api-types.ts";
 import { syncRequest } from "#/lib/sync-ops.ts";
@@ -62,6 +63,7 @@ import { coachFixtures, env } from "./env.ts";
 import {
 	customExerciseInput,
 	exerciseDetail,
+	exerciseSessionsBefore,
 	saveCustomExercise,
 	setArchived,
 } from "./exercises.ts";
@@ -151,6 +153,7 @@ import {
 	saveUiPrefs,
 	uiPrefsInput,
 } from "./settings.ts";
+import { stats } from "./stats.ts";
 import { applyOps } from "./sync.ts";
 
 type Ctx = { request: Request; params: Record<string, string>; url: URL };
@@ -348,7 +351,26 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 			decision: decisionFor(params.id),
 		}),
 	],
+	[
+		"GET",
+		"/api/stats",
+		({ url }) => {
+			const period = url.searchParams.get("period") ?? "3m";
+			const known = PERIODS.find((p) => p === period);
+			if (!known) throw new HttpError(400, "unknown period");
+			return stats(known);
+		},
+	],
 	["GET", "/api/exercises/:id", ({ params }) => exerciseDetail(params.id)],
+	[
+		"GET",
+		"/api/exercises/:id/sessions",
+		({ params, url }) =>
+			exerciseSessionsBefore(
+				params.id,
+				Number(url.searchParams.get("before")) || Infinity,
+			),
+	],
 	[
 		"POST",
 		"/api/exercises",

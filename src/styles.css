@@ -20,6 +20,8 @@
 	--success-soft: oklch(0.93 0.05 150);
 	--destructive: oklch(0.53 0.2 27);
 	--chart-line: #b06f00;
+	/* Text on a full --chart-line square. */
+	--chart-on: #fff;
 	--chart-grid: oklch(0.9 0.005 85);
 }
 
@@ -38,6 +40,7 @@
 	--success-soft: oklch(0.3 0.06 150);
 	--destructive: oklch(0.68 0.18 25);
 	--chart-line: #c4861a;
+	--chart-on: #14100a;
 	--chart-grid: oklch(0.3 0.01 250);
 }
 

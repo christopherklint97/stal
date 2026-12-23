@@ -1,0 +1,226 @@
+// Statistik (Historik), graferna på övningssidan och jämförelsen på ett pass.
+import type { stats as en } from "./en-stats.ts";
+
+export const stats: typeof en = {
+	tabs: { label: "Historik", workouts: "Pass", stats: "Statistik" },
+	period: "Period",
+	periods: {
+		"4w": "4 veckor",
+		"3m": "3 mån",
+		"1y": "1 år",
+		all: "Allt",
+	},
+	range: "{from} – {to}",
+	rangeHelp:
+		"Hela veckor, måndag till söndag, med den här veckan hittills. Bara avslutade pass räknas, och aldrig uppvärmning.",
+	offline: "Statistiken kommer från servern.",
+	stale: "Når inte servern. Visar {period}, från förra gången.",
+	emptyTitle: "Inget att räkna än",
+	emptyBody: "Avsluta ett pass så börjar din statistik här.",
+	emptyBodyHealth: "Avsluta ett pass eller logga en promenad så syns det här.",
+	emptyPeriodTitle: "Inga pass under perioden",
+	emptyPeriodBody: "Välj en längre period för att se tidigare pass.",
+
+	insights: {
+		title: "Värt att veta",
+		liftUp: "{name}: upp {kg} kg på {n|1 vecka|# veckor}",
+		underTarget: "{group} har legat under målet {n} veckor i rad",
+		underTargetAtLeast: "{group} har legat under målet minst {n} veckor i rad",
+		planMet: "Alla planerade pass gjorda {n} veckor i rad",
+		streak: "Du har tränat varje vecka i {n} veckor",
+		show: "Visa grafen",
+	},
+
+	summary: {
+		title: "Sammanfattning",
+		workouts: "Pass",
+		sets: "Arbetsset",
+		kg: "Total vikt",
+		kgHelp:
+			"Total vikt är vikt × reps i dina arbetsset. Hållningar och bärningar ger inga kg. Träningstiden stannar en halvtimme efter sista setet, om ett pass blev stående öppet.",
+		time: "Träningstid",
+		records: "Rekord",
+		streak: "Veckor i rad",
+		before: "{diff} · förut {value}",
+		same: "samma som förut",
+		compared: "Jämfört med {from} – {to}, lika många dagar.",
+		light:
+			"Planerade lätta veckor: {now} i den här perioden, {before} i den förra. Mindre då är planen, inget bakslag.",
+		none: "En jämförelse med perioden före visas när den perioden har tillräckligt med träning.",
+	},
+
+	consistency: {
+		title: "Regelbundenhet",
+		help: "Varje ruta är en dag. Starkare färg betyder fler arbetsset.",
+		helpHealth: "Varje ruta är en dag. Fyllda dagar är dagar du gjort något.",
+		lastYear: "De senaste 12 månaderna.",
+		legend: "Arbetsset",
+		table: "Dagar då något är gjort",
+		none: "Inget loggat",
+		sets: "{n|1 set|# set}",
+		streak: "{n} veckor i rad med träning",
+		planned: "Planerat och gjort per vecka",
+		plannedHelp:
+			"Staplarna är planens pass som är gjorda, eller alla pass i veckor utan plan. Strecket tvärs över är vad planen hade den veckan.",
+		done: "Gjort",
+		plan: "Planerat",
+		doneOf: "{done} av {planned} planerade gjorda",
+		other: ", och {n|1 annat pass|# andra pass}",
+		doneOnly: "{done} gjorda, ingen plan då",
+	},
+
+	strength: {
+		title: "Styrka",
+		help: "Uppskattad 1RM: det mesta du skulle kunna lyfta en gång. Siffran och linjen är ditt bästa över 3 veckor i taget, så en lätt dag blir ingen svacka. Lyft som du bara gör med fler än ungefär 12 reps har ingen uppskattning; öppna övningen för att se hur det går.",
+		early:
+			"Ihålig: räknas inte i förändringen (planerat lätta veckor, de två första vanliga veckorna eller innan du skattade ansträngning)",
+		up: "+{by} på {n|1 vecka|# veckor}",
+		down: "−{by} på {n|1 vecka|# veckor}",
+		flat: "oförändrat på {n|1 vecka|# veckor}",
+		more: "{n|1 vanlig vecka|# vanliga veckor} till för en trend",
+		none: "Inga lyft med uppskattad 1RM i perioden. Set med mer än ungefär 12 reps till failure ger ingen säker uppskattning; öppna en övning för att se hur det går.",
+	},
+
+	muscles: {
+		title: "Muskler",
+		help: "Tunga set per muskel och vecka (RIR 4 eller tyngre, hjälpande muskler räknas till hälften) mot den veckans mål. Tryck på en muskel för mer.",
+		average: "set i veckan",
+		untargeted: "Tränad, inget mål",
+		detail: "{group} per vecka",
+		range:
+			"Planen håller {group} mellan {low} och {high} set i veckan efter upptrappningen.",
+		target: "Mål",
+		sets: "{n} set",
+		ofTarget: "{n} set, mål {target}",
+		behind: "Övningarna bakom",
+		behindHelp:
+			"Set i hela perioden. En övning där muskeln bara hjälper till räknas till hälften.",
+		none: "Inga tunga set i perioden.",
+		balance: "Balans",
+		balanceHelp:
+			"Tunga set efter huvudmuskel. Press och drag gäller bara överkroppen.",
+		push: "Press",
+		pull: "Drag",
+		upper: "Överkropp",
+		lower: "Underkropp",
+	},
+
+	load: {
+		title: "Belastning per vecka",
+		help: "Hur mycket du gjort varje vecka.",
+		measure: "Mått",
+		kg: "kg",
+		sets: "Set",
+		kgValue: "{n} kg",
+		setsValue: "{n|1 arbetsset|# arbetsset}",
+	},
+
+	records: {
+		title: "Rekord",
+		help: "Set som slår alla dina tidigare, nyast först. Första passet med en övning sätter bara utgångsläget.",
+		none: "Inga rekord i perioden.",
+		e1rm: "Uppsk. 1RM {value} kg",
+		weight: "Tyngst {value} kg",
+		reps: "Mest vikt på {reps|1 rep|# reps}",
+		volume: "Mest i ett set, {value} kg",
+		was: "förut {value}",
+		more: "{n|1 rekord till|# rekord till}",
+		all: "Visa alla {n}",
+		latest: "De senaste {n} av {total}.",
+	},
+
+	week: {
+		of: "{from} – {to}",
+		average: "Snitt per vecka",
+		averages:
+			"Visas som snittveckan av {n} veckor i taget. Den här veckan är inte med.",
+		open: "Den här veckan hittills",
+		unfinished: "inte klar",
+		ordinary: "Vanlig vecka",
+		rampIn: "Upptrappning (planerat lätt)",
+		deload: "Deload (planerat lätt)",
+		light: "Planerad lätt vecka",
+		header: "Vecka",
+	},
+
+	health: {
+		done: "Det du har gjort",
+		activities: "Promenader och aktiviteter",
+		activitiesAll: "Aktiviteter och löpning",
+		time: "Aktiv tid",
+		days: "Aktiva dagar",
+		kinds: "Per typ",
+		strength: "Styrka",
+		mobility: "Rörlighet",
+		run: "Löpning",
+		times: "{n|1 gång|# gånger}",
+		exercises: "Övningar du har gjort",
+	},
+
+	exercise: {
+		chart: "Graf",
+		metrics: {
+			e1rm: "1RM",
+			topKg: "Tyngst",
+			added: "Extra vikt",
+			volumeKg: "Volym",
+			reps: "Reps",
+			seconds: "Längsta hållning",
+		},
+		titles: {
+			e1rm: "Uppskattad 1RM",
+			topKg: "Tyngsta set",
+			added: "Mest extra vikt",
+			volumeKg: "Volym per pass",
+			reps: "Flest reps på en vikt",
+			seconds: "Längsta hållning",
+		},
+		help: {
+			e1rm: "Det mesta du skulle kunna lyfta en gång, räknat från dina set.",
+			topKg: "Det tyngsta arbetssetet.",
+			added: "Mest vikt utöver kroppen. 0 är bara kroppsvikt.",
+			volumeKg: "Vikt × reps i alla arbetsset i ett pass.",
+			reps: "Flest reps i ett arbetsset med samma vikt.",
+			seconds: "Den längsta hållningen eller bärningen.",
+		},
+		line: "Linjen är ditt bästa över 3 veckor i taget; svaga prickar är enskilda pass.",
+		window: "Bästa under 3 veckor till {date}",
+		weight: "Vikt",
+		alone: "Bara kroppsvikt",
+		without: "Ingen vikt",
+		dot: "Ett pass",
+		mark: "Högst hittills",
+		early:
+			"Räknas inte i förändringen (planerat lätta veckor eller de två första vanliga veckorna)",
+		earlyRated:
+			"Räknas inte i förändringen (planerat lätta veckor, de två första vanliga veckorna eller innan du skattade ansträngning)",
+		noEstimateTitle: "Ingen säker uppskattning",
+		noEstimate:
+			"Set med mer än ungefär 12 reps till failure ger ingen säker uppskattning av din 1RM. Tyngst och Reps visar hur det går här.",
+		reps: "{n|1 rep|# reps}",
+		repBests: "Tyngsta vikt per antal reps",
+		repBestsHelp: "Det tyngsta arbetssetet någonsin med exakt så många reps.",
+		noneInPeriod: "Inga pass med den i perioden.",
+		noneAtWeight: "Inte gjord med den vikten i perioden.",
+		recent: "Senaste passen",
+		older: "Visa äldre",
+		times: "Gjord {n|en gång|# gånger}",
+	},
+
+	compare: {
+		title: "Jämfört med förra gången",
+		help: "Samma pass, {date}. Bästa arbetssetet per övning.",
+		light:
+			"Ett av de två låg i en planerad lätt vecka, så en skillnad är väntad.",
+		exercise: "Övning",
+		last: "Förra gången",
+		now: "Nu",
+		notDone: "inte gjord",
+		same: "samma",
+		kgDiff: "{n} kg",
+		repsDiff: "{n} reps",
+		total: "Arbetsset",
+		volume: "Total vikt",
+		open: "Öppna det passet",
+	},
+};

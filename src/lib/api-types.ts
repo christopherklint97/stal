@@ -1,6 +1,7 @@
 // Response shapes shared by the server (src/server/*) and the app.
 
 import type { RunLap, RunPlanConfig, RunSeries } from "#/db/schema/running.ts";
+import type { Group } from "#/engine/comeback.ts";
 import type { DeloadCheck } from "#/engine/fatigue.ts";
 import type {
 	DailyCheckin,
@@ -24,7 +25,7 @@ import type {
 import type { PlateauFix } from "#/engine/plateau.ts";
 import type { LiftState, Progression, Reason } from "#/engine/progression.ts";
 import type { Checkin } from "#/engine/readiness.ts";
-import type { Bests } from "#/engine/records.ts";
+import type { Bests, PrKind } from "#/engine/records.ts";
 import type { Region } from "#/engine/red-flags.ts";
 import type { Gate, PainArea } from "#/engine/run/pain-gate.ts";
 import type {
@@ -39,6 +40,7 @@ import type {
 import type { CalendarItem, Collision } from "#/engine/run/schedule.ts";
 import type { Exposure } from "#/engine/run/strength.ts";
 import type { GymSettings, LoadType, UiPrefs } from "#/engine/settings.ts";
+import type { Insight, LiftTrend, Period, WeekFacts } from "#/engine/stats.ts";
 import type { Locale } from "#/i18n/locale.ts";
 import type { EntryRow, SessionRow, SetRow, SetType } from "./sync-ops.ts";
 
@@ -332,8 +334,11 @@ export type HistorySession = {
 	title: string;
 	startedAt: number;
 	endedAt: number | null;
+	/** How long it took (src/engine/duration.ts); a reply cached before this had none. */
+	durationMs?: number;
 	sets: number;
 	volumeKg: number;
+	/** Sets that beat an earlier best. */
 	prs: number;
 	exercises: {
 		exerciseId: string;
@@ -352,6 +357,39 @@ export type SessionDetail = {
 	prs: { setLogId: string; kind: string; reps: number | null; value: number }[];
 	/** What the rules engine decided for next time when this session finished (lifting only). */
 	decision: EngineDecisionDto | null;
+	/**
+	 * The last time the same routine was done, for the comparison; null when it never was, or for
+	 * the Health & energy goal. Optional: an older reply may be cached on the phone.
+	 */
+	previous?: {
+		session: { id: string; startedAt: number; endedAt: number; title: string };
+		entries: (EntryRow & { name: string; sets: SetRow[] })[];
+		/** Either workout was in a planned light week. */
+		light: boolean;
+	} | null;
+};
+
+/** One finished workout with an exercise, for its charts: bests over its working sets. */
+export type ExercisePoint = {
+	sessionId: string;
+	at: number;
+	/** The local day it was done (day number). */
+	day: number;
+	sets: number;
+	e1rm: number | null;
+	/** Effort was rated (RIR or RPE) on a set the estimate can come from. */
+	rated: boolean;
+	/** Heaviest set; for bodyweight work the most weight added (0 = none). */
+	topKg: number | null;
+	/** The most reps in the heaviest set. */
+	topReps: number | null;
+	volumeKg: number;
+	/** The most reps at each weight used (for bodyweight work, weight added); 0 = none. */
+	reps: { kg: number; reps: number }[];
+	/** Holds and carries: the longest, seconds. */
+	seconds: number | null;
+	/** Done in a planned light week (ramp-in or deload). */
+	light: boolean;
 };
 
 export type ExerciseDetail = {
@@ -382,6 +420,7 @@ export type ExerciseDetail = {
 			seconds?: number | null;
 		}[];
 	}[];
+	/** The best estimated 1RM, weight and volume ever (one of each kind at most). */
 	records: {
 		kind: string;
 		reps: number | null;
@@ -390,7 +429,128 @@ export type ExerciseDetail = {
 		achievedAt: number;
 		sessionId: string;
 	}[];
+	/** Every finished workout with it, oldest first (`sessions` holds the latest few). */
+	points?: ExercisePoint[];
+	/** Best weight for exactly 1–12 reps, with the day it was done. */
+	repBests?: {
+		reps: number;
+		weightKg: number;
+		at: number;
+		sessionId: string;
+	}[];
+	/** There are older workouts than those in `sessions`. */
+	more?: boolean;
 };
+
+// --- statistics (GET /api/stats) ---
+
+export type StatsTotals = {
+	workouts: number;
+	/** Working sets: warm-ups never count. */
+	sets: number;
+	/** Weight × reps over the working sets; holds and carries add none. */
+	kg: number;
+	minutes: number;
+	/** Sets that beat an earlier best; a set that beat several counts once. */
+	records: number;
+};
+
+export type StatsDay = {
+	date: string;
+	workouts: { id: string; title: string }[];
+	sets: number;
+	minutes: number;
+	/** Health & energy goal: logged activities and runs. */
+	activities?: { kind: StatsKind; minutes: number }[];
+};
+
+export type StatsWeek = WeekFacts & {
+	/** Monday, YYYY-MM-DD. */
+	start: string;
+	/** Lifting days in the whole week; `planned` stops at today. */
+	plannedWeek: number | null;
+	sets: number;
+	kg: number;
+	minutes: number;
+};
+
+export type StatsLift = LiftTrend & {
+	exerciseId: string;
+	name: string;
+};
+
+export type StatsRecord = {
+	setId: string;
+	sessionId: string;
+	exerciseId: string;
+	name: string;
+	at: number;
+	weightKg: number;
+	reps: number | null;
+	/** Everything this set beat, the headline first. */
+	kinds: {
+		kind: PrKind;
+		reps: number | null;
+		value: number;
+		previous: number | null;
+	}[];
+};
+
+type StatsBase = {
+	period: Period;
+	/** First and last day covered; the same day twice when there is nothing yet. */
+	from: string;
+	to: string;
+	/** Monday of the unfinished week. */
+	thisWeek: string;
+	/** The first workout ever; null before it. */
+	firstDay: string | null;
+	streakWeeks: number;
+	/** Days with something done, at most the latest 52 weeks of the period. */
+	days: StatsDay[];
+	insights: Insight[];
+};
+
+export type StrengthStats = StatsBase & {
+	goal: "strength";
+	summary: {
+		now: StatsTotals;
+		/** The equally long period before, when it holds enough training to compare with. */
+		before: (StatsTotals & { from: string; to: string }) | null;
+		/** Planned light weeks (ramp-in, deload) in each. */
+		lightWeeks: { now: number; before: number };
+	};
+	weeks: StatsWeek[];
+	lifts: StatsLift[];
+	/** Per muscle group, the exercises behind its sets, most sets first. */
+	muscles: {
+		group: Group;
+		/** The range the engine keeps weekly targets in. */
+		range: [number, number];
+		exercises: { exerciseId: string; name: string; sets: number }[];
+	}[];
+	/** Hard sets by main muscle; null under BALANCE_MIN_SETS. */
+	balance: { push: number; pull: number; upper: number; lower: number } | null;
+	/** Newest first, at most RECORDS_MAX sets. */
+	records: StatsRecord[];
+};
+
+export type StatsKind = ActivityKind | "strength" | "mobility" | "run";
+
+/** Health & energy goal: what they have done. No loads, records, comparisons or shortfalls. */
+export type HealthStats = StatsBase & {
+	goal: "health";
+	totals: {
+		workouts: number;
+		activities: number;
+		minutes: number;
+		days: number;
+	};
+	kinds: { kind: StatsKind; count: number; minutes: number }[];
+	exercises: { exerciseId: string; name: string; workouts: number }[];
+};
+
+export type StatsDto = StrengthStats | HealthStats;
 
 /** GET /api/coach. */
 export type CoachStatus = {

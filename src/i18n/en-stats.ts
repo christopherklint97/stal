@@ -1,0 +1,221 @@
+// Statistics (History), the charts on the exercise page and the comparison on a workout.
+export const stats = {
+	tabs: { label: "History", workouts: "Workouts", stats: "Statistics" },
+	period: "Period",
+	periods: { "4w": "4 weeks", "3m": "3 months", "1y": "1 year", all: "All" },
+	range: "{from} – {to}",
+	rangeHelp:
+		"Whole weeks, Monday to Sunday, with this week so far. Only finished workouts count, and warm-ups never do.",
+	offline: "Statistics come from the server.",
+	stale: "Can't reach the server. Showing {period}, from last time.",
+	emptyTitle: "Nothing to count yet",
+	emptyBody: "Finish a workout and your statistics start here.",
+	emptyBodyHealth: "Finish a workout or log a walk, and it shows up here.",
+	emptyPeriodTitle: "No workouts in this period",
+	emptyPeriodBody: "Choose a longer period to see earlier ones.",
+
+	insights: {
+		title: "Worth knowing",
+		liftUp: "{name}: up {kg} kg in {n|1 week|# weeks}",
+		underTarget: "{group} has been under its target {n} weeks in a row",
+		underTargetAtLeast:
+			"{group} has been under its target at least {n} weeks in a row",
+		planMet: "Every planned workout done {n} weeks in a row",
+		streak: "Trained every week for {n} weeks",
+		show: "Show the chart",
+	},
+
+	summary: {
+		title: "Summary",
+		workouts: "Workouts",
+		sets: "Working sets",
+		kg: "Total weight",
+		kgHelp:
+			"Total weight is weight × reps over your working sets. Holds and carries add none. Training time stops half an hour after your last set, if a workout was left open.",
+		time: "Training time",
+		records: "Records",
+		streak: "Weeks in a row",
+		before: "{diff} · before {value}",
+		same: "same as before",
+		compared: "Compared with {from} – {to}, just as many days.",
+		light:
+			"Planned light weeks: {now} in this period, {before} in the one before. Less in those is the plan, not a setback.",
+		none: "A comparison with the period before shows once that period has enough training in it.",
+	},
+
+	consistency: {
+		title: "Consistency",
+		help: "Each square is a day. A stronger colour means more working sets.",
+		helpHealth: "Each square is a day. Filled days are days you did something.",
+		lastYear: "The last 12 months.",
+		legend: "Working sets",
+		table: "Days with something done",
+		none: "Nothing logged",
+		sets: "{n|1 set|# sets}",
+		streak: "{n} weeks in a row with training",
+		planned: "Planned and done per week",
+		plannedHelp:
+			"Bars are the plan's workouts done, or all of them in weeks without a plan. The line across is what the plan had that week.",
+		done: "Done",
+		plan: "Planned",
+		doneOf: "{done} of {planned} planned done",
+		/** Said after `doneOf`. */
+		other: ", and {n|1 other workout|# other workouts}",
+		doneOnly: "{done} done, no plan then",
+	},
+
+	strength: {
+		title: "Strength",
+		help: "Estimated 1RM: the most you could lift once. The number and the line are your best over 3 weeks at a time, so a light day is no dip. Lifts done only for more than about 12 reps have no estimate; open the exercise to see their progress.",
+		early:
+			"Hollow: not counted in the change (planned light weeks, the first two ordinary weeks, or before you rated effort)",
+		up: "+{by} in {n|1 week|# weeks}",
+		down: "−{by} in {n|1 week|# weeks}",
+		flat: "unchanged over {n|1 week|# weeks}",
+		more: "{n|1 more ordinary week|# more ordinary weeks} for a trend",
+		none: "No lifts with an estimated 1RM in this period. Sets of more than about 12 reps to failure give no reliable estimate; open an exercise to see its progress.",
+	},
+
+	muscles: {
+		title: "Muscles",
+		help: "Hard sets per muscle and week (RIR 4 or harder; helping muscles count half) against that week's target. Tap a muscle for more.",
+		average: "sets a week",
+		untargeted: "Trained, no target",
+		detail: "{group} per week",
+		range:
+			"The plan keeps {group} between {low} and {high} sets a week once you're past the ramp-in.",
+		target: "Target",
+		sets: "{n} sets",
+		ofTarget: "{n} sets, target {target}",
+		behind: "Exercises behind it",
+		behindHelp:
+			"Sets in the whole period. An exercise that only helps the muscle counts half.",
+		none: "No hard sets in this period.",
+		balance: "Balance",
+		balanceHelp:
+			"Hard sets by main muscle. Push and pull are upper-body exercises only.",
+		push: "Push",
+		pull: "Pull",
+		upper: "Upper body",
+		lower: "Lower body",
+	},
+
+	load: {
+		title: "Load per week",
+		help: "How much you did each week.",
+		measure: "Measure",
+		kg: "kg",
+		sets: "Sets",
+		kgValue: "{n} kg",
+		setsValue: "{n|1 working set|# working sets}",
+	},
+
+	records: {
+		title: "Records",
+		help: "Sets that beat all your earlier ones, newest first. The first workout with an exercise only sets the starting point.",
+		none: "No records in this period.",
+		e1rm: "Est. 1RM {value} kg",
+		weight: "Heaviest {value} kg",
+		reps: "Most weight for {reps|1 rep|# reps}",
+		volume: "Most in one set, {value} kg",
+		was: "before {value}",
+		more: "{n|1 more record|# more records}",
+		all: "Show all {n}",
+		latest: "The latest {n} of {total}.",
+	},
+
+	week: {
+		of: "{from} – {to}",
+		average: "Average per week",
+		averages:
+			"Shown as the average week of {n} weeks at a time. This week is left out.",
+		open: "This week so far",
+		unfinished: "not finished",
+		ordinary: "Ordinary week",
+		rampIn: "Ramp-in (planned light)",
+		deload: "Deload (planned light)",
+		light: "Planned light week",
+		header: "Week",
+	},
+
+	health: {
+		done: "What you've done",
+		activities: "Walks and activities",
+		activitiesAll: "Activities and runs",
+		time: "Active time",
+		days: "Active days",
+		kinds: "By type",
+		strength: "Strength",
+		mobility: "Mobility",
+		run: "Run",
+		times: "{n|1 time|# times}",
+		exercises: "Exercises you've done",
+	},
+
+	exercise: {
+		chart: "Chart",
+		metrics: {
+			e1rm: "1RM",
+			topKg: "Heaviest",
+			added: "Added weight",
+			volumeKg: "Volume",
+			reps: "Reps",
+			seconds: "Longest hold",
+		},
+		titles: {
+			e1rm: "Estimated 1RM",
+			topKg: "Heaviest set",
+			added: "Most weight added",
+			volumeKg: "Volume per workout",
+			reps: "Most reps at a weight",
+			seconds: "Longest hold",
+		},
+		help: {
+			e1rm: "The most you could lift once, worked out from your sets.",
+			topKg: "The heaviest working set.",
+			added: "The most weight added to your body. 0 is bodyweight alone.",
+			volumeKg: "Weight × reps over all working sets in a workout.",
+			reps: "The most reps in one working set with the same weight.",
+			seconds: "The longest hold or carry.",
+		},
+		line: "The line is your best over 3 weeks at a time; faint dots are single workouts.",
+		window: "Best of the 3 weeks to {date}",
+		weight: "Weight",
+		alone: "Bodyweight alone",
+		without: "No weight",
+		dot: "One workout",
+		mark: "Highest so far",
+		early:
+			"Not counted in the change (planned light weeks, or the first two ordinary weeks)",
+		earlyRated:
+			"Not counted in the change (planned light weeks, the first two ordinary weeks, or before you rated effort)",
+		noEstimateTitle: "No reliable estimate",
+		noEstimate:
+			"Sets of more than about 12 reps to failure give no reliable estimate of your 1RM. Heaviest and Reps show your progress here.",
+		reps: "{n|1 rep|# reps}",
+		repBests: "Best weight per rep count",
+		repBestsHelp: "The heaviest working set for exactly that many reps, ever.",
+		noneInPeriod: "No workouts with it in this period.",
+		noneAtWeight: "Not done with this weight in this period.",
+		recent: "Recent workouts",
+		older: "Show older",
+		times: "Done {n|once|# times}",
+	},
+
+	compare: {
+		title: "Compared with last time",
+		help: "Same workout, {date}. Best working set per exercise.",
+		light:
+			"One of the two was in a planned light week, so a difference is expected.",
+		exercise: "Exercise",
+		last: "Last time",
+		now: "This time",
+		notDone: "not done",
+		same: "same",
+		kgDiff: "{n} kg",
+		repsDiff: "{n} reps",
+		total: "Working sets",
+		volume: "Total weight",
+		open: "Open that workout",
+	},
+};

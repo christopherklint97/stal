@@ -174,18 +174,17 @@ export function fitWeekdays(
 }
 
 /**
- * Sessions planned and done in one calendar week (Mon–Sun) up to `today`: planned is the
- * lifting days of the week's schedule from the programme's start on, done every finished
- * workout in it. A programme week holds as many sessions as his days a week, but it doesn't
- * line up with the calendar once a session shifts, so it is never the count for a week.
+ * Sessions planned in one calendar week (Mon–Sun) up to `today`: the lifting days of the week's
+ * schedule from the programme's start on. A programme week holds as many sessions as his days a
+ * week, but it doesn't line up with the calendar once a session shifts, so it is never the count
+ * for a week.
  */
-export function weekCount(input: {
+export function plannedDays(input: {
 	week: number;
 	today: number;
 	startDay: number;
 	weekdays: readonly number[];
-	doneDays: readonly number[];
-}): { planned: number; done: number } {
+}): number {
 	const { week } = input;
 	let planned = 0;
 	for (
@@ -194,8 +193,5 @@ export function weekCount(input: {
 		d++
 	)
 		if (input.weekdays.includes(weekday(d))) planned++;
-	const done = input.doneDays.filter(
-		(d) => d >= week && d < week + 7 && d <= input.today,
-	).length;
-	return { planned, done };
+	return planned;
 }

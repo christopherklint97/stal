@@ -67,7 +67,7 @@ export function weekFacts(start: number, now = Date.now()): ReviewFacts {
 	const data = loadCoachData(Math.min(now, end));
 	const p = data.programme;
 	const planned = p?.sessions.filter((s) => s.week === p.currentWeek) ?? [];
-	// Planned vs done is the calendar week's: its lifting days against every workout in it. A
+	// Planned vs done is the calendar week's: its lifting days against the plan's workouts. A
 	// programme week runs out of step with the calendar once a session shifts, so counting it
 	// read four workouts in a week as "3 of 4".
 	const cal = p ? calendarWeek(p, Math.round(start / DAY), now) : null;
@@ -158,6 +158,7 @@ export function weekFacts(start: number, now = Date.now()): ReviewFacts {
 			// Without a programme, every finished session this week counts and none is planned.
 			sessionsDone: cal ? cal.done : done.length,
 			sessionsPlanned: cal ? cal.planned : 0,
+			sessionsOther: cal?.other ?? 0,
 			setsDone: cal?.setsDone ?? 0,
 			setsPlanned: cal?.setsPlanned ?? 0,
 			volume: volume
@@ -252,6 +253,7 @@ export async function createReview(opts: {
 					volume: facts.volume,
 					sessionsDone: facts.sessionsDone,
 					sessionsPlanned: facts.sessionsPlanned,
+					otherWorkouts: facts.sessionsOther,
 					running: facts.running ?? null,
 				},
 			});

@@ -6,6 +6,7 @@ import {
 	WifiOff,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { HistoryTabs } from "#/components/stats.tsx";
 import {
 	Button,
 	buttonClass,
@@ -16,12 +17,15 @@ import { formatSeconds } from "#/engine/timed.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import { api } from "#/lib/api.ts";
 import type { HistorySession } from "#/lib/api-types.ts";
+import { useApp } from "#/lib/app-store.ts";
 import { useFetch } from "#/lib/hooks.ts";
 
 export const Route = createFileRoute("/history/")({ component: HistoryPage });
 
 function HistoryPage() {
 	const t = useT();
+	// The Health & energy goal has no record chasing.
+	const health = useApp((s) => s.boot?.goal) === "health";
 	const first = useFetch<HistorySession[]>("/api/sessions");
 	const [more, setMore] = useState<HistorySession[]>([]);
 	const [end, setEnd] = useState(false);
@@ -52,6 +56,7 @@ function HistoryPage() {
 					</Link>
 				}
 			/>
+			<HistoryTabs />
 			<div className="space-y-2 px-4">
 				{first.error && !first.data && (
 					<EmptyState
@@ -84,11 +89,11 @@ function HistoryPage() {
 						</div>
 						<p className="tabular text-muted-foreground text-sm">
 							{s.endedAt
-								? fmt.duration(s.endedAt - s.startedAt)
+								? fmt.duration(s.durationMs ?? s.endedAt - s.startedAt)
 								: t.history.unfinished}{" "}
 							· {format(t.workout.setsDone, { n: s.sets })} ·{" "}
 							{fmt.int(s.volumeKg)} kg
-							{s.prs > 0 && (
+							{s.prs > 0 && !health && (
 								<span className="ml-2 inline-flex items-center gap-1 font-semibold text-primary-ink">
 									<Trophy className="size-3.5" aria-hidden />
 									{format(t.history.prs, { n: s.prs })}

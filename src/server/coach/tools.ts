@@ -126,7 +126,7 @@ export const fn = (
 function overview({ data }: ToolCtx) {
 	const p = data.programme;
 	const week = p?.weeks.find((w) => w.week === p.currentWeek);
-	// This calendar week's lifting days and workouts, not the programme week's sessions (the
+	// This calendar week's lifting days and the plan's workouts, not the programme week's sessions (the
 	// two drift apart as soon as a session shifts).
 	const cal = p
 		? calendarWeek(p, weekOf(localDay(data.now, userTz())), data.now)
@@ -145,6 +145,7 @@ function overview({ data }: ToolCtx) {
 							: week.phase
 						: "finished",
 					sessionsDoneThisWeek: cal?.done ?? 0,
+					otherWorkoutsThisWeek: cal?.other ?? 0,
 					liftingDaysSoFarThisWeek: cal?.planned ?? 0,
 					planShiftedDays: p.shiftDays,
 				}

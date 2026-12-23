@@ -20,16 +20,26 @@ export function isoOf(day: number): string {
 	return new Date(day * DAY_MS).toISOString().slice(0, 10);
 }
 
-/** The local day number of a timestamp in a time zone (falls back to UTC). */
-export function localDay(ms: number, tz = "UTC"): number {
-	try {
-		const parts = new Intl.DateTimeFormat("en-CA", {
+// Making a formatter is far slower than using one, and the statistics read years of workouts.
+const formatters = new Map<string, Intl.DateTimeFormat>();
+function dayFormat(tz: string): Intl.DateTimeFormat {
+	let f = formatters.get(tz);
+	if (!f) {
+		f = new Intl.DateTimeFormat("en-CA", {
 			timeZone: tz,
 			year: "numeric",
 			month: "2-digit",
 			day: "2-digit",
-		}).format(new Date(ms));
-		return dayOf(parts);
+		});
+		formatters.set(tz, f);
+	}
+	return f;
+}
+
+/** The local day number of a timestamp in a time zone (falls back to UTC). */
+export function localDay(ms: number, tz = "UTC"): number {
+	try {
+		return dayOf(dayFormat(tz).format(new Date(ms)));
 	} catch {
 		return Math.floor(ms / DAY_MS);
 	}

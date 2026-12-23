@@ -1,4 +1,14 @@
-import { and, asc, desc, eq, inArray, isNull, or, type SQL } from "drizzle-orm";
+import {
+	and,
+	asc,
+	desc,
+	eq,
+	inArray,
+	isNotNull,
+	isNull,
+	or,
+	type SQL,
+} from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db/index.ts";
 import {
@@ -11,15 +21,30 @@ import {
 	userExercisePrefs,
 	userProfiles,
 } from "#/db/schema/index.ts";
+import { rirOf } from "#/engine/e1rm.ts";
 import { MUSCLES } from "#/engine/muscles.ts";
-import { kgLoadType, type LoadType } from "#/engine/settings.ts";
+import { REP_PR_MAX } from "#/engine/records.ts";
+import { localDay } from "#/engine/run/days.ts";
+import {
+	addedKg,
+	isBodyweightLoad,
+	kgLoadType,
+	type LoadType,
+} from "#/engine/settings.ts";
 import { isTimed, isTimedSet } from "#/engine/timed.ts";
 import { currentLocale } from "#/i18n/locale.ts";
-import type { ExerciseDetail, ExerciseSummary } from "#/lib/api-types.ts";
+import type {
+	ExerciseDetail,
+	ExercisePoint,
+	ExerciseSummary,
+} from "#/lib/api-types.ts";
 import { exerciseImages } from "#/lib/exercise-images.ts";
 import type { SetType } from "#/lib/sync-ops.ts";
 import { mine, mineAnd, uid } from "./context.ts";
 import { HttpError } from "./http.ts";
+import { programmeHistory } from "./programme.ts";
+import { setCounts } from "./records.ts";
+import { userTz } from "./run/runs.ts";
 
 /** What the current user can see: the shared library and their own custom exercises. */
 export function visibleExercise(): SQL {
@@ -213,19 +238,30 @@ export function setArchived(id: string, archived: boolean): void {
 		.run();
 }
 
-export function exerciseDetail(id: string): ExerciseDetail {
+/** Workouts sent with the exercise; older ones come a page at a time. */
+export const EXERCISE_SESSIONS = 10;
+
+function visible(id: string) {
 	const e = db
 		.select()
 		.from(exercises)
 		.where(and(eq(exercises.id, id), visibleExercise()))
 		.get();
 	if (!e) throw new HttpError(404, "not found");
-	const summary = listExercises([id])[0];
+	return e;
+}
+
+type ExerciseSession = ExerciseDetail["sessions"][number];
+
+/** Every finished workout with the exercise, newest first, and its chart points, oldest first. */
+function exerciseHistory(summary: ExerciseSummary) {
 	const rows = db
 		.select({
 			sessionId: sessions.id,
 			startedAt: sessions.startedAt,
+			routineId: sessions.routineId,
 			title: sessions.title,
+			tz: sessions.tz,
 			setType: setLogs.setType,
 			weightKg: setLogs.weightKg,
 			reps: setLogs.reps,
@@ -242,26 +278,24 @@ export function exerciseDetail(id: string): ExerciseDetail {
 			eq(sessionExercises.id, setLogs.sessionExerciseId),
 		)
 		.innerJoin(sessions, eq(sessions.id, setLogs.sessionId))
-		.where(
-			mineAnd(
-				setLogs,
-				mine(sessions),
-				eq(setLogs.exerciseId, id),
-				isNull(setLogs.deletedAt),
-				isNull(sessionExercises.deletedAt),
-				isNull(sessions.deletedAt),
-			),
-		)
+		.where(setCounts(summary.id, true))
 		.orderBy(
 			desc(sessions.startedAt),
 			asc(sessionExercises.position),
 			asc(setLogs.position),
 		)
-		.all()
-		.filter((r) => r.completedAt != null);
-	const bySession = new Map<string, ExerciseDetail["sessions"][number]>();
+		.all();
+	const tz = userTz();
+	const plan = programmeHistory(tz);
+	const bodyweight = isBodyweightLoad(summary);
+	const list = new Map<string, ExerciseSession>();
+	const points = new Map<string, ExercisePoint>();
+	const reps = new Map<
+		number,
+		NonNullable<ExerciseDetail["repBests"]>[number]
+	>();
 	for (const r of rows) {
-		let s = bySession.get(r.sessionId);
+		let s = list.get(r.sessionId);
 		if (!s) {
 			s = {
 				sessionId: r.sessionId,
@@ -273,7 +307,7 @@ export function exerciseDetail(id: string): ExerciseDetail {
 				bestSeconds: null,
 				sets: [],
 			};
-			bySession.set(r.sessionId, s);
+			list.set(r.sessionId, s);
 		}
 		// Holds and carries: seconds only, no effort, kg, e1RM or volume.
 		const timed = isTimedSet(r, summary);
@@ -286,29 +320,124 @@ export function exerciseDetail(id: string): ExerciseDetail {
 			e1rmKg: timed ? null : r.e1rmKg,
 			seconds: r.seconds,
 		});
-		if (r.setType !== "warmup" && timed) {
-			if (r.seconds != null && r.seconds > 0)
-				s.bestSeconds = Math.max(s.bestSeconds ?? 0, r.seconds);
-		} else if (r.setType !== "warmup") {
-			if (r.e1rmKg != null) s.bestE1rm = Math.max(s.bestE1rm ?? 0, r.e1rmKg);
-			if (r.weightKg != null) s.topKg = Math.max(s.topKg ?? 0, r.weightKg);
-			s.volumeKg += (r.weightKg ?? 0) * (r.reps ?? 0);
+		if (r.setType === "warmup") continue;
+		let p = points.get(r.sessionId);
+		if (!p) {
+			const phase = plan.planOf(r)?.phase;
+			p = {
+				sessionId: r.sessionId,
+				at: r.startedAt,
+				day: localDay(r.startedAt, r.tz || tz),
+				sets: 0,
+				e1rm: null,
+				rated: false,
+				topKg: null,
+				topReps: null,
+				volumeKg: 0,
+				reps: [],
+				seconds: null,
+				light: phase != null && phase !== "build",
+			};
+			points.set(r.sessionId, p);
 		}
+		p.sets++;
+		if (timed) {
+			if (r.seconds != null && r.seconds > 0)
+				p.seconds = Math.max(p.seconds ?? 0, r.seconds);
+			continue;
+		}
+		if (r.e1rmKg != null) {
+			p.e1rm = Math.max(p.e1rm ?? 0, r.e1rmKg);
+			p.rated ||= rirOf(r) != null;
+		}
+		const kg = bodyweight ? (addedKg(r.weightKg) ?? 0) : r.weightKg;
+		if (kg != null) {
+			if (p.topKg == null || kg > p.topKg) p.topReps = null;
+			p.topKg = Math.max(p.topKg ?? 0, kg);
+			if (kg === p.topKg && r.reps != null)
+				p.topReps = Math.max(p.topReps ?? 0, r.reps);
+		}
+		if (r.reps != null && r.reps >= 1) {
+			const same = p.reps.find((x) => x.kg === (kg ?? 0));
+			if (same) same.reps = Math.max(same.reps, r.reps);
+			else p.reps.push({ kg: kg ?? 0, reps: r.reps });
+		}
+		p.volumeKg += (r.weightKg ?? 0) * (r.reps ?? 0);
+		// Rows run newest first: >= leaves the first time a weight was reached.
+		if (
+			r.reps != null &&
+			r.reps >= 1 &&
+			r.reps <= REP_PR_MAX &&
+			r.weightKg != null &&
+			r.weightKg > 0 &&
+			r.weightKg >= (reps.get(r.reps)?.weightKg ?? 0)
+		)
+			reps.set(r.reps, {
+				reps: r.reps,
+				weightKg: r.weightKg,
+				at: r.startedAt,
+				sessionId: r.sessionId,
+			});
 	}
+	for (const [id, s] of list) {
+		const p = points.get(id);
+		if (!p) continue;
+		s.bestE1rm = p.e1rm;
+		s.topKg = p.topKg;
+		s.volumeKg = p.volumeKg;
+		s.bestSeconds = p.seconds;
+	}
+	return {
+		sessions: [...list.values()],
+		points: [...points.values()].reverse(),
+		repBests: [...reps.values()].sort((a, b) => a.reps - b.reps),
+	};
+}
+
+/** Older workouts with the exercise, a page at a time (`before` = the last one's start). */
+export function exerciseSessionsBefore(
+	id: string,
+	before: number,
+): { sessions: ExerciseSession[]; more: boolean } {
+	visible(id);
+	const older = exerciseHistory(listExercises([id])[0]).sessions.filter(
+		(s) => s.startedAt < before,
+	);
+	return {
+		sessions: older.slice(0, EXERCISE_SESSIONS),
+		more: older.length > EXERCISE_SESSIONS,
+	};
+}
+
+export function exerciseDetail(id: string): ExerciseDetail {
+	const e = visible(id);
+	const summary = listExercises([id])[0];
+	const history = exerciseHistory(summary);
 	const records = db
-		.select()
+		.select({
+			kind: personalRecords.kind,
+			reps: personalRecords.reps,
+			value: personalRecords.value,
+			weightKg: personalRecords.weightKg,
+			achievedAt: personalRecords.achievedAt,
+			sessionId: personalRecords.sessionId,
+		})
 		.from(personalRecords)
-		.where(mineAnd(personalRecords, eq(personalRecords.exerciseId, id)))
-		.orderBy(asc(personalRecords.achievedAt))
-		.all()
-		.map((r) => ({
-			kind: r.kind,
-			reps: r.reps,
-			value: r.value,
-			weightKg: r.weightKg,
-			achievedAt: r.achievedAt,
-			sessionId: r.sessionId,
-		}));
+		.innerJoin(sessions, eq(sessions.id, personalRecords.sessionId))
+		.where(
+			mineAnd(
+				personalRecords,
+				mine(sessions),
+				eq(personalRecords.exerciseId, id),
+				isNotNull(sessions.endedAt),
+			),
+		)
+		.orderBy(desc(personalRecords.value), asc(personalRecords.achievedAt))
+		.all();
+	// Years of training set hundreds; the page shows the best of three kinds.
+	const best = (["e1rm", "weight", "volume"] as const).flatMap(
+		(kind) => records.find((r) => r.kind === kind) ?? [],
+	);
 	return {
 		exercise: {
 			...summary,
@@ -320,7 +449,10 @@ export function exerciseDetail(id: string): ExerciseDetail {
 			level: e.level,
 			source: e.source,
 		},
-		sessions: [...bySession.values()],
-		records,
+		sessions: history.sessions.slice(0, EXERCISE_SESSIONS),
+		more: history.sessions.length > EXERCISE_SESSIONS,
+		points: history.points,
+		repBests: history.repBests,
+		records: best,
 	};
 }

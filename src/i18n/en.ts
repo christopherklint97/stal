@@ -3,12 +3,14 @@ import { account } from "./en-account.ts";
 import { adapt } from "./en-adapt.ts";
 import { health } from "./en-health.ts";
 import { run } from "./en-run.ts";
+import { stats } from "./en-stats.ts";
 
 export const en = {
 	run,
 	account,
 	adapt,
 	health,
+	stats,
 	common: {
 		errorTitle: "Something went wrong",
 		backToToday: "Back to Today",
@@ -461,20 +463,12 @@ export const en = {
 		isolation: "Isolation",
 		primaryMuscles: "Main muscles (up to 4)",
 		offline: "Exercise history comes from the server.",
-		e1rmTitle: "Estimated 1RM",
-		e1rmHelp:
-			"Best set each session (Epley, adjusted for RPE/RIR). Warm-ups don't count.",
 		e1rmShort: "e1RM {kg} kg",
-		holdTitle: "Longest hold",
-		holdHelp:
-			"Your longest hold or carry each session, in seconds. Timed sets have no kg, e1RM or records.",
 		holdShort: "best {time}",
 		holdBest: "Best hold",
 		noDataTitle: "No data yet",
 		noDataBody: "Log a working set to start the chart.",
 		records: "Records",
-		repRecords: "Best weight by reps",
-		sessions: "Sessions",
 		instructions: "How to",
 		howToOpen: "How to do {name}",
 		works: "Works",
