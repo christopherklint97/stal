@@ -5,12 +5,14 @@ import { account } from "./sv-account.ts";
 import { adapt } from "./sv-adapt.ts";
 import { health } from "./sv-health.ts";
 import { run } from "./sv-run.ts";
+import { stats } from "./sv-stats.ts";
 
 export const sv: Messages = {
 	run,
 	account,
 	adapt,
 	health,
+	stats,
 	common: {
 		errorTitle: "Något gick fel",
 		backToToday: "Tillbaka till I dag",
@@ -463,20 +465,12 @@ export const sv: Messages = {
 		isolation: "Isolering",
 		primaryMuscles: "Huvudmuskler (upp till 4)",
 		offline: "Övningshistoriken kommer från servern.",
-		e1rmTitle: "Uppskattad 1RM",
-		e1rmHelp:
-			"Bästa setet varje pass (Epley, justerat för RPE/RIR). Uppvärmning räknas inte.",
 		e1rmShort: "e1RM {kg} kg",
-		holdTitle: "Längsta hållning",
-		holdHelp:
-			"Din längsta hållning eller bärning varje pass, i sekunder. Tidsset har inga kg, e1RM eller rekord.",
 		holdShort: "bäst {time}",
 		holdBest: "Bästa hållning",
 		noDataTitle: "Ingen data än",
 		noDataBody: "Logga ett arbetsset så börjar grafen.",
 		records: "Rekord",
-		repRecords: "Tyngsta vikt per antal reps",
-		sessions: "Pass",
 		instructions: "Så gör du",
 		howToOpen: "Så gör du {name}",
 		works: "Tränar",

@@ -11,7 +11,24 @@ import {
 import { type PrSet, replay } from "#/engine/records.ts";
 import { mine, mineAnd, uid } from "./context.ts";
 
-/** The current user's completed sets that count: their entry and session aren't deleted. */
+/**
+ * Which sets count: the current user's completed ones, their entry and session not deleted. For
+ * a query on set_log joined with its entry and session. `finished` leaves out the workout in
+ * progress, for history and statistics.
+ */
+export const setCounts = (exerciseId?: string, finished = false) =>
+	mineAnd(
+		setLogs,
+		mine(sessions),
+		exerciseId ? eq(setLogs.exerciseId, exerciseId) : undefined,
+		isNotNull(setLogs.completedAt),
+		isNull(setLogs.deletedAt),
+		isNull(sessionExercises.deletedAt),
+		isNull(sessions.deletedAt),
+		finished ? isNotNull(sessions.endedAt) : undefined,
+	);
+
+/** The sets that count, with what records and prescriptions need. */
 export function countedSets(exerciseId?: string) {
 	return db
 		.select({
@@ -37,17 +54,7 @@ export function countedSets(exerciseId?: string) {
 			eq(sessionExercises.id, setLogs.sessionExerciseId),
 		)
 		.innerJoin(sessions, eq(sessions.id, setLogs.sessionId))
-		.where(
-			mineAnd(
-				setLogs,
-				mine(sessions),
-				exerciseId ? eq(setLogs.exerciseId, exerciseId) : undefined,
-				isNotNull(setLogs.completedAt),
-				isNull(setLogs.deletedAt),
-				isNull(sessionExercises.deletedAt),
-				isNull(sessions.deletedAt),
-			),
-		)
+		.where(setCounts(exerciseId))
 		.all();
 }
 

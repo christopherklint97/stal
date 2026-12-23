@@ -316,6 +316,15 @@ export function engineState(input: {
 	};
 }
 
+/** Reps in reserve for the volume count: any effort stored on a hold or carry is ignored. */
+export const volumeRir = (s: {
+	rir: number | null;
+	rpe: number | null;
+	seconds: number | null;
+	targetSeconds: number | null;
+}): number | null =>
+	isTimedSet(s) ? null : (s.rir ?? (s.rpe != null ? 10 - s.rpe : null));
+
 export type VolumeRow = {
 	group: Group;
 	done: number;
@@ -342,6 +351,10 @@ export function weeklyVolume(
 			targetSeconds: setLogs.targetSeconds,
 		})
 		.from(setLogs)
+		.innerJoin(
+			sessionExercises,
+			eq(sessionExercises.id, setLogs.sessionExerciseId),
+		)
 		.innerJoin(sessions, eq(sessions.id, setLogs.sessionId))
 		.where(
 			mineAnd(
@@ -349,6 +362,7 @@ export function weeklyVolume(
 				mine(sessions),
 				isNotNull(setLogs.completedAt),
 				isNull(setLogs.deletedAt),
+				isNull(sessionExercises.deletedAt),
 				isNull(sessions.deletedAt),
 				gte(sessions.startedAt, from),
 				lt(sessions.startedAt, to),
@@ -359,10 +373,7 @@ export function weeklyVolume(
 		.map((s) => ({
 			exerciseId: s.exerciseId,
 			setType: s.setType,
-			// A hold or carry counts as a set; any effort stored on it is ignored.
-			rir: isTimedSet(s)
-				? null
-				: (s.rir ?? (s.rpe != null ? 10 - s.rpe : null)),
+			rir: volumeRir(s),
 		}));
 	const inRange = sets;
 	const groups = hardSetsByGroup(inRange, muscleMap(infos));

@@ -564,6 +564,8 @@ const QUERY: Record<string, string> = {
 	"/api/volume": `?from=${now - 14 * DAY}&to=${now + DAY}`,
 	"/api/sessions": `?before=${now + DAY}`,
 	"/api/runs": `?before=${now + DAY}`,
+	"/api/stats": "?period=all",
+	"/api/exercises/:id/sessions": `?before=${now + DAY}`,
 	"/api/drafts": "?status=pending,applied,rejected,blocked,expired",
 };
 

@@ -41,6 +41,10 @@ export type MuscleMap = (
 	exerciseId: string,
 ) => { primary: readonly string[]; secondary: readonly string[] } | undefined;
 
+/** Counts towards weekly volume: not a warm-up, and close enough to failure (or not rated). */
+export const isHardSet = (s: Pick<CountedSet, "setType" | "rir">): boolean =>
+	s.setType !== "warmup" && (s.rir == null || s.rir <= HARD_SET_MAX_RIR);
+
 /** Hard sets per group from logged sets (fractional counting). */
 export function hardSetsByGroup(
 	sets: readonly CountedSet[],
@@ -48,8 +52,7 @@ export function hardSetsByGroup(
 ): Partial<Record<Group, number>> {
 	const out: Partial<Record<Group, number>> = {};
 	for (const s of sets) {
-		if (s.setType === "warmup") continue;
-		if (s.rir != null && s.rir > HARD_SET_MAX_RIR) continue;
+		if (!isHardSet(s)) continue;
 		const m = muscles(s.exerciseId);
 		if (!m) continue;
 		for (const [g, w] of groupWeights(m.primary, m.secondary))
@@ -58,7 +61,7 @@ export function hardSetsByGroup(
 	return out;
 }
 
-/** Planned weekly sets per group from routine exercises (same counting). */
+/** Sets per group from counts per exercise, planned or done (same counting). */
 export function plannedSetsByGroup(
 	items: readonly { exerciseId: string; sets: number }[],
 	muscles: MuscleMap,
@@ -161,6 +164,9 @@ export function adjustTarget(
 		because: to === current ? "hold" : "bounds",
 	};
 }
+
+/** Under target from this share of it down (weekly review and statistics). */
+export const UNDER_TARGET = 0.7;
 
 export type HeatLevel = "none" | "low" | "building" | "target" | "high";
 

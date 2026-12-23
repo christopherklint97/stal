@@ -460,7 +460,8 @@ describe("two users", () => {
 
 	test("PRs are per user", async () => {
 		clock += 86_400_000;
-		const s = session("bob-s1");
+		// Finished: the exercise page leaves out a workout in progress.
+		const s = session("bob-s1", { endedAt: clock + 3_600_000 });
 		const e = entry("bob-e1", "bob-s1", BENCH);
 		const { data } = await syncAs(bob, [
 			op("session", s),

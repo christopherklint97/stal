@@ -52,7 +52,7 @@ import type {
 	WeekProgress,
 } from "#/lib/api-types.ts";
 import { extraOf } from "#/lib/extra.ts";
-import { mineAnd, owned, uid } from "./context.ts";
+import { mine, mineAnd, owned, uid } from "./context.ts";
 import { HttpError } from "./http.ts";
 import { loadRoutines } from "./routines.ts";
 import { userTz } from "./run/runs.ts";
@@ -536,6 +536,113 @@ export function calendarWeek(
 			: n;
 	}
 	return { ...count, setsDone, setsPlanned };
+}
+
+/** What the plan said about past weeks, over every programme he has had. */
+export type ProgrammeHistory = {
+	/** The programme week a session was started from; null for a workout of his own. */
+	planOf: (s: {
+		routineId: string | null;
+		startedAt: number;
+	}) => PlannedWeekInfo | null;
+	/**
+	 * Lifting days planned in a calendar week up to day `to`, over the programmes running then;
+	 * null when none was. The same count as `calendarWeek`. `done` is the programme week most of
+	 * its workouts came from: it keeps the days a week it was planned with, whatever he has
+	 * changed that to since.
+	 */
+	plannedIn: (
+		week: number,
+		to: number,
+		done?: PlannedWeekInfo | null,
+	) => number | null;
+};
+
+export type PlannedWeekInfo = {
+	programmeId: string;
+	week: number;
+	phase: ProgrammeWeekMeta["phase"];
+	targets: Targets | null;
+	/** Workouts planned in that programme week. */
+	sessions: number;
+};
+
+export function programmeHistory(tz = userTz()): ProgrammeHistory {
+	const rows = db.select().from(programmes).where(mine(programmes)).all();
+	const plans = rows.map((p) => {
+		const config = p.config as Config;
+		return {
+			row: p,
+			phases: new Map(config.weeks.map((w) => [w.week, w.phase])),
+			targets: new Map(
+				programmeSpecs(config).map((w) => [w.week, w.targets as Targets]),
+			),
+			deloads: new Map(
+				(config.reactiveDeloads ?? []).map((d) => [d.week, d.at]),
+			),
+			start: dayOf(p.startDate),
+			// Archiving is an archived programme's last change: its days end there.
+			end: p.status === "active" ? Infinity : localDay(p.updatedAt, tz),
+		};
+	});
+	const byId = new Map(plans.map((p) => [p.row.id, p]));
+	const planned = db
+		.select({
+			id: routines.id,
+			programmeId: routines.programmeId,
+			week: routines.week,
+			archivedAt: routines.archivedAt,
+		})
+		.from(routines)
+		.where(mineAnd(routines, isNotNull(routines.programmeId)))
+		.all();
+	const weekOfRoutine = new Map(planned.map((r) => [r.id, r]));
+	const sessionsIn = new Map<string, number>();
+	for (const r of planned)
+		if (r.archivedAt == null) {
+			const key = `${r.programmeId}:${r.week}`;
+			sessionsIn.set(key, (sessionsIn.get(key) ?? 0) + 1);
+		}
+	return {
+		planOf: (s) => {
+			const r = s.routineId ? weekOfRoutine.get(s.routineId) : undefined;
+			const p = r?.programmeId ? byId.get(r.programmeId) : undefined;
+			if (!p || r?.week == null) return null;
+			const phase = p.phases.get(r.week);
+			if (!phase) return null;
+			const deloadAt = p.deloads.get(r.week);
+			return {
+				programmeId: p.row.id,
+				week: r.week,
+				phase: deloadAt != null && s.startedAt >= deloadAt ? "deload" : phase,
+				targets: p.targets.get(r.week) ?? null,
+				sessions: sessionsIn.get(`${p.row.id}:${r.week}`) ?? 0,
+			};
+		},
+		plannedIn: (week, to, done) => {
+			let planned: number | null = null;
+			for (const p of plans) {
+				// The day it was archived belongs to the programme that took over.
+				const last = Math.min(to, week + 6, p.end - 1);
+				if (p.start > last || p.end <= week) continue;
+				const standing = standingWeekdays(p.row).weekdays;
+				const then = done?.programmeId === p.row.id ? done.sessions : 0;
+				const { planned: n } = weekCount({
+					week,
+					today: last,
+					startDay: p.start,
+					weekdays:
+						weekOverride(p.row, week) ??
+						(then > 0 && then !== standing.length
+							? fitWeekdays(standing, then)
+							: standing),
+					doneDays: [],
+				});
+				planned = (planned ?? 0) + n;
+			}
+			return planned;
+		},
+	};
 }
 
 /** Monday-based nominal date offset of a planned session, in days from the start. */

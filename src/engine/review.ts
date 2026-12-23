@@ -7,6 +7,7 @@ import type { Group, Phase } from "./comeback.ts";
 import { type DeloadCheck, SIGNAL_TEXT } from "./fatigue.ts";
 import { type Region, regionCoversGroup } from "./red-flags.ts";
 import { groupName, num, regionName, tr } from "./text.ts";
+import { UNDER_TARGET } from "./volume.ts";
 
 export type ReviewLift = {
 	exerciseId: string;
@@ -133,7 +134,7 @@ export function reviewFacts(
 	}
 
 	const under = input.volume.filter(
-		(v) => v.target > 0 && v.done < v.target * 0.7,
+		(v) => v.target > 0 && v.done < v.target * UNDER_TARGET,
 	);
 	if (under.length)
 		stalled.push(

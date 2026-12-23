@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Pencil, Trophy, WifiOff } from "lucide-react";
 import { useRef, useState } from "react";
 import { NextTimeCard } from "#/components/adapt.tsx";
+import { CompareCard } from "#/components/compare.tsx";
 import { Button, Card, EmptyState, PageHeader } from "#/components/ui.tsx";
 import { NumInput } from "#/components/workout/num-input.tsx";
 import { QuickEffort } from "#/components/workout/quick-effort.tsx";
@@ -81,7 +82,9 @@ function SessionPage() {
 			</EmptyState>
 		);
 	if (!data) return null;
-	const { session, prs, decision } = data;
+	const { session, decision, previous } = data;
+	// No record chasing on the Health & energy goal.
+	const prs = effortUser.healthGoal ? [] : data.prs;
 	const names = new Map(data.entries.map((e) => [e.id, e.name]));
 	const shown = draft ?? asSession(data);
 	const entries = [...shown.entries]
@@ -143,7 +146,10 @@ function SessionPage() {
 		}
 	const done = entries
 		.flatMap((e) => e.sets)
-		.filter((s) => s.setType !== "warmup" && s.deletedAt == null);
+		.filter(
+			(s) =>
+				s.setType !== "warmup" && s.deletedAt == null && s.completedAt != null,
+		);
 	// Holds and carries have no kg: they count as sets, not towards the volume.
 	const volume = tonnageOf(done, (s) => exercises.get(s.exerciseId));
 
@@ -185,6 +191,13 @@ function SessionPage() {
 						<Trophy className="size-4" aria-hidden />
 						{format(t.history.prs, { n: prs.length })}
 					</p>
+				)}
+				{previous && !editing && (
+					<CompareCard
+						entries={entries}
+						previous={previous}
+						exercises={exercises}
+					/>
 				)}
 				{decision && decision.exercises.length > 0 && !editing && (
 					<NextTimeCard decision={decision} />
@@ -275,11 +288,12 @@ function SessionPage() {
 													{t.setTypeShort[s.setType] || i + 1}
 												</span>
 												<span className="font-medium">{view.value}</span>
-												{view.effort.map((x) => (
-													<span key={x} className="text-muted-foreground">
-														{x}
-													</span>
-												))}
+												{effortUi(e).scale &&
+													view.effort.map((x) => (
+														<span key={x} className="text-muted-foreground">
+															{x}
+														</span>
+													))}
 												{pr && (
 													<span className="ml-auto inline-flex items-center gap-1 font-semibold text-primary-ink text-xs">
 														<Trophy className="size-3.5" aria-hidden />

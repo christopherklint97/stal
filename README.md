@@ -15,6 +15,10 @@ behind a Cloudflare tunnel, and speaks English and Swedish.
 - **Warm-ups and plates:** a warm-up ramp for the first working weight and the plates per side.
 - **Records:** estimated 1RM (Epley, adjusted for RPE/RIR), PR alerts during the session,
   per-exercise history and charts.
+- **Statistics (History → Statistics):** consistency, strength trends, hard sets per muscle
+  against that week's target, load per week and records, over 4 weeks, 3 months, a year or
+  everything. Only finished workouts count and warm-ups never do; planned light weeks are marked
+  and left out of strength changes. With the health goal it shows what you have done, nothing else.
 - **Comeback programme:** a deterministic generator for 3–6 days a week with a 2–3 week ramp-in
   at about half volume, conservative loads from recent lifts (or a calibration session), then
   volume rising towards 10–12 sets per muscle per week.
@@ -125,6 +129,7 @@ GARMIN_API_KEY=shots-fake-key GARMIN_API_BASE_URL=http://127.0.0.1:3298 \
   SHOTS_SCRIPT=scripts/shots-run.ts COACH_FIXTURES=1 ./scripts/shots.sh <out-dir>  # running
 SHOTS_SCRIPT=scripts/shots-health.ts COACH_FIXTURES=1 ./scripts/shots.sh <out-dir>  # Health & energy, EN + SV
 SHOTS_SCRIPT=scripts/shots-adapt.ts COACH_FIXTURES=1 ./scripts/shots.sh <out-dir>  # how the plan adapts, EN + SV
+SHOTS_SCRIPT=scripts/shots-stats.ts ./scripts/shots.sh <out-dir>  # statistics: new, a year in, health goal
 ```
 
 The running screenshots use synthetic FIT files and a local fake of the Garmin API on port 3298;

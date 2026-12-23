@@ -21,6 +21,7 @@ import { Route as ExercisesIndexRouteImport } from './routes/exercises.index'
 import { Route as ExercisesIdRouteImport } from './routes/exercises.$id'
 import { Route as HistoryIndexRouteImport } from './routes/history.index'
 import { Route as HistoryIdRouteImport } from './routes/history.$id'
+import { Route as HistoryStatsRouteImport } from './routes/history.stats'
 import { Route as ProgrammeIndexRouteImport } from './routes/programme.index'
 import { Route as ProgrammeNewRouteImport } from './routes/programme.new'
 import { Route as RoutinesIndexRouteImport } from './routes/routines.index'
@@ -91,6 +92,11 @@ const HistoryIdRoute = HistoryIdRouteImport.update({
   path: '/history/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const HistoryStatsRoute = HistoryStatsRouteImport.update({
+  id: '/history/stats',
+  path: '/history/stats',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProgrammeIndexRoute = ProgrammeIndexRouteImport.update({
   id: '/programme/',
   path: '/programme/',
@@ -147,6 +153,7 @@ export interface FileRoutesByFullPath {
   '/coach/review': typeof CoachReviewRoute
   '/exercises/$id': typeof ExercisesIdRoute
   '/history/$id': typeof HistoryIdRoute
+  '/history/stats': typeof HistoryStatsRoute
   '/programme/new': typeof ProgrammeNewRoute
   '/routines/$id': typeof RoutinesIdRoute
   '/run/$id': typeof RunIdRoute
@@ -170,6 +177,7 @@ export interface FileRoutesByTo {
   '/coach/review': typeof CoachReviewRoute
   '/exercises/$id': typeof ExercisesIdRoute
   '/history/$id': typeof HistoryIdRoute
+  '/history/stats': typeof HistoryStatsRoute
   '/programme/new': typeof ProgrammeNewRoute
   '/routines/$id': typeof RoutinesIdRoute
   '/run/$id': typeof RunIdRoute
@@ -194,6 +202,7 @@ export interface FileRoutesById {
   '/coach/review': typeof CoachReviewRoute
   '/exercises/$id': typeof ExercisesIdRoute
   '/history/$id': typeof HistoryIdRoute
+  '/history/stats': typeof HistoryStatsRoute
   '/programme/new': typeof ProgrammeNewRoute
   '/routines/$id': typeof RoutinesIdRoute
   '/run/$id': typeof RunIdRoute
@@ -219,6 +228,7 @@ export interface FileRouteTypes {
     | '/coach/review'
     | '/exercises/$id'
     | '/history/$id'
+    | '/history/stats'
     | '/programme/new'
     | '/routines/$id'
     | '/run/$id'
@@ -242,6 +252,7 @@ export interface FileRouteTypes {
     | '/coach/review'
     | '/exercises/$id'
     | '/history/$id'
+    | '/history/stats'
     | '/programme/new'
     | '/routines/$id'
     | '/run/$id'
@@ -265,6 +276,7 @@ export interface FileRouteTypes {
     | '/coach/review'
     | '/exercises/$id'
     | '/history/$id'
+    | '/history/stats'
     | '/programme/new'
     | '/routines/$id'
     | '/run/$id'
@@ -289,6 +301,7 @@ export interface RootRouteChildren {
   CoachReviewRoute: typeof CoachReviewRoute
   ExercisesIdRoute: typeof ExercisesIdRoute
   HistoryIdRoute: typeof HistoryIdRoute
+  HistoryStatsRoute: typeof HistoryStatsRoute
   ProgrammeNewRoute: typeof ProgrammeNewRoute
   RoutinesIdRoute: typeof RoutinesIdRoute
   RunIdRoute: typeof RunIdRoute
@@ -389,6 +402,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof HistoryIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/history/stats': {
+      id: '/history/stats'
+      path: '/history/stats'
+      fullPath: '/history/stats'
+      preLoaderRoute: typeof HistoryStatsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/programme/': {
       id: '/programme/'
       path: '/programme'
@@ -465,6 +485,7 @@ const rootRouteChildren: RootRouteChildren = {
   CoachReviewRoute: CoachReviewRoute,
   ExercisesIdRoute: ExercisesIdRoute,
   HistoryIdRoute: HistoryIdRoute,
+  HistoryStatsRoute: HistoryStatsRoute,
   ProgrammeNewRoute: ProgrammeNewRoute,
   RoutinesIdRoute: RoutinesIdRoute,
   RunIdRoute: RunIdRoute,

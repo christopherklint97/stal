@@ -1,4 +1,14 @@
-import { asc, desc, eq, inArray, isNull, lt } from "drizzle-orm";
+import {
+	and,
+	asc,
+	desc,
+	eq,
+	inArray,
+	isNotNull,
+	isNull,
+	lt,
+	or,
+} from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import {
 	exercises,
@@ -14,6 +24,7 @@ import {
 	type PrSet,
 } from "#/engine/records.ts";
 import { addedKg, isBodyweightLoad } from "#/engine/settings.ts";
+import { topSet } from "#/engine/stats.ts";
 import { tr } from "#/engine/text.ts";
 import { heldOf, isTimed, isTimedEntry, tonnageOf } from "#/engine/timed.ts";
 import type {
@@ -25,7 +36,9 @@ import type {
 import type { EntryRow, SessionRow, SetRow, SetType } from "#/lib/sync-ops.ts";
 import { mineAnd, owned } from "./context.ts";
 import { loadTypesOf, localName } from "./exercises.ts";
+import { goalOf } from "./goal.ts";
 import { HttpError } from "./http.ts";
+import { programmeHistory } from "./programme.ts";
 import { countedSets } from "./records.ts";
 
 const fmtTop = (w: number | null, r: number | null, bodyweight = false) => {
@@ -127,9 +140,11 @@ function loadSession(id: string): ActiveSession {
 	return { session: session as SessionRow, entries, sets };
 }
 
-export function sessionDetail(id: string): Omit<SessionDetail, "decision"> {
-	const { session, entries, sets } = loadSession(id);
-	if (session.deletedAt) throw new HttpError(404, "not found");
+/** A workout's entries with their names and sets, as the workout page lists them. */
+function namedEntries({
+	entries,
+	sets,
+}: ReturnType<typeof loadSession>): SessionDetail["entries"] {
 	const names = new Map(
 		db
 			.select({
@@ -147,6 +162,60 @@ export function sessionDetail(id: string): Omit<SessionDetail, "decision"> {
 			.all()
 			.map((e) => [e.id, localName(e)]),
 	);
+	return entries.map((e) => ({
+		...e,
+		name: names.get(e.exerciseId) ?? e.exerciseId,
+		sets: sets.filter((s) => s.sessionExerciseId === e.id),
+	}));
+}
+
+/**
+ * The last finished workout of the same routine before this one: the routine itself, or the same
+ * session of another programme week (each week has its own routine, under the same name).
+ */
+function previousOf(session: SessionRow): SessionDetail["previous"] {
+	if (!session.routineId || !session.endedAt || goalOf().goal === "health")
+		return null;
+	const prev = db
+		.select({ id: sessions.id })
+		.from(sessions)
+		.where(
+			mineAnd(
+				sessions,
+				isNull(sessions.deletedAt),
+				isNotNull(sessions.endedAt),
+				lt(sessions.startedAt, session.startedAt),
+				or(
+					eq(sessions.routineId, session.routineId),
+					and(isNotNull(sessions.routineId), eq(sessions.title, session.title)),
+				),
+			),
+		)
+		.orderBy(desc(sessions.startedAt))
+		.limit(1)
+		.get();
+	if (!prev) return null;
+	const loaded = loadSession(prev.id);
+	const before = loaded.session;
+	const plan = programmeHistory();
+	return {
+		session: {
+			id: before.id,
+			startedAt: before.startedAt,
+			endedAt: before.endedAt as number,
+			title: before.title,
+		},
+		entries: namedEntries(loaded),
+		light: [session, before].some(
+			(s) => (plan.planOf(s)?.phase ?? "build") !== "build",
+		),
+	};
+}
+
+export function sessionDetail(id: string): Omit<SessionDetail, "decision"> {
+	const loaded = loadSession(id);
+	const { session } = loaded;
+	if (session.deletedAt) throw new HttpError(404, "not found");
 	const prs = db
 		.select({
 			setLogId: personalRecords.setLogId,
@@ -159,12 +228,9 @@ export function sessionDetail(id: string): Omit<SessionDetail, "decision"> {
 		.all();
 	return {
 		session,
-		entries: entries.map((e) => ({
-			...e,
-			name: names.get(e.exerciseId) ?? e.exerciseId,
-			sets: sets.filter((s) => s.sessionExerciseId === e.id),
-		})),
+		entries: namedEntries(loaded),
 		prs,
+		previous: previousOf(session),
 	};
 }
 
@@ -210,6 +276,7 @@ export function listHistory(
 		)
 		.orderBy(asc(sessionExercises.position))
 		.all();
+	const kept = new Set(entries.map((e) => e.id));
 	const sets = db
 		.select()
 		.from(setLogs)
@@ -221,7 +288,13 @@ export function listHistory(
 			),
 		)
 		.all()
-		.filter((s) => s.completedAt != null);
+		// Done, and not of an exercise removed from the workout: the statistics' rule.
+		.filter((s) => s.completedAt != null && kept.has(s.sessionExerciseId));
+	const timed = new Set(
+		entries.flatMap((e) =>
+			isTimed({ ...e, id: e.exerciseId }) ? e.exerciseId : [],
+		),
+	);
 	const loadTypes = loadTypesOf(entries.map((e) => e.exerciseId));
 	const prCounts = new Map<string, number>();
 	for (const p of db
@@ -243,7 +316,7 @@ export function listHistory(
 			endedAt: s.endedAt,
 			sets: work.length,
 			// Holds and carries count as sets but add no kg.
-			volumeKg: tonnageOf(work),
+			volumeKg: tonnageOf(work, (x) => ({ timed: timed.has(x.exerciseId) })),
 			prs: prCounts.get(s.id) ?? 0,
 			exercises: entries
 				.filter(
@@ -253,13 +326,7 @@ export function listHistory(
 				)
 				.map((e) => {
 					const mine = work.filter((x) => x.sessionExerciseId === e.id);
-					if (
-						isTimedEntry(
-							mine,
-							{ timed: isTimed({ ...e, id: e.exerciseId }) },
-							e,
-						)
-					) {
+					if (isTimedEntry(mine, { timed: timed.has(e.exerciseId) }, e)) {
 						const held = heldOf(mine);
 						return {
 							exerciseId: e.exerciseId,
@@ -272,19 +339,7 @@ export function listHistory(
 					const bodyweight = isBodyweightLoad({
 						loadType: loadTypes.get(e.exerciseId),
 					});
-					// Bodyweight alone has no e1RM: the most added weight, then the most reps.
-					const better = (
-						x: (typeof mine)[number],
-						best: (typeof mine)[number],
-					) =>
-						bodyweight
-							? (addedKg(x.weightKg) ?? 0) - (addedKg(best.weightKg) ?? 0) ||
-								(x.reps ?? 0) - (best.reps ?? 0)
-							: (x.e1rmKg ?? 0) - (best.e1rmKg ?? 0);
-					const top = mine.reduce<(typeof mine)[number] | null>(
-						(best, x) => (!best || better(x, best) > 0 ? x : best),
-						null,
-					);
+					const top = topSet(mine, { timed: false, bodyweight });
 					return {
 						exerciseId: e.exerciseId,
 						name: localName(e),
