@@ -43,7 +43,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
-    "@playwright/test": "1.64.1",
+    "@playwright/test": "1.66.1",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
@@ -62,7 +62,7 @@
     "workbox-strategies": "^7.4.1",
     "workbox-window": "^7.4.1"
   },
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "overrides": {
     "postcss-selector-parser": "^6.1.5"
   }
