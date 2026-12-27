@@ -221,6 +221,16 @@ export const sv: Messages = {
 		failure: "F",
 	},
 	workout: {
+		hold: {
+			start: "Starta tidtagningen för set {n}",
+			startOther: "Starta tidtagningen för andra sidan, set {n}",
+			stop: "Stoppa och spara set {n}",
+			cancel: "Stoppa utan att spara",
+			timer: "Tidtagning för set {n}",
+			ready: "Gör dig redo",
+			of: "av {time}",
+			otherSide: "Byt sida",
+		},
 		noneTitle: "Inget pass pågår",
 		noneBody: "Starta ett från I dag eller Rutiner.",
 		finish: "Avsluta",

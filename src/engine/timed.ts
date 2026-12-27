@@ -42,6 +42,17 @@ export function isTimed(e: {
 	return e.force === "static" && e.category !== "stretching";
 }
 
+/** Holds and carries done one side at a time: the seconds are per side. */
+const ONE_SIDED = new Set([
+	"Isometric_Neck_Exercise_-_Sides",
+	"Plate_Pinch",
+	"Side_Bridge",
+	"stal-knee-side-plank",
+	"stal-single-leg-stand",
+	"stal-suitcase-carry",
+]);
+export const isOneSided = (exerciseId: string) => ONE_SIDED.has(exerciseId);
+
 export const HOLD_S = { start: 20, rampTop: 30, top: 60 } as const;
 export const CARRY_S = { start: 30, rampTop: 40, top: 60 } as const;
 export const TIMED_STEP_S = 5;
@@ -165,4 +176,38 @@ export function tonnageOf<
 				: v + (s.weightKg ?? 0) * (s.reps ?? 0),
 		0,
 	);
+}
+
+// --- timing a set ------------------------------------------------------------------------------
+
+/** Time to get into position between the tap and the first second. */
+export const HOLD_LEAD_S = 5;
+
+/** A running hold at `now`: the seconds left to get ready, then the whole seconds held. */
+export function holdClock(
+	hold: { startsAt: number },
+	now: number,
+): { lead: number; held: number } {
+	const s = (now - hold.startsAt) / 1000;
+	return s < 0
+		? { lead: Math.ceil(-s), held: 0 }
+		: { lead: 0, held: Math.floor(s) };
+}
+
+/**
+ * What stopping the clock saves. One side at a time: the first stop leaves the set open for the
+ * other side, the second keeps the shorter of the two (`before`), as targets build on the
+ * shortest hold.
+ */
+export function holdResult(input: {
+	held: number;
+	/** Seconds of the first side; null when this is the first (or only) one. */
+	before: number | null;
+	oneSided: boolean;
+}): { seconds: number; done: boolean } {
+	const { held, before, oneSided } = input;
+	if (!oneSided) return { seconds: held, done: true };
+	return before == null
+		? { seconds: held, done: false }
+		: { seconds: Math.min(before, held), done: true };
 }

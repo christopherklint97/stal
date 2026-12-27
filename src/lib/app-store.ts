@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from "react";
 import type { ReadinessLevel } from "#/engine/readiness.ts";
 import type { PrHit } from "#/engine/records.ts";
+import { HOLD_LEAD_S } from "#/engine/timed.ts";
 import { applyLocale } from "#/i18n/index.ts";
 import type { Locale } from "#/i18n/locale.ts";
 import { ApiError, api, setApiUser } from "./api.ts";
@@ -22,6 +23,15 @@ export type RestTimer = {
 	label: string;
 	sessionId: string | null;
 };
+
+/** Holds and carries being timed: one clock at a time. */
+export type HoldTimer = {
+	/** The clock; it starts counting at `startsAt`, after a few seconds to get ready. */
+	running: { setId: string; startsAt: number } | null;
+	/** Sets with their first side timed and saved, waiting for the other one. */
+	otherSide: string[];
+};
+const NO_HOLD: HoldTimer = { running: null, otherSide: [] };
 
 export type SyncStatus = {
 	pending: number;
@@ -46,6 +56,7 @@ export type AppState = {
 	boot: Bootstrap | null;
 	active: ActiveSession | null;
 	timer: RestTimer | null;
+	hold: HoldTimer;
 	sync: SyncStatus;
 	prAlert: PrAlert | null;
 };
@@ -65,6 +76,7 @@ const K = {
 	boot: "bootstrap",
 	active: "active-session",
 	timer: "rest-timer",
+	hold: "hold-timer",
 } as const;
 
 let state: AppState = {
@@ -73,6 +85,7 @@ let state: AppState = {
 	boot: null,
 	active: null,
 	timer: null,
+	hold: NO_HOLD,
 	sync: { pending: 0, dead: 0, syncing: false, lastOkAt: null, error: null },
 	prAlert: null,
 };
@@ -193,6 +206,7 @@ async function resetDevice(): Promise<void> {
 		boot: null,
 		active: null,
 		timer: null,
+		hold: NO_HOLD,
 		prAlert: null,
 		sync: { ...state.sync, pending: 0, dead: 0, error: null },
 	});
@@ -262,16 +276,18 @@ export async function init() {
 	const user = (await kvGet<Me>(K.user)) ?? null;
 	if (user) adoptAccount(user);
 	await identify();
-	const [boot, active, timer] = await Promise.all([
+	const [boot, active, timer, hold] = await Promise.all([
 		kvGet<Bootstrap>(K.boot),
 		kvGet<ActiveSession | null>(K.active),
 		kvGet<RestTimer | null>(K.timer),
+		kvGet<HoldTimer | null>(K.hold),
 	]);
 	set({
 		ready: true,
 		boot: boot ?? null,
 		active: active ?? null,
 		timer: timer && timer.endsAt > Date.now() - 60_000 ? timer : null,
+		hold: hold ? pickUpHold(hold, active ?? null) : NO_HOLD,
 	});
 	await refreshCounts();
 	window.addEventListener("online", () => void flush());
@@ -414,6 +430,54 @@ export async function stopTimer(opts: { cancelPush: boolean }) {
 			body: {},
 			keepalive: true,
 		}).catch(() => {});
+}
+
+// --- hold timer ----------------------------------------------------------------------
+
+/** A clock that has run this long was forgotten: it stops without saving. */
+export const HOLD_MAX_MS = 10 * 60_000;
+
+/** The clock and waiting sides that still belong to an open set, when the app is reopened. */
+function pickUpHold(hold: HoldTimer, active: ActiveSession | null): HoldTimer {
+	const open = (id: string) =>
+		active?.sets.some((s) => s.id === id && s.completedAt == null) === true;
+	const { running } = hold;
+	return {
+		running:
+			running &&
+			open(running.setId) &&
+			running.startsAt > Date.now() - HOLD_MAX_MS
+				? running
+				: null,
+		otherSide: hold.otherSide.filter(open),
+	};
+}
+
+/** Time a hold or carry. The rest is over once the next set starts. */
+export async function startHold(setId: string) {
+	void stopTimer({ cancelPush: true });
+	await setHold({
+		...state.hold,
+		running: { setId, startsAt: Date.now() + HOLD_LEAD_S * 1000 },
+	});
+}
+
+/** Stop the clock without saving. A first side that was saved stays, and waits for the other. */
+export const cancelHold = () => setHold({ ...state.hold, running: null });
+
+/** The clock was stopped and its seconds saved; `done` is false after the first of two sides. */
+export const endHold = (setId: string, done: boolean) =>
+	setHold({
+		running: null,
+		otherSide: [
+			...state.hold.otherSide.filter((id) => id !== setId),
+			...(done ? [] : [setId]),
+		],
+	});
+
+async function setHold(hold: HoldTimer) {
+	set({ hold });
+	await kvSet(K.hold, hold);
 }
 
 // --- outbox maintenance --------------------------------------------------------------
