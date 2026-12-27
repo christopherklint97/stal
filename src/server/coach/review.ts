@@ -95,8 +95,8 @@ export function weekFacts(start: number, now = Date.now()): ReviewFacts {
 		})
 		.map(([id, s]) => {
 			const pts = e1rmPoints(s);
-			const t = liftTrend(pts, end, 6);
-			const before = liftTrend(pts, start, 6);
+			const t = liftTrend(pts, end);
+			const before = liftTrend(pts, start);
 			return {
 				exerciseId: id,
 				name: data.name(id),

@@ -108,7 +108,8 @@ export function reviewFacts(
 					sv: `${l.name}: e1RM upp ${kg(l.weekChange)} till ${kg(l.current)}.`,
 				}),
 			);
-		else if (l.weekChange != null && l.weekChange < -0.05)
+		// Only with the trend behind it: one very good day leaving the three weeks isn't a loss.
+		else if (l.weekChange != null && l.weekChange < -0.05 && l.slopePctWk < 0)
 			stalled.push(
 				tr({
 					en: `${l.name}: e1RM down ${kg(-l.weekChange)} to ${kg(l.current)}.`,

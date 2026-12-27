@@ -10,40 +10,27 @@ export type Point = { at: number; e1rm: number };
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
 
-/**
- * The level at each point: the best e1RM of the three weeks up to it, the same reading as
- * Statistics (stats.ts LEVEL_WEEKS). Programmes alternate heavy and light days, so a median of
- * the last sessions (02 §2.1) read the light day and hid the heavy ones: a lift that went up
- * looked flat. `points` in time order.
- */
-export function levelsOf(points: readonly Point[]): number[] {
-	return points.map((p, i) =>
-		points
-			.slice(0, i + 1)
-			.reduce(
-				(m, x) => (x.at > p.at - LEVEL_WEEKS * WEEK ? Math.max(m, x.e1rm) : m),
-				0,
-			),
-	);
-}
+const best = (points: readonly Point[]) =>
+	points.reduce((m, p) => Math.max(m, p.e1rm), 0);
 
-/** Ordinary least squares slope of y over x. */
-export function olsSlope(xs: readonly number[], ys: readonly number[]): number {
-	const n = xs.length;
-	if (n < 2) return 0;
-	const mx = xs.reduce((a, b) => a + b, 0) / n;
-	const my = ys.reduce((a, b) => a + b, 0) / n;
-	let num = 0;
-	let den = 0;
-	for (let i = 0; i < n; i++) {
-		num += (xs[i] - mx) * (ys[i] - my);
-		den += (xs[i] - mx) ** 2;
-	}
-	return den === 0 ? 0 : num / den;
+/** Points from `from` (exclusive) up to `to`. */
+const within = (points: readonly Point[], from: number, to: number) =>
+	points.filter((p) => p.at > from && p.at <= to);
+
+/**
+ * How much the best changed from one stretch to the next, in % of the earlier. Lower only counts
+ * when two earlier sessions were above the new best: one unusually good day isn't a level lost.
+ */
+function changePct(before: readonly Point[], after: readonly Point[]): number {
+	const was = best(before);
+	const is = best(after);
+	if (was === 0 || is === 0) return 0;
+	if (is < was && before.filter((p) => p.e1rm > is).length < 2) return 0;
+	return ((is - was) / was) * 100;
 }
 
 export type Trend = {
-	/** Slope of the levels in % of their mean per week. */
+	/** Best of the last three weeks against the three before, in % per week. */
 	slopePctWk: number;
 	/** Qualifying sessions in the window. */
 	n: number;
@@ -53,31 +40,52 @@ export type Trend = {
 	current: number | null;
 };
 
-/** 02 §8.4 lift_trend over the last `weeks` weeks. */
-export function liftTrend(
-	points: readonly Point[],
-	now: number,
-	weeks = 6,
-): Trend {
-	const past = points
-		.filter((p) => p.at <= now && p.e1rm > 0)
+/**
+ * 02 §8.4 lift_trend: the best e1RM of the last three weeks against the best of the three before.
+ * Programmes alternate heavy and light days, so a median of the last sessions (02 §2.1) read the
+ * light day and hid the heavy ones: a lift that went up looked flat. The best of three weeks
+ * holds both kinds (stats.ts LEVEL_WEEKS), and two stretches of the same length compare fairly.
+ */
+export function liftTrend(points: readonly Point[], now: number): Trend {
+	const span = LEVEL_WEEKS * WEEK;
+	const pts = within(points, now - 2 * span, now)
+		.filter((p) => p.e1rm > 0)
 		.sort((a, b) => a.at - b.at);
-	const pts = past.filter((p) => p.at > now - weeks * WEEK);
-	if (pts.length === 0)
-		return { slopePctWk: 0, n: 0, spanWeeks: 0, current: null };
-	// The first levels look back past the window's start.
-	const levels = levelsOf(past).slice(-pts.length);
-	const slopePerMs = olsSlope(
-		pts.map((p) => p.at),
-		levels,
-	);
-	const mean = levels.reduce((a, b) => a + b, 0) / levels.length;
+	const last = pts.at(-1);
+	if (!last) return { slopePctWk: 0, n: 0, spanWeeks: 0, current: null };
 	return {
-		slopePctWk: mean > 0 ? ((slopePerMs * WEEK) / mean) * 100 : 0,
+		slopePctWk:
+			changePct(
+				within(pts, now - 2 * span, now - span),
+				within(pts, now - span, now),
+			) / LEVEL_WEEKS,
 		n: pts.length,
-		spanWeeks: (pts[pts.length - 1].at - pts[0].at) / WEEK,
-		current: levels[levels.length - 1],
+		spanWeeks: (last.at - pts[0].at) / WEEK,
+		current: best(within(pts, last.at - span, last.at)),
 	};
+}
+
+/** Falling: more than this per week (02 §8.2 regressed). */
+export const FALL_SLOPE_PCT_WK = 0.5;
+/** Or this far under the three weeks before, in the last two weeks (design choice). */
+export const FALL_PCT = 2.5;
+const FALL_WEEKS = 2;
+
+/**
+ * The lift is losing strength. The best of three weeks hides a drop until the old best is out of
+ * it, so the last two weeks are also read on their own: a falling lift must not get more volume.
+ */
+export function isFalling(points: readonly Point[], now: number): boolean {
+	const t = liftTrend(points, now);
+	if (t.n < 4) return false;
+	if (t.slopePctWk < -FALL_SLOPE_PCT_WK) return true;
+	const from = now - FALL_WEEKS * WEEK;
+	const recent = within(points, from, now);
+	return (
+		recent.length >= 2 &&
+		changePct(within(points, from - LEVEL_WEEKS * WEEK, from), recent) <=
+			-FALL_PCT
+	);
 }
 
 /** 02 §2.2: flat = slope ≤ +0.25 %/week over ≥ 4 weeks (trained lifter thresholds). */
@@ -113,7 +121,7 @@ export function plateauCheck(input: {
 	/** Done ÷ planned working sets in the window (null = unknown, treated as fine). */
 	adherence: number | null;
 }): PlateauCheck {
-	const trend = liftTrend(input.points, input.now, 6);
+	const trend = liftTrend(input.points, input.now);
 	const fail = (because: string) => ({ plateau: false, trend, because });
 	if (trend.n < PLATEAU_MIN_SESSIONS) return fail("too_few_sessions");
 	if (trend.spanWeeks < PLATEAU_MIN_WEEKS - 0.5) return fail("too_short");

@@ -13,6 +13,7 @@ import { e1rmPoints, type LiftState } from "#/engine/progression.ts";
 import { readinessLevel, readinessScore } from "#/engine/readiness.ts";
 import { localDay, weekOf } from "#/engine/run/days.ts";
 import { addedKg, isBodyweightLoad } from "#/engine/settings.ts";
+import { LEVEL_WEEKS } from "#/engine/stats.ts";
 import {
 	formatSeconds,
 	heldOf,
@@ -345,7 +346,7 @@ function trends(args: { exerciseIds?: string[] }, { data }: ToolCtx) {
 			.map((id) => {
 				const state = data.states[id];
 				const pts = e1rmPoints(state);
-				const t = liftTrend(pts, data.now, 6);
+				const t = liftTrend(pts, data.now);
 				const p = plateauCheck({
 					points: pts,
 					now: data.now,
@@ -363,7 +364,8 @@ function trends(args: { exerciseIds?: string[] }, { data }: ToolCtx) {
 					exerciseId: id,
 					currentE1rmKg: r1(t.current),
 					bestE1rmKg: r1(Math.max(0, ...pts.map((x) => x.e1rm))),
-					trendPctPerWeek: r1(t.slopePctWk),
+					// Two stretches to compare, or no trend yet.
+					trendPctPerWeek: t.spanWeeks >= LEVEL_WEEKS ? r1(t.slopePctWk) : null,
 					sessionsIn6Weeks: t.n,
 					plateau: p.plateau,
 					notPlateauBecause: p.because,
