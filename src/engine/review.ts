@@ -1,5 +1,5 @@
 // Weekly review facts: what improved, what stalled, next week's focus. Every number here comes
-// from the engine (trends, projections, volume, deload check); the coach model only rephrases
+// from the engine (trends, volume, deload check); the coach model only rephrases
 // them (03 §2: "the LLM explains, the engine computes"). Without a model these lines are the
 // review. Active pain flags shape the focus: nothing suggests more work for a flagged area
 // (02 §7), and the flag itself is the first focus line.
@@ -12,13 +12,11 @@ import { UNDER_TARGET } from "./volume.ts";
 export type ReviewLift = {
 	exerciseId: string;
 	name: string;
-	/** Smoothed e1RM now, kg. */
+	/** e1RM level now, kg (trend.ts: the best of three weeks). */
 	current: number | null;
-	/** Change of smoothed e1RM over the review week, kg (null without two points). */
+	/** Change of the level over the review week, kg (null without two points). */
 	weekChange: number | null;
 	slopePctWk: number;
-	/** Engine projection 4 weeks out if the trend holds (capped, trend.ts). */
-	projected4w: number | null;
 	plateau: boolean;
 };
 
@@ -106,11 +104,12 @@ export function reviewFacts(
 		else if (l.weekChange != null && l.weekChange > 0.05)
 			improved.push(
 				tr({
-					en: `${l.name}: e1RM up ${kg(l.weekChange)} to ${kg(l.current)}${l.projected4w != null ? `, on track for about ${kg(l.projected4w)} in 4 weeks` : ""}.`,
-					sv: `${l.name}: e1RM upp ${kg(l.weekChange)} till ${kg(l.current)}${l.projected4w != null ? `, på väg mot ungefär ${kg(l.projected4w)} om 4 veckor` : ""}.`,
+					en: `${l.name}: e1RM up ${kg(l.weekChange)} to ${kg(l.current)}.`,
+					sv: `${l.name}: e1RM upp ${kg(l.weekChange)} till ${kg(l.current)}.`,
 				}),
 			);
-		else if (l.weekChange != null && l.weekChange < -0.05)
+		// Only with the trend behind it: one very good day leaving the three weeks isn't a loss.
+		else if (l.weekChange != null && l.weekChange < -0.05 && l.slopePctWk < 0)
 			stalled.push(
 				tr({
 					en: `${l.name}: e1RM down ${kg(-l.weekChange)} to ${kg(l.current)}.`,

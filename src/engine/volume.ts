@@ -99,7 +99,7 @@ export type GroupSignals = {
 	pump: number | null;
 	/** Main/secondary lifts of the group whose e1RM trend is flat (§2.2). */
 	plateaued: number;
-	/** Lifts of the group whose e1RM fell (slope < −0.5 %/wk). */
+	/** Lifts of the group whose e1RM fell (trend.ts isFalling). */
 	regressed: number;
 	/** Exercises of the group with missed reps in their last exposure. */
 	missedReps: number;

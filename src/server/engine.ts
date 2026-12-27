@@ -17,7 +17,7 @@ import { e1rmPoints, type LiftState, working } from "#/engine/progression.ts";
 import { readinessLevel } from "#/engine/readiness.ts";
 import type { Region } from "#/engine/red-flags.ts";
 import { isTimedSet } from "#/engine/timed.ts";
-import { isFlat, liftTrend, plateauCheck } from "#/engine/trend.ts";
+import { isFalling, isFlat, liftTrend, plateauCheck } from "#/engine/trend.ts";
 import type { ExerciseInfo } from "#/engine/validate.ts";
 import {
 	type GroupSignals,
@@ -459,10 +459,10 @@ export function groupSignals(
 	for (const [id, state] of Object.entries(states)) {
 		const g = infos.get(id)?.group;
 		if (!g || !state.exposures.some((e) => e.at > since)) continue;
-		const t = liftTrend(e1rmPoints(state), now, 6);
+		const points = e1rmPoints(state);
 		const s = get(g);
-		if (isFlat(t)) s.plateaued++;
-		if (t.n >= 4 && t.slopePctWk < -0.5) s.regressed++;
+		if (isFalling(points, now)) s.regressed++;
+		else if (isFlat(liftTrend(points, now))) s.plateaued++;
 		const last = state.exposures.at(-1);
 		if (
 			last &&

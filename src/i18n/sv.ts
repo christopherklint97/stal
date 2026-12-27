@@ -620,16 +620,12 @@ export const sv: Messages = {
 		improved: "Förbättrat",
 		stalled: "Stannat av",
 		focus: "Nästa vecka",
-		colLift: "Lyft",
-		colNow: "e1RM nu",
-		col4w: "Om 4 veckor",
 		sessions: "Pass",
 		sets: "Set",
 		readiness: "Dagsform",
-		projected: "Prognos för 4 veckor",
-		projectedNote:
-			"Prognoserna bygger på motorns trend (högst 1 % i veckan); en platt eller sjunkande trend ger en platt prognos.",
 		none: "Ingen avstämning än.",
+		noneBody:
+			"Vad som gick bra, vad som stannat av och vad du ska fokusera på nästa vecka.",
 		factsOnly:
 			"Bara motorns fakta (coachen är avstängd eller inte tillgänglig).",
 		unverified: "Kunde inte verifiera: {nums}.",

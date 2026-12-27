@@ -44,7 +44,11 @@ export const RECENT_DAYS = 14;
 /** No back-to-back deloads: at least this many weeks since the last one (design choice). */
 export const MIN_WEEKS_BETWEEN = 2;
 
-/** Fewer reps at the same load, effort the same or harder, in the latest two such exposures. */
+/**
+ * Fewer reps at the same load, effort the same or harder, in the latest two such exposures.
+ * Doing what the plan asked for is no drop-off: plans go from 10 reps to 8 at the same load on
+ * purpose. Getting there clearly harder than planned (RIR more than one under) still is one.
+ */
 export function repDropoff(state: LiftState, now: number): boolean {
 	const recent = state.exposures.filter(
 		(e) => e.mode !== "deload" && e.at > now - RECENT_DAYS * DAY,
@@ -64,6 +68,13 @@ export function repDropoff(state: LiftState, now: number): boolean {
 	const b = at(last);
 	const n = Math.min(a.length, b.length);
 	if (n === 0) return false;
+	const asPlanned = b.every(
+		(s) =>
+			s.targetReps != null &&
+			(s.reps ?? 0) >= s.targetReps &&
+			(s.rir == null || last.targetRir == null || s.rir >= last.targetRir - 1),
+	);
+	if (asPlanned) return false;
 	const reps = (xs: typeof a) =>
 		xs.slice(0, n).reduce((m, s) => m + (s.reps ?? 0), 0) / n;
 	const rir = (xs: typeof a) => {
@@ -117,7 +128,7 @@ export function deloadCheck(input: {
 
 	const trends = input.mainLifts
 		.filter((id) => states[id])
-		.map((id) => ({ id, t: liftTrend(e1rmPoints(states[id]), now, 6) }))
+		.map((id) => ({ id, t: liftTrend(e1rmPoints(states[id]), now) }))
 		.filter((x) => x.t.n >= 4 && x.t.spanWeeks >= 3.5);
 	const flat = trends.filter((x) => isFlat(x.t)).map((x) => x.id);
 	const dropoff = active

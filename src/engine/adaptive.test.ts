@@ -1,7 +1,7 @@
 // Trends, deload signals, volume, blocks, plateau fixes and the weekly review.
 import { describe, expect, test } from "bun:test";
 import { blockSpecs, comebackEndTargets, nextTargets } from "./block.ts";
-import { deloadCheck, missedReps } from "./fatigue.ts";
+import { deloadCheck, missedReps, repDropoff } from "./fatigue.ts";
 import { nextRepRange, plateauFixes } from "./plateau.ts";
 import {
 	advanceLiftState,
@@ -9,7 +9,7 @@ import {
 	emptyLiftState,
 } from "./progression.ts";
 import { reviewFacts } from "./review.ts";
-import { liftTrend, plateauCheck, projectE1rm } from "./trend.ts";
+import { isFalling, isFlat, liftTrend, plateauCheck } from "./trend.ts";
 import { adjustTarget, hardSetsByGroup, heatLevel } from "./volume.ts";
 
 const DAY = 86_400_000;
@@ -63,12 +63,76 @@ describe("trend and plateau", () => {
 		).toBe("too_few_sessions");
 	});
 
-	test("projection is capped at 1 %/week and falling projects flat", () => {
-		const up = liftTrend(series(6, 2, 100, 5), NOW);
-		const proj = projectE1rm(up, 4) ?? 0;
-		expect(proj).toBeLessThanOrEqual((up.current ?? 0) * 1.04 + 1e-9);
-		const down = liftTrend(series(6, 2, 100, -1), NOW);
-		expect(projectE1rm(down, 4)).toBeCloseTo(down.current ?? 0);
+	const at = (...points: [daysAgo: number, e1rm: number][]) =>
+		points.map(([d, e1rm]) => ({ at: NOW - d * DAY, e1rm }));
+
+	test("a heavy day between light ones counts: the lift went up", () => {
+		const t = liftTrend(at([26, 70], [20, 70], [13, 84], [2, 70]), NOW);
+		expect(t.current).toBe(84);
+		expect(t.slopePctWk).toBeGreaterThan(1);
+		expect(isFlat(t)).toBe(false);
+	});
+
+	test("heavy and light days that never go up are still flat", () => {
+		const pts = at(
+			[40, 84],
+			[36, 70],
+			[33, 84],
+			[29, 70],
+			[26, 84],
+			[19, 70],
+			[12, 84],
+			[5, 70],
+		);
+		expect(liftTrend(pts, NOW)).toMatchObject({ slopePctWk: 0, current: 84 });
+		expect(
+			plateauCheck({ points: pts, now: NOW, deloadAts: [], adherence: 1 })
+				.plateau,
+		).toBe(true);
+	});
+
+	/** Two sessions a week; the e1RM by weeks ago (5 = the first week). */
+	const weekly = (e1rm: (weeksAgo: number) => number) =>
+		[5, 4, 3, 2, 1, 0].flatMap((w) =>
+			at([w * 7 + 5, e1rm(w)], [w * 7 + 2, e1rm(w)]),
+		);
+
+	test("a falling lift is falling, not just flat", () => {
+		const pts = series(6, 2, 100, -2);
+		expect(liftTrend(pts, NOW).slopePctWk).toBeLessThan(-1);
+		expect(isFlat(liftTrend(pts, NOW))).toBe(true);
+		expect(isFalling(pts, NOW)).toBe(true);
+	});
+
+	test("a drop shows before the old best is three weeks old", () => {
+		expect(
+			isFalling(
+				weekly((w) => (w < 2 ? 94 : 100)),
+				NOW,
+			),
+		).toBe(true);
+		const slow = weekly((w) => 100 - 1.5 * Math.max(0, 4 - w));
+		expect(isFalling(slow, NOW)).toBe(true);
+		expect(
+			isFalling(
+				weekly(() => 100),
+				NOW,
+			),
+		).toBe(false);
+		expect(
+			isFalling(
+				weekly((w) => 100 - w),
+				NOW,
+			),
+		).toBe(false);
+	});
+
+	test("one very good day is no lost level afterwards", () => {
+		const pts = weekly(() => 100).map((p, i) =>
+			i === 4 ? { ...p, e1rm: 108 } : p,
+		);
+		expect(liftTrend(pts, NOW)).toMatchObject({ slopePctWk: 0, current: 100 });
+		expect(isFalling(pts, NOW)).toBe(false);
 	});
 });
 
@@ -101,6 +165,27 @@ const state = (...xs: Exposure[]) =>
 describe("reactive deload", () => {
 	const missing = state(exp(18, 100, [5, 4, 3]));
 	const dropping = state(exp(10, 90, [8, 8], 8, 2), exp(18, 90, [6, 6], 8, 1));
+
+	test("fewer reps because the plan asked for fewer is no drop-off", () => {
+		const asPlanned = state(
+			exp(10, 50, [10, 10, 10], 10, 4),
+			exp(18, 50, [8, 8, 8], 8, 4),
+		);
+		expect(repDropoff(asPlanned, NOW)).toBe(false);
+		// The same change with a set short of its 8 is one.
+		const short = state(
+			exp(10, 50, [10, 10, 10], 10, 4),
+			exp(18, 50, [8, 8, 7], 8, 4),
+		);
+		expect(repDropoff(short, NOW)).toBe(true);
+		// So are the planned reps when they took everything (planned: 2 in reserve).
+		const allOut = state(
+			exp(10, 50, [10, 10, 10], 10, 4),
+			exp(18, 50, [8, 8, 8], 8, 0),
+		);
+		expect(repDropoff(allOut, NOW)).toBe(true);
+		expect(repDropoff(dropping, NOW)).toBe(true);
+	});
 
 	test("one signal alone never recommends a deload", () => {
 		expect(missedReps(missing, NOW)).toBe(true);
@@ -298,7 +383,6 @@ describe("weekly review facts", () => {
 				current: 101,
 				weekChange: 1.5,
 				slopePctWk: 1,
-				projected4w: 105,
 				plateau: false,
 			},
 			{
@@ -307,7 +391,6 @@ describe("weekly review facts", () => {
 				current: 140,
 				weekChange: 0,
 				slopePctWk: 0,
-				projected4w: 140,
 				plateau: true,
 			},
 		],
@@ -319,9 +402,7 @@ describe("weekly review facts", () => {
 	});
 	test("lines come from engine numbers", () => {
 		const r = reviewFacts(input());
-		expect(r.improved[0]).toBe(
-			"Bench: e1RM up 1.5 kg to 101 kg, on track for about 105 kg in 4 weeks.",
-		);
+		expect(r.improved[0]).toBe("Bench: e1RM up 1.5 kg to 101 kg.");
 		expect(r.stalled).toContain("Squat: e1RM flat around 140 kg for 4+ weeks.");
 		expect(r.stalled).toContain("3 of 4 planned sessions done.");
 		expect(r.focus.some((f) => f.includes("Squat"))).toBe(true);

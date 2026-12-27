@@ -36,7 +36,6 @@ type Lift = {
 	currentE1rmKg: number | null;
 	trendPctPerWeek: number;
 	plateau: boolean;
-	projectedE1rmIn4WeeksKg: number | null;
 	nextPrescription: string | null;
 };
 
@@ -322,7 +321,7 @@ export const fixtureChat: ChatFn = async (req) => {
 			.slice(0, 4)
 			.map(
 				(l) =>
-					`- ${l.exercise}: e1RM ${l.currentE1rmKg ?? "–"} kg, ${l.trendPctPerWeek >= 0 ? "+" : ""}${l.trendPctPerWeek} %/week${l.projectedE1rmIn4WeeksKg ? `, about ${l.projectedE1rmIn4WeeksKg} kg in 4 weeks if it holds` : ""}.`,
+					`- ${l.exercise}: e1RM ${l.currentE1rmKg ?? "–"} kg, ${l.trendPctPerWeek >= 0 ? "+" : ""}${l.trendPctPerWeek} %/week.`,
 			);
 		return say(`Here's where your main lifts stand:\n${lines.join("\n")}`);
 	}
