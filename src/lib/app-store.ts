@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from "react";
 import type { ReadinessLevel } from "#/engine/readiness.ts";
 import type { PrHit } from "#/engine/records.ts";
+import { HOLD_LEAD_S } from "#/engine/timed.ts";
 import { applyLocale } from "#/i18n/index.ts";
 import type { Locale } from "#/i18n/locale.ts";
 import { ApiError, api, setApiUser } from "./api.ts";
@@ -21,6 +22,15 @@ export type RestTimer = {
 	durationMs: number;
 	label: string;
 	sessionId: string | null;
+};
+
+/** A hold or carry being timed. */
+export type HoldTimer = {
+	setId: string;
+	/** When the clock starts, after a few seconds to get ready; null between two sides. */
+	startsAt: number | null;
+	/** The first side is timed and saved, this is the other one. */
+	secondSide: boolean;
 };
 
 export type SyncStatus = {
@@ -46,6 +56,7 @@ export type AppState = {
 	boot: Bootstrap | null;
 	active: ActiveSession | null;
 	timer: RestTimer | null;
+	hold: HoldTimer | null;
 	sync: SyncStatus;
 	prAlert: PrAlert | null;
 };
@@ -65,6 +76,7 @@ const K = {
 	boot: "bootstrap",
 	active: "active-session",
 	timer: "rest-timer",
+	hold: "hold-timer",
 } as const;
 
 let state: AppState = {
@@ -73,6 +85,7 @@ let state: AppState = {
 	boot: null,
 	active: null,
 	timer: null,
+	hold: null,
 	sync: { pending: 0, dead: 0, syncing: false, lastOkAt: null, error: null },
 	prAlert: null,
 };
@@ -193,6 +206,7 @@ async function resetDevice(): Promise<void> {
 		boot: null,
 		active: null,
 		timer: null,
+		hold: null,
 		prAlert: null,
 		sync: { ...state.sync, pending: 0, dead: 0, error: null },
 	});
@@ -262,16 +276,21 @@ export async function init() {
 	const user = (await kvGet<Me>(K.user)) ?? null;
 	if (user) adoptAccount(user);
 	await identify();
-	const [boot, active, timer] = await Promise.all([
+	const [boot, active, timer, hold] = await Promise.all([
 		kvGet<Bootstrap>(K.boot),
 		kvGet<ActiveSession | null>(K.active),
 		kvGet<RestTimer | null>(K.timer),
+		kvGet<HoldTimer | null>(K.hold),
 	]);
 	set({
 		ready: true,
 		boot: boot ?? null,
 		active: active ?? null,
 		timer: timer && timer.endsAt > Date.now() - 60_000 ? timer : null,
+		hold:
+			hold && (hold.startsAt ?? Date.now()) > Date.now() - HOLD_MAX_MS
+				? hold
+				: null,
 	});
 	await refreshCounts();
 	window.addEventListener("online", () => void flush());
@@ -414,6 +433,36 @@ export async function stopTimer(opts: { cancelPush: boolean }) {
 			body: {},
 			keepalive: true,
 		}).catch(() => {});
+}
+
+// --- hold timer ----------------------------------------------------------------------
+
+/** A clock older than this was forgotten: not picked up again when the app is reopened. */
+const HOLD_MAX_MS = 10 * 60_000;
+
+/** Time a hold or carry. The rest is over once the next set starts. */
+export async function startHold(setId: string) {
+	void stopTimer({ cancelPush: true });
+	await setHold({
+		setId,
+		startsAt: Date.now() + HOLD_LEAD_S * 1000,
+		secondSide: state.hold?.setId === setId && state.hold.secondSide,
+	});
+}
+
+/** The first side is saved: wait for the other one to be started. */
+export const awaitSecondSide = (setId: string) =>
+	setHold({ setId, startsAt: null, secondSide: true });
+
+/** Stop the clock without saving. A first side that was saved stays, and waits for the other. */
+export const cancelHold = () =>
+	state.hold?.secondSide ? awaitSecondSide(state.hold.setId) : clearHold();
+
+export const clearHold = () => setHold(null);
+
+async function setHold(hold: HoldTimer | null) {
+	set({ hold });
+	await kvSet(K.hold, hold);
 }
 
 // --- outbox maintenance --------------------------------------------------------------

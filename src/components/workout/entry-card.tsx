@@ -4,6 +4,7 @@ import type { PlannedExercise } from "#/engine/health/session.ts";
 import { timedPlanText } from "#/engine/timed.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import type { ExerciseSummary, LastPerformance } from "#/lib/api-types.ts";
+import type { HoldTimer } from "#/lib/app-store.ts";
 import { lastText } from "#/lib/set-view.ts";
 import type { EntryRow, SetRow } from "#/lib/sync-ops.ts";
 import { cn } from "#/lib/utils.ts";
@@ -40,6 +41,7 @@ export function EntryCard({
 	onMenu,
 	onHowTo,
 	rest,
+	hold,
 	health,
 	plainEffort = false,
 	onRate,
@@ -60,6 +62,13 @@ export function EntryCard({
 	onHowTo?: () => void;
 	/** Start rest by hand, and change this exercise's rest time. */
 	rest: { onStart: () => void; onChange: (seconds: number) => void };
+	/** Time a hold or carry; `current` is the one being timed, for any set. */
+	hold: {
+		current: HoldTimer | null;
+		onStart: (setId: string) => void;
+		onStop: (setId: string, held: number) => void;
+		onCancel: () => void;
+	};
 	health?: HealthEntry;
 	/** No RPE/RIR scale on this entry's sets (src/lib/workout.ts showsEffortScale). */
 	plainEffort?: boolean;
@@ -199,6 +208,15 @@ export function EntryCard({
 							mode={mode}
 							bands={health?.bands}
 							plain={plainEffort}
+							hold={{
+								startsAt:
+									hold.current?.setId === s.id ? hold.current.startsAt : null,
+								otherSide:
+									hold.current?.setId === s.id && hold.current.secondSide,
+								onStart: () => hold.onStart(s.id),
+								onStop: (held) => hold.onStop(s.id, held),
+								onCancel: hold.onCancel,
+							}}
 							onChange={(patch) => onSetChange(s.id, patch)}
 							onToggle={() => onToggle(s.id)}
 							onMenu={() => onSetMenu(s.id)}

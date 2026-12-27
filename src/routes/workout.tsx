@@ -26,14 +26,18 @@ import { groupOf } from "#/engine/groups.ts";
 import type { PlannedExercise } from "#/engine/health/session.ts";
 import { headline } from "#/engine/records.ts";
 import { addedKg, isBodyweightLoad } from "#/engine/settings.ts";
-import { isTimedEntry } from "#/engine/timed.ts";
+import { holdResult, isOneSided, isTimedEntry } from "#/engine/timed.ts";
 import { useNow } from "#/hooks/use-now.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import type { ActiveSession, HealthDto } from "#/lib/api-types.ts";
 import {
+	awaitSecondSide,
+	cancelHold,
+	clearHold,
 	commit,
 	getState,
 	showPr,
+	startHold,
 	startTimer,
 	stopTimer,
 	useApp,
@@ -100,6 +104,7 @@ function WorkoutPage() {
 	const ready = useApp((s) => s.ready);
 	const active = useApp((s) => s.active);
 	const boot = useApp((s) => s.boot);
+	const hold = useApp((s) => s.hold);
 	const exercises = useExerciseMap();
 	const navigate = useNavigate();
 	const now = useNow(30_000);
@@ -229,6 +234,22 @@ function WorkoutPage() {
 			void startTimer(rest.seconds, name(set.exerciseId), s.session.id);
 	}
 
+	/** Stop the clock of a hold or carry: its seconds are saved and the set ticked. */
+	function stopHold(setId: string, held: number) {
+		const second = getState().hold?.secondSide === true;
+		void clearHold();
+		const cur = getState().active?.sets.find((x) => x.id === setId);
+		if (!cur || cur.completedAt != null) return;
+		const { seconds, done } = holdResult({
+			held,
+			before: second ? (cur.seconds ?? null) : null,
+			oneSided: isOneSided(cur.exerciseId),
+		});
+		apply((s) => updateSet(s, setId, { seconds }, Date.now()));
+		if (done) complete(setId);
+		else void awaitSecondSide(setId);
+	}
+
 	// Bodyweight work with no weight added on its first working set: nothing to warm up to.
 	function bodyweightAlone(entry: (typeof entries)[number]) {
 		if (!active || !isBodyweightLoad(exercises.get(entry.exerciseId)))
@@ -314,6 +335,15 @@ function WorkoutPage() {
 								apply((s) =>
 									updateEntry(s, entry.id, { restSeconds }, Date.now()),
 								),
+						}}
+						hold={{
+							current: hold,
+							onStart: (setId) => {
+								unlockAudio();
+								void startHold(setId);
+							},
+							onStop: stopHold,
+							onCancel: () => void cancelHold(),
 						}}
 						health={healthOf(entry)}
 						plainEffort={!effortUi(entry).scale}

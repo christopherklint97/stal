@@ -1,4 +1,4 @@
-// End-of-rest sound. iOS only plays Web Audio after a tap has resumed the context, so the
+// Timer sounds: rest over, a hold starting and its target reached. iOS only plays Web Audio after a tap has resumed the context, so the
 // set-complete tap calls unlockAudio().
 let ctx: AudioContext | null = null;
 
@@ -13,11 +13,12 @@ export function unlockAudio() {
 	if (ctx.state === "suspended") void ctx.resume().catch(() => {});
 }
 
-export function beep() {
+/** Three notes for a timer that is done; pass others for a different signal. */
+export function beep(notes: readonly number[] = [880, 880, 1320]) {
 	navigator.vibrate?.([200, 100, 200]);
 	if (ctx?.state !== "running") return;
 	const t0 = ctx.currentTime;
-	for (const [i, freq] of [880, 880, 1320].entries()) {
+	for (const [i, freq] of notes.entries()) {
 		const osc = ctx.createOscillator();
 		const gain = ctx.createGain();
 		osc.frequency.value = freq;

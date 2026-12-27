@@ -1,10 +1,11 @@
-import { Check } from "lucide-react";
+import { Check, Play } from "lucide-react";
 import type { ReactNode } from "react";
 import { format, useT } from "#/i18n/index.ts";
 import { useExerciseMap } from "#/lib/hooks.ts";
 import type { SetRow } from "#/lib/sync-ops.ts";
 import { cn } from "#/lib/utils.ts";
 import { parseSource } from "#/lib/workout.ts";
+import { HoldClock } from "./hold-clock.tsx";
 import { NumInput } from "./num-input.tsx";
 
 /**
@@ -13,6 +14,17 @@ import { NumInput } from "./num-input.tsx";
  * "bw" for bodyweight work: kg added × reps, the kg left empty for bodyweight alone.
  */
 export type SetMode = "kg" | "bw" | "reps" | "band" | "time";
+
+/** The clock for one timed set. */
+export type SetHold = {
+	/** When the running clock starts counting; null while it isn't running for this set. */
+	startsAt: number | null;
+	/** One side is done, the other is next. */
+	otherSide: boolean;
+	onStart: () => void;
+	onStop: (held: number) => void;
+	onCancel: () => void;
+};
 
 export type SetPatch = Partial<
 	Pick<SetRow, "weightKg" | "reps" | "band" | "seconds">
@@ -34,6 +46,7 @@ export function SetRowView({
 	mode = "kg",
 	bands = [],
 	plain = false,
+	hold,
 	onChange,
 	onToggle,
 	onMenu,
@@ -47,6 +60,8 @@ export function SetRowView({
 	bands?: string[];
 	/** Plain words: no RIR/RPE under the set number. */
 	plain?: boolean;
+	/** Time the set (holds and carries); left out where a workout is only edited. */
+	hold?: SetHold;
 	onChange: (patch: SetPatch) => void;
 	onToggle: () => void;
 	onMenu: () => void;
@@ -105,17 +120,38 @@ export function SetRowView({
 			onChange={(v) => onChange({ reps: v })}
 		/>
 	);
+	const running =
+		mode === "time" && !done && hold?.startsAt != null
+			? { ...hold, startsAt: hold.startsAt }
+			: null;
+	const otherSide =
+		mode === "time" && !done && !running && hold?.otherSide === true;
 	let inputs: ReactNode;
 	if (mode === "time")
 		inputs = (
-			<NumInput
-				label={format(t.health.logger.secondsOf, { n: index })}
-				value={set.seconds ?? null}
-				ghost={set.targetSeconds ?? null}
-				decimals={false}
-				done={done}
-				onChange={(v) => onChange({ seconds: v })}
-			/>
+			<div className="flex min-w-0 gap-1.5">
+				{hold && !done && (
+					<button
+						type="button"
+						aria-label={format(
+							otherSide ? t.workout.hold.startOther : t.workout.hold.start,
+							{ n: index },
+						)}
+						onClick={hold.onStart}
+						className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-muted text-primary-ink"
+					>
+						<Play className="size-5 fill-current" aria-hidden />
+					</button>
+				)}
+				<NumInput
+					label={format(t.health.logger.secondsOf, { n: index })}
+					value={set.seconds ?? null}
+					ghost={set.targetSeconds ?? null}
+					decimals={false}
+					done={done}
+					onChange={(v) => onChange({ seconds: v })}
+				/>
+			</div>
 		);
 	else if (mode === "reps") inputs = reps;
 	else if (mode === "band") {
@@ -188,32 +224,49 @@ export function SetRowView({
 						</span>
 					)}
 				</button>
-				{inputs}
-				<button
-					type="button"
-					onClick={onToggle}
-					aria-pressed={done}
-					aria-label={
-						done
-							? format(t.workout.undoSet, { n: index })
-							: format(t.workout.completeSet, { n: index })
-					}
-					className={cn(
-						"flex size-12 items-center justify-center justify-self-end rounded-xl transition-colors",
-						done
-							? "bg-success text-background"
-							: "bg-muted text-muted-foreground",
-					)}
-				>
-					<Check className="size-6" strokeWidth={3} aria-hidden />
-				</button>
+				{running ? (
+					<HoldClock
+						startsAt={running.startsAt}
+						target={set.targetSeconds ?? null}
+						index={index}
+						onStop={running.onStop}
+						onCancel={running.onCancel}
+					/>
+				) : (
+					<>
+						{inputs}
+						<button
+							type="button"
+							onClick={onToggle}
+							aria-pressed={done}
+							aria-label={
+								done
+									? format(t.workout.undoSet, { n: index })
+									: format(t.workout.completeSet, { n: index })
+							}
+							className={cn(
+								"flex size-12 items-center justify-center justify-self-end rounded-xl transition-colors",
+								done
+									? "bg-success text-background"
+									: "bg-muted text-muted-foreground",
+							)}
+						>
+							<Check className="size-6" strokeWidth={3} aria-hidden />
+						</button>
+					</>
+				)}
 			</div>
-			{(sourceLine || notes.length > 0) && (
+			{(sourceLine || otherSide || notes.length > 0) && (
 				<p className="mt-0.5 truncate pr-14 pl-12 text-muted-foreground text-xs">
 					{sourceLine && (
 						<span className="font-medium text-primary-ink">{sourceLine}</span>
 					)}
-					{sourceLine && notes.length > 0 && " · "}
+					{otherSide && (
+						<span className="font-medium text-primary-ink">
+							{t.workout.hold.otherSide}
+						</span>
+					)}
+					{(sourceLine || otherSide) && notes.length > 0 && " · "}
 					{notes.join(" · ")}
 				</p>
 			)}

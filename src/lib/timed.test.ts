@@ -4,7 +4,13 @@ import { describe, expect, test } from "bun:test";
 import { e1rmOfSet } from "#/engine/e1rm.ts";
 import { qualifies } from "#/engine/records.ts";
 import { DEFAULT_SETTINGS } from "#/engine/settings.ts";
-import { isTimed, timedTarget } from "#/engine/timed.ts";
+import {
+	holdClock,
+	holdResult,
+	isOneSided,
+	isTimed,
+	timedTarget,
+} from "#/engine/timed.ts";
 import exercises from "../../vendor/free-exercise-db/exercises.json" with {
 	type: "json",
 };
@@ -252,5 +258,39 @@ describe("logging a timed exercise", () => {
 				[set],
 			),
 		).toBeNull();
+	});
+});
+
+describe("timing a set", () => {
+	const hold = { startsAt: 100_000 };
+
+	test("counts down to the start, then up in whole seconds", () => {
+		expect(holdClock(hold, 95_000)).toEqual({ lead: 5, held: 0 });
+		expect(holdClock(hold, 99_100)).toEqual({ lead: 1, held: 0 });
+		expect(holdClock(hold, 100_000)).toEqual({ lead: 0, held: 0 });
+		expect(holdClock(hold, 135_900)).toEqual({ lead: 0, held: 35 });
+	});
+
+	test("the time held is saved, also past the target", () => {
+		expect(holdResult({ held: 56, before: null, oneSided: false })).toEqual({
+			seconds: 56,
+			done: true,
+		});
+	});
+
+	test("one side at a time: open after the first, the shorter one counts", () => {
+		expect(isOneSided("Side_Bridge")).toBe(true);
+		expect(isOneSided("Plank")).toBe(false);
+		expect(holdResult({ held: 30, before: null, oneSided: true })).toEqual({
+			seconds: 30,
+			done: false,
+		});
+		expect(holdResult({ held: 24, before: 30, oneSided: true })).toEqual({
+			seconds: 24,
+			done: true,
+		});
+		expect(holdResult({ held: 40, before: 30, oneSided: true }).seconds).toBe(
+			30,
+		);
 	});
 });
