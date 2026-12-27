@@ -44,6 +44,8 @@ export function isTimed(e: {
 
 /** Holds and carries done one side at a time: the seconds are per side. */
 const ONE_SIDED = new Set([
+	"Isometric_Neck_Exercise_-_Sides",
+	"Plate_Pinch",
 	"Side_Bridge",
 	"stal-knee-side-plank",
 	"stal-single-leg-stand",

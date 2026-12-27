@@ -62,9 +62,8 @@ export function EntryCard({
 	onHowTo?: () => void;
 	/** Start rest by hand, and change this exercise's rest time. */
 	rest: { onStart: () => void; onChange: (seconds: number) => void };
-	/** Time a hold or carry; `current` is the one being timed, for any set. */
-	hold: {
-		current: HoldTimer | null;
+	/** Time a hold or carry; `running` is the one clock, for any set. */
+	hold: HoldTimer & {
 		onStart: (setId: string) => void;
 		onStop: (setId: string, held: number) => void;
 		onCancel: () => void;
@@ -210,9 +209,9 @@ export function EntryCard({
 							plain={plainEffort}
 							hold={{
 								startsAt:
-									hold.current?.setId === s.id ? hold.current.startsAt : null,
-								otherSide:
-									hold.current?.setId === s.id && hold.current.secondSide,
+									hold.running?.setId === s.id ? hold.running.startsAt : null,
+								busy: hold.running != null,
+								otherSide: hold.otherSide.includes(s.id),
 								onStart: () => hold.onStart(s.id),
 								onStop: (held) => hold.onStop(s.id, held),
 								onCancel: hold.onCancel,

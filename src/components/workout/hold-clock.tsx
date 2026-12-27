@@ -4,6 +4,7 @@ import { formatSeconds, holdClock } from "#/engine/timed.ts";
 import { useNow } from "#/hooks/use-now.ts";
 import { useWakeLock } from "#/hooks/use-wake-lock.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
+import { HOLD_MAX_MS } from "#/lib/app-store.ts";
 import { beep } from "#/lib/beep.ts";
 import { cn } from "#/lib/utils.ts";
 
@@ -31,12 +32,21 @@ export function HoldClock({
 	const ready = lead > 0;
 	const reached = !ready && target != null && held >= target;
 	const signal = ready ? "ready" : reached ? "reached" : "go";
+	const late = signal === "reached" ? held - (target ?? 0) : held;
 	const last = useRef(signal);
 	useEffect(() => {
-		// Only on the change itself, never for one that passed while the app was away.
-		if (last.current !== signal) beep(signal === "go" ? [1320] : undefined);
+		// Only as it happens, not for one that passed while the phone was locked. The target
+		// sounds different from "rest over" (beep's own notes).
+		if (last.current !== signal && late < 3)
+			beep(signal === "go" ? [1320] : [1320, 1760]);
 		last.current = signal;
-	}, [signal]);
+	}, [signal, late]);
+	const forgotten = held * 1000 >= HOLD_MAX_MS;
+	useEffect(() => {
+		if (forgotten) onCancel();
+	}, [forgotten, onCancel]);
+	const stopRef = useRef<HTMLButtonElement>(null);
+	useEffect(() => stopRef.current?.focus({ preventScroll: true }), []);
 	return (
 		<>
 			<div
@@ -45,7 +55,11 @@ export function HoldClock({
 					reached ? "border-success bg-success-soft" : "border-primary",
 				)}
 			>
-				<div role="timer" className="min-w-0 flex-1 truncate">
+				<div
+					role="timer"
+					aria-label={format(t.workout.hold.timer, { n: index })}
+					className="min-w-0 flex-1 truncate"
+				>
 					<span className="tabular font-bold text-2xl">
 						{ready ? lead : fmt.clock(held)}
 					</span>
@@ -66,6 +80,7 @@ export function HoldClock({
 				</button>
 			</div>
 			<button
+				ref={stopRef}
 				type="button"
 				aria-label={format(t.workout.hold.stop, { n: index })}
 				onClick={() => {

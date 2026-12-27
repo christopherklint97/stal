@@ -24,14 +24,14 @@ export type RestTimer = {
 	sessionId: string | null;
 };
 
-/** A hold or carry being timed. */
+/** Holds and carries being timed: one clock at a time. */
 export type HoldTimer = {
-	setId: string;
-	/** When the clock starts, after a few seconds to get ready; null between two sides. */
-	startsAt: number | null;
-	/** The first side is timed and saved, this is the other one. */
-	secondSide: boolean;
+	/** The clock; it starts counting at `startsAt`, after a few seconds to get ready. */
+	running: { setId: string; startsAt: number } | null;
+	/** Sets with their first side timed and saved, waiting for the other one. */
+	otherSide: string[];
 };
+const NO_HOLD: HoldTimer = { running: null, otherSide: [] };
 
 export type SyncStatus = {
 	pending: number;
@@ -56,7 +56,7 @@ export type AppState = {
 	boot: Bootstrap | null;
 	active: ActiveSession | null;
 	timer: RestTimer | null;
-	hold: HoldTimer | null;
+	hold: HoldTimer;
 	sync: SyncStatus;
 	prAlert: PrAlert | null;
 };
@@ -85,7 +85,7 @@ let state: AppState = {
 	boot: null,
 	active: null,
 	timer: null,
-	hold: null,
+	hold: NO_HOLD,
 	sync: { pending: 0, dead: 0, syncing: false, lastOkAt: null, error: null },
 	prAlert: null,
 };
@@ -206,7 +206,7 @@ async function resetDevice(): Promise<void> {
 		boot: null,
 		active: null,
 		timer: null,
-		hold: null,
+		hold: NO_HOLD,
 		prAlert: null,
 		sync: { ...state.sync, pending: 0, dead: 0, error: null },
 	});
@@ -287,10 +287,7 @@ export async function init() {
 		boot: boot ?? null,
 		active: active ?? null,
 		timer: timer && timer.endsAt > Date.now() - 60_000 ? timer : null,
-		hold:
-			hold && (hold.startsAt ?? Date.now()) > Date.now() - HOLD_MAX_MS
-				? hold
-				: null,
+		hold: hold ? pickUpHold(hold, active ?? null) : NO_HOLD,
 	});
 	await refreshCounts();
 	window.addEventListener("online", () => void flush());
@@ -437,30 +434,48 @@ export async function stopTimer(opts: { cancelPush: boolean }) {
 
 // --- hold timer ----------------------------------------------------------------------
 
-/** A clock older than this was forgotten: not picked up again when the app is reopened. */
-const HOLD_MAX_MS = 10 * 60_000;
+/** A clock that has run this long was forgotten: it stops without saving. */
+export const HOLD_MAX_MS = 10 * 60_000;
+
+/** The clock and waiting sides that still belong to an open set, when the app is reopened. */
+function pickUpHold(hold: HoldTimer, active: ActiveSession | null): HoldTimer {
+	const open = (id: string) =>
+		active?.sets.some((s) => s.id === id && s.completedAt == null) === true;
+	const { running } = hold;
+	return {
+		running:
+			running &&
+			open(running.setId) &&
+			running.startsAt > Date.now() - HOLD_MAX_MS
+				? running
+				: null,
+		otherSide: hold.otherSide.filter(open),
+	};
+}
 
 /** Time a hold or carry. The rest is over once the next set starts. */
 export async function startHold(setId: string) {
 	void stopTimer({ cancelPush: true });
 	await setHold({
-		setId,
-		startsAt: Date.now() + HOLD_LEAD_S * 1000,
-		secondSide: state.hold?.setId === setId && state.hold.secondSide,
+		...state.hold,
+		running: { setId, startsAt: Date.now() + HOLD_LEAD_S * 1000 },
 	});
 }
 
-/** The first side is saved: wait for the other one to be started. */
-export const awaitSecondSide = (setId: string) =>
-	setHold({ setId, startsAt: null, secondSide: true });
-
 /** Stop the clock without saving. A first side that was saved stays, and waits for the other. */
-export const cancelHold = () =>
-	state.hold?.secondSide ? awaitSecondSide(state.hold.setId) : clearHold();
+export const cancelHold = () => setHold({ ...state.hold, running: null });
 
-export const clearHold = () => setHold(null);
+/** The clock was stopped and its seconds saved; `done` is false after the first of two sides. */
+export const endHold = (setId: string, done: boolean) =>
+	setHold({
+		running: null,
+		otherSide: [
+			...state.hold.otherSide.filter((id) => id !== setId),
+			...(done ? [] : [setId]),
+		],
+	});
 
-async function setHold(hold: HoldTimer | null) {
+async function setHold(hold: HoldTimer) {
 	set({ hold });
 	await kvSet(K.hold, hold);
 }

@@ -223,6 +223,7 @@ export const en = {
 			startOther: "Start the timer for the other side, set {n}",
 			stop: "Stop and save set {n}",
 			cancel: "Stop without saving",
+			timer: "Timer for set {n}",
 			ready: "Get ready",
 			of: "of {time}",
 			otherSide: "Now the other side",

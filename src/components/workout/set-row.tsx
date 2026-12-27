@@ -1,5 +1,5 @@
 import { Check, Play } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { format, useT } from "#/i18n/index.ts";
 import { useExerciseMap } from "#/lib/hooks.ts";
 import type { SetRow } from "#/lib/sync-ops.ts";
@@ -19,6 +19,8 @@ export type SetMode = "kg" | "bw" | "reps" | "band" | "time";
 export type SetHold = {
 	/** When the running clock starts counting; null while it isn't running for this set. */
 	startsAt: number | null;
+	/** Some set is being timed: no other clock can start. */
+	busy: boolean;
 	/** One side is done, the other is next. */
 	otherSide: boolean;
 	onStart: () => void;
@@ -124,6 +126,16 @@ export function SetRowView({
 		mode === "time" && !done && hold?.startsAt != null
 			? { ...hold, startsAt: hold.startsAt }
 			: null;
+	// The clock takes the place of these buttons: give the focus back when it is gone.
+	const startRef = useRef<HTMLButtonElement>(null);
+	const tickRef = useRef<HTMLButtonElement>(null);
+	const isRunning = running != null;
+	const wasRunning = useRef(isRunning);
+	useEffect(() => {
+		if (wasRunning.current && !isRunning)
+			(startRef.current ?? tickRef.current)?.focus({ preventScroll: true });
+		wasRunning.current = isRunning;
+	}, [isRunning]);
 	const otherSide =
 		mode === "time" && !done && !running && hold?.otherSide === true;
 	let inputs: ReactNode;
@@ -137,8 +149,10 @@ export function SetRowView({
 							otherSide ? t.workout.hold.startOther : t.workout.hold.start,
 							{ n: index },
 						)}
+						ref={startRef}
+						disabled={hold.busy}
 						onClick={hold.onStart}
-						className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-muted text-primary-ink"
+						className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-muted text-primary-ink disabled:opacity-40"
 					>
 						<Play className="size-5 fill-current" aria-hidden />
 					</button>
@@ -237,6 +251,7 @@ export function SetRowView({
 						{inputs}
 						<button
 							type="button"
+							ref={tickRef}
 							onClick={onToggle}
 							aria-pressed={done}
 							aria-label={

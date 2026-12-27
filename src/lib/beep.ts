@@ -1,5 +1,5 @@
-// Timer sounds: rest over, a hold starting and its target reached. iOS only plays Web Audio after a tap has resumed the context, so the
-// set-complete tap calls unlockAudio().
+// Timer sounds: rest over, a hold starting and its target reached. iOS only plays Web Audio after
+// a tap has resumed the context, so ticking a set and starting a hold call unlockAudio().
 let ctx: AudioContext | null = null;
 
 export function unlockAudio() {
@@ -10,7 +10,8 @@ export function unlockAudio() {
 			.webkitAudioContext;
 	if (!AC) return;
 	ctx ??= new AC();
-	if (ctx.state === "suspended") void ctx.resume().catch(() => {});
+	// iOS also reports "interrupted" (after a call or a locked screen).
+	if (ctx.state !== "running") void ctx.resume().catch(() => {});
 }
 
 /** Three notes for a timer that is done; pass others for a different signal. */

@@ -80,6 +80,11 @@ await page.waitForTimeout(6000);
 await page.reload();
 await plank.getByRole("timer").waitFor({ timeout: 60_000 });
 await shot("3-running");
+check(
+	"no other clock can start",
+	await button(plank, m.hold.start, 2).isDisabled(),
+	await button(plank, m.hold.start, 2).isDisabled(),
+);
 await button(plank, m.hold.cancel, 1).click();
 check(
 	"cancel saves nothing",
@@ -90,8 +95,15 @@ check(
 await button(plank, m.hold.start, 1).click();
 await page.waitForTimeout(5000 + 21_500);
 await shot("4-past-target");
-await button(plank, m.hold.stop, 1).click();
+// A double tap: the second tap lands on the tick and must not undo the set.
+await button(plank, m.hold.stop, 1).dblclick();
 await button(plank, m.undoSet, 1).waitFor();
+await page.waitForTimeout(700);
+check(
+	"a double tap on Stop keeps the set done",
+	await button(plank, m.undoSet, 1).count(),
+	(await button(plank, m.undoSet, 1).count()) === 1,
+);
 const held = Number(await seconds(plank, 1).inputValue());
 check("the time held is saved", held, held >= 21 && held <= 23);
 await page.getByRole("timer").first().waitFor();
@@ -120,6 +132,10 @@ const first = Number(await seconds(side, 1).inputValue());
 // Cancelling the other side keeps the first.
 await button(side, m.hold.startOther, 1).click();
 await button(side, m.hold.cancel, 1).click();
+await side.getByText(m.hold.otherSide).waitFor();
+// Timing another set in between doesn't lose the side that waits.
+await button(plank, m.hold.start, 2).click();
+await button(plank, m.hold.cancel, 2).click();
 await side.getByText(m.hold.otherSide).waitFor();
 await button(side, m.hold.startOther, 1).click();
 await page.waitForTimeout(5000 + 2500);

@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Dumbbell, Plus } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { HarderButton, HarderSheet } from "#/components/harder.tsx";
 import { HowToSheet } from "#/components/how-to.tsx";
 import { SyncStatus } from "#/components/sync-status.tsx";
@@ -31,10 +31,9 @@ import { useNow } from "#/hooks/use-now.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import type { ActiveSession, HealthDto } from "#/lib/api-types.ts";
 import {
-	awaitSecondSide,
 	cancelHold,
-	clearHold,
 	commit,
+	endHold,
 	getState,
 	showPr,
 	startHold,
@@ -108,6 +107,7 @@ function WorkoutPage() {
 	const exercises = useExerciseMap();
 	const navigate = useNavigate();
 	const now = useNow(30_000);
+	const stoppedAt = useRef(0);
 	const [setMenu, setSetMenu] = useState<string | null>(null);
 	const [entryMenu, setEntryMenu] = useState<string | null>(null);
 	const [warmupFor, setWarmupFor] = useState<string | null>(null);
@@ -138,6 +138,13 @@ function WorkoutPage() {
 			</EmptyState>
 		);
 
+	// A clock whose set was removed or ticked by hand doesn't hold up the others.
+	const running =
+		active.sets.find(
+			(s) => s.id === hold.running?.setId && s.completedAt == null,
+		) != null
+			? hold.running
+			: null;
 	const name = (exerciseId: string) =>
 		exercises.get(exerciseId)?.name ?? exerciseId;
 	const doneSets = active.sets.filter(
@@ -236,18 +243,18 @@ function WorkoutPage() {
 
 	/** Stop the clock of a hold or carry: its seconds are saved and the set ticked. */
 	function stopHold(setId: string, held: number) {
-		const second = getState().hold?.secondSide === true;
-		void clearHold();
+		stoppedAt.current = Date.now();
+		const second = getState().hold.otherSide.includes(setId);
 		const cur = getState().active?.sets.find((x) => x.id === setId);
-		if (!cur || cur.completedAt != null) return;
+		if (!cur || cur.completedAt != null) return void cancelHold();
 		const { seconds, done } = holdResult({
 			held,
 			before: second ? (cur.seconds ?? null) : null,
 			oneSided: isOneSided(cur.exerciseId),
 		});
 		apply((s) => updateSet(s, setId, { seconds }, Date.now()));
+		void endHold(setId, done);
 		if (done) complete(setId);
-		else void awaitSecondSide(setId);
 	}
 
 	// Bodyweight work with no weight added on its first working set: nothing to warm up to.
@@ -317,7 +324,10 @@ function WorkoutPage() {
 							)
 						}
 						generalWarmup={entry.id === generalWarmup}
-						onToggle={complete}
+						onToggle={(setId) => {
+							// The tick takes Stop's place: the second tap of a double tap isn't for it.
+							if (Date.now() - stoppedAt.current > 500) complete(setId);
+						}}
 						onSetMenu={setSetMenu}
 						onAddSet={() => apply((s) => addSet(s, entry.id, Date.now()))}
 						onMenu={() => setEntryMenu(entry.id)}
@@ -337,7 +347,8 @@ function WorkoutPage() {
 								),
 						}}
 						hold={{
-							current: hold,
+							running,
+							otherSide: hold.otherSide,
 							onStart: (setId) => {
 								unlockAudio();
 								void startHold(setId);
