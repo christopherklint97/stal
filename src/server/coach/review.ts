@@ -9,7 +9,7 @@ import { e1rmPoints } from "#/engine/progression.ts";
 import { readinessScore } from "#/engine/readiness.ts";
 import { checkRedFlags, regionCovers } from "#/engine/red-flags.ts";
 import { type ReviewFacts, reviewFacts } from "#/engine/review.ts";
-import { liftTrend, plateauCheck, projectE1rm } from "#/engine/trend.ts";
+import { liftTrend, plateauCheck } from "#/engine/trend.ts";
 import { tr } from "#/i18n/locale.ts";
 import { currentUser, mine, mineAnd, uid } from "../context.ts";
 import { activePainFlags, weeklyVolume } from "../engine.ts";
@@ -106,10 +106,6 @@ export function weekFacts(start: number, now = Date.now()): ReviewFacts {
 						? Math.round((t.current - before.current) * 10) / 10
 						: null,
 				slopePctWk: Math.round(t.slopePctWk * 10) / 10,
-				projected4w:
-					projectE1rm(t, 4) == null
-						? null
-						: Math.round((projectE1rm(t, 4) ?? 0) * 2) / 2,
 				plateau: plateauCheck({
 					points: pts,
 					now: end,

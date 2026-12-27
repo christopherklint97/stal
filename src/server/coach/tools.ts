@@ -20,7 +20,7 @@ import {
 	timedPlanText,
 	tonnageOf,
 } from "#/engine/timed.ts";
-import { liftTrend, plateauCheck, projectE1rm } from "#/engine/trend.ts";
+import { liftTrend, plateauCheck } from "#/engine/trend.ts";
 import type { DraftPayload } from "#/engine/validate.ts";
 import type {
 	EngineDto,
@@ -365,7 +365,6 @@ function trends(args: { exerciseIds?: string[] }, { data }: ToolCtx) {
 					bestE1rmKg: r1(Math.max(0, ...pts.map((x) => x.e1rm))),
 					trendPctPerWeek: r1(t.slopePctWk),
 					sessionsIn6Weeks: t.n,
-					projectedE1rmIn4WeeksKg: r1(projectE1rm(t, 4)),
 					plateau: p.plateau,
 					notPlateauBecause: p.because,
 					lpStalls: state.stalls,
@@ -373,7 +372,7 @@ function trends(args: { exerciseIds?: string[] }, { data }: ToolCtx) {
 					nextPrescription: next ? prescriptionFor(ctx, id, next).text : null,
 				};
 			}),
-		note: "Projections cap gains at 1 %/week and assume the current trend holds.",
+		note: "currentE1rmKg is the best of the last three weeks with the lift. There is no forecast: if asked, say what the trend is and don't predict a number.",
 	};
 }
 
@@ -577,7 +576,7 @@ export const TOOLS: Record<string, Tool> = {
 	get_lift_trends: {
 		spec: fn(
 			"get_lift_trends",
-			"e1RM trend per lift from the engine: current and best e1RM, %/week, plateau status, LP stalls, 4-week projection and the next prescription. Defaults to the main lifts and programme compounds.",
+			"e1RM trend per lift from the engine: current and best e1RM, %/week, plateau status, LP stalls and the next prescription. Defaults to the main lifts and programme compounds.",
 			{
 				exerciseIds: { type: "array", items: { type: "string" }, maxItems: 12 },
 			},

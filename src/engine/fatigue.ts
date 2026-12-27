@@ -44,7 +44,11 @@ export const RECENT_DAYS = 14;
 /** No back-to-back deloads: at least this many weeks since the last one (design choice). */
 export const MIN_WEEKS_BETWEEN = 2;
 
-/** Fewer reps at the same load, effort the same or harder, in the latest two such exposures. */
+/**
+ * Fewer reps at the same load, effort the same or harder, in the latest two such exposures.
+ * Doing the reps the plan asked for is never a drop-off: plans go from 10 reps to 8 at the same
+ * load on purpose.
+ */
 export function repDropoff(state: LiftState, now: number): boolean {
 	const recent = state.exposures.filter(
 		(e) => e.mode !== "deload" && e.at > now - RECENT_DAYS * DAY,
@@ -64,6 +68,8 @@ export function repDropoff(state: LiftState, now: number): boolean {
 	const b = at(last);
 	const n = Math.min(a.length, b.length);
 	if (n === 0) return false;
+	if (b.every((s) => s.targetReps != null && (s.reps ?? 0) >= s.targetReps))
+		return false;
 	const reps = (xs: typeof a) =>
 		xs.slice(0, n).reduce((m, s) => m + (s.reps ?? 0), 0) / n;
 	const rir = (xs: typeof a) => {

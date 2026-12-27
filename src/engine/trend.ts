@@ -1,21 +1,30 @@
-// e1RM trends, plateau detection and projections. 02 §2.1 (e1RM trend signal), §2.2 (plateau
+// e1RM trends and plateau detection. 02 §2.1 (e1RM trend signal), §2.2 (plateau
 // definition), §8.4 lift_trend / plateau. The validity of e1RM inputs is [M] (LeSuer et al.
 // 1997); using its slope as a plateau detector is an engineering choice [W], so every threshold
 // here is a named constant.
+
+import { LEVEL_WEEKS } from "./stats.ts";
 
 export type Point = { at: number; e1rm: number };
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
 
-/** Rolling median of 3 (02 §2.1: "smoothed (rolling median of 3 sessions)"). */
-export function rollingMedian3(values: readonly number[]): number[] {
-	return values.map((_, i) => {
-		const w = values.slice(Math.max(0, i - 2), i + 1);
-		const s = [...w].sort((a, b) => a - b);
-		const m = Math.floor(s.length / 2);
-		return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-	});
+/**
+ * The level at each point: the best e1RM of the three weeks up to it, the same reading as
+ * Statistics (stats.ts LEVEL_WEEKS). Programmes alternate heavy and light days, so a median of
+ * the last sessions (02 §2.1) read the light day and hid the heavy ones: a lift that went up
+ * looked flat. `points` in time order.
+ */
+export function levelsOf(points: readonly Point[]): number[] {
+	return points.map((p, i) =>
+		points
+			.slice(0, i + 1)
+			.reduce(
+				(m, x) => (x.at > p.at - LEVEL_WEEKS * WEEK ? Math.max(m, x.e1rm) : m),
+				0,
+			),
+	);
 }
 
 /** Ordinary least squares slope of y over x. */
@@ -34,13 +43,13 @@ export function olsSlope(xs: readonly number[], ys: readonly number[]): number {
 }
 
 export type Trend = {
-	/** Slope of the smoothed series in % of its mean per week. */
+	/** Slope of the levels in % of their mean per week. */
 	slopePctWk: number;
 	/** Qualifying sessions in the window. */
 	n: number;
 	/** Weeks between the first and last point in the window. */
 	spanWeeks: number;
-	/** Latest smoothed e1RM. */
+	/** The level now: the best e1RM of the three weeks up to the last point. */
 	current: number | null;
 };
 
@@ -50,22 +59,24 @@ export function liftTrend(
 	now: number,
 	weeks = 6,
 ): Trend {
-	const pts = points
-		.filter((p) => p.at > now - weeks * WEEK && p.at <= now && p.e1rm > 0)
+	const past = points
+		.filter((p) => p.at <= now && p.e1rm > 0)
 		.sort((a, b) => a.at - b.at);
+	const pts = past.filter((p) => p.at > now - weeks * WEEK);
 	if (pts.length === 0)
 		return { slopePctWk: 0, n: 0, spanWeeks: 0, current: null };
-	const smooth = rollingMedian3(pts.map((p) => p.e1rm));
+	// The first levels look back past the window's start.
+	const levels = levelsOf(past).slice(-pts.length);
 	const slopePerMs = olsSlope(
 		pts.map((p) => p.at),
-		smooth,
+		levels,
 	);
-	const mean = smooth.reduce((a, b) => a + b, 0) / smooth.length;
+	const mean = levels.reduce((a, b) => a + b, 0) / levels.length;
 	return {
 		slopePctWk: mean > 0 ? ((slopePerMs * WEEK) / mean) * 100 : 0,
 		n: pts.length,
 		spanWeeks: (pts[pts.length - 1].at - pts[0].at) / WEEK,
-		current: smooth[smooth.length - 1],
+		current: levels[levels.length - 1],
 	};
 }
 
@@ -112,16 +123,4 @@ export function plateauCheck(input: {
 		return fail("low_adherence");
 	if (trend.slopePctWk > PLATEAU_SLOPE_PCT_WK) return fail("progressing");
 	return { plateau: true, trend, because: null };
-}
-
-/**
- * Projected e1RM `weeksAhead` from now if the current trend holds. Gains are capped at 1 %/week
- * (design choice: short noisy series overstate slopes) and a falling trend projects flat, since
- * the plan reacts to it (deload or a fix) rather than letting it continue.
- */
-export const PROJECTION_MAX_PCT_WK = 1;
-export function projectE1rm(t: Trend, weeksAhead: number): number | null {
-	if (t.current == null || t.n < 3) return null;
-	const rate = Math.min(PROJECTION_MAX_PCT_WK, Math.max(0, t.slopePctWk));
-	return t.current * (1 + (rate / 100) * weeksAhead);
 }

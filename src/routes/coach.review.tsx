@@ -64,7 +64,7 @@ function ReviewPage() {
 						<EmptyState
 							icon={<Sparkles className="size-8" />}
 							title={t.review.none}
-							body={t.review.projectedNote}
+							body={t.review.noneBody}
 						/>
 					</Card>
 				)}
@@ -102,7 +102,6 @@ function Review({ review }: { review: ReviewDto }) {
 				</ul>
 			</Card>
 		);
-	const lifts = f.lifts.filter((l) => l.current != null);
 	return (
 		<>
 			{n ? (
@@ -145,45 +144,6 @@ function Review({ review }: { review: ReviewDto }) {
 			{list(t.review.improved, n?.improved ?? f.improved, n ? "ai" : "rules")}
 			{list(t.review.stalled, n?.stalled ?? f.stalled, n ? "ai" : "rules")}
 			{list(t.review.focus, n?.focus ?? f.focus, n ? "ai" : "rules")}
-			{lifts.length > 0 && (
-				<Card>
-					<h2 className="flex items-center gap-2 font-semibold text-muted-foreground text-sm">
-						{t.review.projected}
-						<SourceTag kind="rules" />
-					</h2>
-					<table className="mt-2 w-full text-sm">
-						<thead className="text-left text-muted-foreground text-xs">
-							<tr>
-								<th className="py-1 font-medium">{t.review.colLift}</th>
-								<th className="py-1 text-right font-medium">
-									{t.review.colNow}
-								</th>
-								<th className="py-1 text-right font-medium">
-									{t.review.col4w}
-								</th>
-							</tr>
-						</thead>
-						<tbody className="divide-y">
-							{lifts.map((l) => (
-								<tr key={l.exerciseId}>
-									<td className="py-2 pr-2">{l.name}</td>
-									<td className="py-2 text-right tabular">
-										{fmt.kg(l.current)} kg
-									</td>
-									<td className="py-2 text-right text-muted-foreground tabular">
-										{l.projected4w == null
-											? "–"
-											: `${fmt.kg(l.projected4w)} kg`}
-									</td>
-								</tr>
-							))}
-						</tbody>
-					</table>
-					<p className="mt-2 text-muted-foreground text-xs">
-						{t.review.projectedNote}
-					</p>
-				</Card>
-			)}
 		</>
 	);
 }
