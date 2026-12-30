@@ -32,7 +32,8 @@ export type ReviewInput = {
 	setsPlanned: number;
 	volume: { group: Group; done: number; target: number }[];
 	lifts: ReviewLift[];
-	prs: { name: string; kind: string; value: number }[];
+	/** `value` in kg; `reps` with a "reps" record, the most weight for that many reps. */
+	prs: { name: string; kind: string; value: number; reps?: number | null }[];
 	deload: DeloadCheck | null;
 	nextWeek: { week: number; phase: Phase } | null;
 	readinessAvg: number | null;
@@ -117,13 +118,15 @@ export function reviewFacts(
 				}),
 			);
 	}
-	for (const pr of input.prs.slice(0, 3))
+	for (const pr of input.prs.slice(0, 3)) {
+		const what = pr.reps ? `${kg(pr.value)} × ${pr.reps}` : kg(pr.value);
 		improved.push(
 			tr({
-				en: `New ${pr.kind} record on ${pr.name}: ${pr.kind === "reps" ? pr.value : kg(pr.value)}.`,
-				sv: `Nytt PB (${PR_KIND_SV[pr.kind] ?? pr.kind}) i ${pr.name}: ${pr.kind === "reps" ? pr.value : kg(pr.value)}.`,
+				en: `New ${pr.kind} record on ${pr.name}: ${what}.`,
+				sv: `Nytt PB (${PR_KIND_SV[pr.kind] ?? pr.kind}) i ${pr.name}: ${what}.`,
 			}),
 		);
+	}
 
 	if (input.sessionsPlanned > 0) {
 		const other = input.sessionsOther ?? 0;

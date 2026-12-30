@@ -87,3 +87,26 @@ describe("weeks start at midnight where the user is", () => {
 		});
 	});
 });
+
+test("a rep record reads as weight times reps, in both languages", () => {
+	const now = Date.parse("2026-12-09T12:00:00Z");
+	const improved = (locale: "en" | "sv") =>
+		asUser(createTestUser(undefined, "member", locale), () => {
+			addWorkouts([
+				{
+					at: Date.parse("2026-12-01T17:00:00Z"),
+					exercises: [
+						{ id: BENCH, sets: [...sets(1, 90, 3), ...sets(1, 55, 8)] },
+					],
+				},
+				{
+					at: Date.parse("2026-12-08T17:00:00Z"),
+					exercises: [{ id: BENCH, sets: sets(1, 62.5, 8) }],
+				},
+			]);
+			return weekFacts(MONDAY, now).improved.join("\n");
+		});
+	expect(improved("en")).toContain("New reps record on");
+	expect(improved("en")).toContain(": 62.5 kg × 8.");
+	expect(improved("sv")).toContain(": 62,5 kg × 8.");
+});

@@ -126,6 +126,7 @@ export function weekFacts(week: number, now = Date.now()): ReviewFacts {
 			exerciseId: personalRecords.exerciseId,
 			kind: personalRecords.kind,
 			value: personalRecords.value,
+			reps: personalRecords.reps,
 		})
 		.from(personalRecords)
 		.where(
@@ -140,6 +141,7 @@ export function weekFacts(week: number, now = Date.now()): ReviewFacts {
 			name: data.name(r.exerciseId),
 			kind: r.kind,
 			value: Math.round(r.value * 10) / 10,
+			reps: r.reps,
 		}));
 	const checkins = data.engine.checkins.filter(
 		(c) => c.at >= start && c.at < end,
