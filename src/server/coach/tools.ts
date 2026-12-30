@@ -13,7 +13,7 @@ import { e1rmPoints, type LiftState } from "#/engine/progression.ts";
 import { readinessLevel, readinessScore } from "#/engine/readiness.ts";
 import { isoOf, localDay, startOfDay, weekOf } from "#/engine/run/days.ts";
 import { addedKg, isBodyweightLoad } from "#/engine/settings.ts";
-import { LEVEL_WEEKS } from "#/engine/stats.ts";
+import type { Period } from "#/engine/stats.ts";
 import {
 	formatSeconds,
 	heldOf,
@@ -47,10 +47,13 @@ import { activeConfig, activeProgramme, calendarWeek } from "../programme.ts";
 import { countedSets } from "../records.ts";
 import { userTz } from "../run/runs.ts";
 import { getSettings } from "../settings.ts";
+import { liftChanges } from "../stats.ts";
 import type { ToolSpec } from "./client.ts";
 import { RUN_READ_TOOLS } from "./run-tools.ts";
 
 const DAY = 86_400_000;
+/** The stretch lift trends are read over. */
+const TREND_PERIOD: Period = "3m";
 const r1 = (n: number | null | undefined) =>
 	n == null ? null : Math.round(n * 10) / 10;
 
@@ -337,42 +340,50 @@ function trends(args: { exerciseIds?: string[] }, { data }: ToolCtx) {
 		data.programme?.sessions.find((s) => !s.doneSessionId)?.id ?? null,
 		data.now,
 	);
+	const lifts = ids.filter((id) => data.states[id]).slice(0, 12);
+	const changes = liftChanges(
+		// Added weight on bodyweight work is no estimate of a max.
+		lifts.filter((id) => !isBodyweightLoad(data.infos.get(id))),
+		TREND_PERIOD,
+		data.now,
+	);
 	return {
-		lifts: ids
-			.filter((id) => data.states[id])
-			.slice(0, 12)
-			.map((id) => {
-				const state = data.states[id];
-				const pts = e1rmPoints(state);
-				const t = liftTrend(pts, data.now);
-				const p = plateauCheck({
-					points: pts,
-					now: data.now,
-					deloadAts: state.exposures
-						.filter((e) => e.mode === "deload")
-						.map((e) => e.at),
-					adherence: null,
-				});
-				const next = data.programme?.sessions
-					.filter((s) => !s.doneSessionId)
-					.flatMap((s) => s.exercises)
-					.find((e) => e.exerciseId === id);
-				return {
-					exercise: data.name(id),
-					exerciseId: id,
-					currentE1rmKg: r1(t.current),
-					bestE1rmKg: r1(Math.max(0, ...pts.map((x) => x.e1rm))),
-					// Two stretches to compare, or no trend yet.
-					trendPctPerWeek: t.spanWeeks >= LEVEL_WEEKS ? r1(t.slopePctWk) : null,
-					sessionsIn6Weeks: t.n,
-					plateau: p.plateau,
-					notPlateauBecause: p.because,
-					lpStalls: state.stalls,
-					lastMode: state.exposures.at(-1)?.mode ?? null,
-					nextPrescription: next ? prescriptionFor(ctx, id, next).text : null,
-				};
-			}),
-		note: "currentE1rmKg is the best of the last three weeks with the lift. There is no forecast: if asked, say what the trend is and don't predict a number.",
+		lifts: lifts.map((id) => {
+			const state = data.states[id];
+			const pts = e1rmPoints(state);
+			const t = liftTrend(pts, data.now);
+			const change = changes.get(id);
+			const p = plateauCheck({
+				points: pts,
+				now: data.now,
+				deloadAts: state.exposures
+					.filter((e) => e.mode === "deload")
+					.map((e) => e.at),
+				adherence: null,
+			});
+			const next = data.programme?.sessions
+				.filter((s) => !s.doneSessionId)
+				.flatMap((s) => s.exercises)
+				.find((e) => e.exerciseId === id);
+			return {
+				exercise: data.name(id),
+				exerciseId: id,
+				currentE1rmKg: r1(t.current),
+				bestE1rmKg: r1(Math.max(0, ...pts.map((x) => x.e1rm))),
+				trendPctPerWeek:
+					change?.status === "ok" ? r1(change.pct / change.weeks) : null,
+				trendOverWeeks: change?.status === "ok" ? change.weeks : null,
+				ordinaryWeeksNeededForTrend:
+					change?.status === "weeks" ? change.more : null,
+				sessionsIn6Weeks: t.n,
+				plateau: p.plateau,
+				notPlateauBecause: p.because,
+				lpStalls: state.stalls,
+				lastMode: state.exposures.at(-1)?.mode ?? null,
+				nextPrescription: next ? prescriptionFor(ctx, id, next).text : null,
+			};
+		}),
+		note: "currentE1rmKg is the best of the last three weeks with the lift. trendPctPerWeek leaves out ramp-in and deload weeks, where loads are held back on purpose; when it is null there is no trend yet, so don't call the lift rising or falling. There is no forecast: if asked, say what the trend is and don't predict a number.",
 	};
 }
 

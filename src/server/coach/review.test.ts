@@ -330,3 +330,61 @@ describe("the automatic review, Monday morning", () => {
 		});
 	});
 });
+
+test("the coach's lift trend leaves out the ramp-in, like the statistics", () => {
+	setSystemTime(new Date("2026-11-30T08:00:00Z"));
+	const DAY = 86_400_000;
+	const u = createTestUser();
+	asUser(u, () => {
+		programme();
+		// Two ramp-in weeks at rising loads, then build weeks adding 1 kg a week.
+		const kg = [50, 62, 75, 76, 77, 78, 79, 80, 81];
+		const plan = activeProgramme()?.sessions ?? [];
+		const first = Date.parse("2026-11-30T17:00:00Z");
+		addWorkouts(
+			kg.map((load, week) => {
+				const s = plan.find((x) => x.week === Math.min(week + 1, 5));
+				return {
+					at: first + week * 7 * DAY,
+					routineId: s?.id,
+					programmeId: s?.programmeId,
+					exercises: [{ id: BENCH, sets: sets(3, load, 5) }],
+				};
+			}),
+		);
+		const trend = (weeks: number) => {
+			const now = first + (weeks - 1) * 7 * DAY + DAY;
+			setSystemTime(new Date(now));
+			const { lifts } = tool(
+				"get_lift_trends",
+				{ exerciseIds: [BENCH] },
+				now,
+			) as {
+				lifts: {
+					trendPctPerWeek: number | null;
+					ordinaryWeeksNeededForTrend: number | null;
+				}[];
+			};
+			const s = stats("3m", now);
+			const change =
+				s.goal === "strength"
+					? s.lifts.find((l) => l.exerciseId === BENCH)?.change
+					: null;
+			return { coach: lifts[0], change };
+		};
+		// From 50 to 76 kg is the plan letting go, not a trend.
+		const early = trend(4);
+		expect(early.change?.status).toBe("weeks");
+		expect(early.coach.trendPctPerWeek).toBeNull();
+		expect(early.coach.ordinaryWeeksNeededForTrend).toBeGreaterThan(0);
+
+		const later = trend(9);
+		if (later.change?.status !== "ok") throw new Error("a trend by now");
+		expect(later.coach.trendPctPerWeek).toBeCloseTo(
+			later.change.pct / later.change.weeks,
+			0,
+		);
+		expect(later.coach.trendPctPerWeek).toBeGreaterThan(0.5);
+		expect(later.coach.trendPctPerWeek).toBeLessThan(2);
+	});
+});

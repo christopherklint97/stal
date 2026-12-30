@@ -43,6 +43,7 @@ import {
 	COMPARE_MIN_WEEKS,
 	type DayRange,
 	insights,
+	type LiftChange,
 	type LiftPoint,
 	liftTrend,
 	type Period,
@@ -476,7 +477,6 @@ function daysOf(
 function liftsOf(
 	all: readonly Workout[],
 	current: readonly Workout[],
-	/** The sets read already; a workout without an entry is looked up here. */
 	bySession: ReadonlyMap<string, readonly WorkingSet[]>,
 	infos: ReadonlyMap<string, ExerciseSummary>,
 	plan: ProgrammeHistory,
@@ -507,6 +507,22 @@ function liftsOf(
 		.slice(0, LIFTS_MAX)
 		.map(([id]) => id);
 	if (chosen.length === 0) return [];
+	const points = liftPoints(all, chosen, bySession, plan);
+	return chosen.map((id) => ({
+		exerciseId: id,
+		name: infos.get(id)?.name ?? id,
+		...liftTrend(points.get(id) ?? [], from),
+	}));
+}
+
+/** Every workout's best estimated 1RM in these lifts, and whether it was planned light. */
+function liftPoints(
+	all: readonly Workout[],
+	lifts: readonly string[],
+	/** The sets read already; a workout without an entry is looked up here. */
+	bySession: ReadonlyMap<string, readonly WorkingSet[]>,
+	plan: ProgrammeHistory,
+): Map<string, LiftPoint[]> {
 	/** Per workout and lift: the best estimate, and whether effort was rated. */
 	const bests = new Map<
 		string,
@@ -523,7 +539,7 @@ function liftsOf(
 	};
 	for (const [id, sets] of bySession)
 		for (const x of sets)
-			if (x.e1rmKg != null && chosen.includes(x.exerciseId))
+			if (x.e1rmKg != null && lifts.includes(x.exerciseId))
 				add(id, x.exerciseId, x.e1rmKg, rirOf(x) != null);
 	const older = all.filter((w) => !bySession.has(w.id));
 	if (older.length)
@@ -544,7 +560,7 @@ function liftsOf(
 				and(
 					setCounts(undefined, true),
 					lte(sessions.startedAt, older[older.length - 1].startedAt),
-					inArray(setLogs.exerciseId, chosen),
+					inArray(setLogs.exerciseId, lifts),
 					ne(setLogs.setType, "warmup"),
 					isNotNull(setLogs.e1rmKg),
 				),
@@ -562,11 +578,27 @@ function liftsOf(
 				light: (plan.planOf(w)?.phase ?? "build") !== "build",
 				rated: b.rated,
 			});
-	return chosen.map((id) => ({
-		exerciseId: id,
-		name: infos.get(id)?.name ?? id,
-		...liftTrend(points.get(id) ?? [], from),
-	}));
+	return points;
+}
+
+/**
+ * How these lifts changed over a period, read as in the statistics: light weeks are planned
+ * light, so what follows them is no progress yet. For the coach.
+ */
+export function liftChanges(
+	lifts: readonly string[],
+	period: Period,
+	now = Date.now(),
+): Map<string, LiftChange> {
+	const tz = userTz();
+	const today = localDay(now, tz);
+	const all = workouts(tz, today);
+	if (all.length === 0 || lifts.length === 0) return new Map();
+	const { from } = periodRange(period, today, all[0].day);
+	const points = liftPoints(all, lifts, new Map(), programmeHistory(tz));
+	return new Map(
+		[...points].map(([id, list]) => [id, liftTrend(list, from).change]),
+	);
 }
 
 /** The latest sets that beat something in these workouts, with everything each one beat. */

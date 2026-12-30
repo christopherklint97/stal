@@ -34,7 +34,7 @@ type Lift = {
 	exercise: string;
 	exerciseId: string;
 	currentE1rmKg: number | null;
-	trendPctPerWeek: number;
+	trendPctPerWeek: number | null;
 	plateau: boolean;
 	nextPrescription: string | null;
 };
@@ -306,7 +306,7 @@ export const fixtureChat: ChatFn = async (req) => {
 		const stuck =
 			lifts.find((l) => l.plateau && named(l)) ??
 			lifts.find((l) => l.plateau) ??
-			lifts.find((l) => l.trendPctPerWeek <= 0.25);
+			lifts.find((l) => (l.trendPctPerWeek ?? 1) <= 0.25);
 		if (
 			/plateau|stuck|stall/.test(q) &&
 			stuck &&
@@ -321,7 +321,7 @@ export const fixtureChat: ChatFn = async (req) => {
 			.slice(0, 4)
 			.map(
 				(l) =>
-					`- ${l.exercise}: e1RM ${l.currentE1rmKg ?? "–"} kg, ${l.trendPctPerWeek >= 0 ? "+" : ""}${l.trendPctPerWeek} %/week.`,
+					`- ${l.exercise}: e1RM ${l.currentE1rmKg ?? "–"} kg, ${l.trendPctPerWeek == null ? "no trend yet" : `${l.trendPctPerWeek >= 0 ? "+" : ""}${l.trendPctPerWeek} %/week`}.`,
 			);
 		return say(`Here's where your main lifts stand:\n${lines.join("\n")}`);
 	}
