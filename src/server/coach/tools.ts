@@ -658,7 +658,7 @@ export const TOOLS: Record<string, Tool> = {
 		write: true,
 		spec: fn(
 			"propose_exercise_change",
-			"Draft a change to one exercise everywhere in the remaining programme: sets per session, rep range, target RIR, or a fixed load (null clears it). Deload weeks keep their reduced plan.",
+			"Draft a change to one exercise everywhere in the remaining programme: sets per session, rep range, target RIR, or a fixed load (null clears it). Deload weeks keep their reduced plan; nothing can get harder (more sets, more load or fewer reps in reserve) while ramp-in weeks remain.",
 			{
 				exerciseId: { type: "string" },
 				changes: {
