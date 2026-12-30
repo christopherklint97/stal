@@ -472,7 +472,10 @@ export type CalendarWeek = {
 	other: number;
 	/** Working sets done in all of them. */
 	setsDone: number;
-	/** What those workouts planned: a programme session's sets, else what was done. */
+	/**
+	 * What those workouts planned (a programme session's sets, else what was done), and the
+	 * sets of the planned workouts that weren't done.
+	 */
 	setsPlanned: number;
 };
 
@@ -513,18 +516,24 @@ export function calendarWeek(
 	const plan = programmeHistory(tz);
 	const done = plan.doneOf(rows.map((r) => ({ ...r, sets: setsIn(r.id) })));
 	const routine = new Map(programme.sessions.map((r) => [r.id, r]));
+	const setsOf = (r: ProgrammeDto["sessions"][number]) =>
+		r.exercises.reduce((m, e) => m + e.sets, 0);
 	let setsDone = 0;
 	let setsPlanned = 0;
 	for (const r of rows) {
 		const n = setsIn(r.id);
-		const planned = r.routineId ? routine.get(r.routineId) : undefined;
+		const session = r.routineId ? routine.get(r.routineId) : undefined;
 		setsDone += n;
-		setsPlanned += planned
-			? planned.exercises.reduce((m, e) => m + e.sets, 0)
-			: n;
+		setsPlanned += session ? setsOf(session) : n;
 	}
+	const planned = plan.plannedIn(week, today) ?? 0;
+	// A missed workout is still next in the programme, so its sets are the plan's next ones.
+	for (const r of programme.sessions
+		.filter((s) => !s.doneSessionId)
+		.slice(0, Math.max(0, planned - done)))
+		setsPlanned += setsOf(r);
 	return {
-		planned: plan.plannedIn(week, today) ?? 0,
+		planned,
 		done,
 		other: rows.length - done,
 		setsDone,

@@ -90,6 +90,12 @@ describe("sessions per week follow the calendar, not the programme week", () => 
 		expect(facts.sessionsDone).toBe(2);
 		expect(facts.sessionsPlanned).toBe(4);
 		expect(facts.stalled).toContain("2 of 4 planned sessions done.");
+		// The sets of the two missed ones are planned too, not only those of the two done.
+		const sessions = asUser(u, () => activeProgramme(now))?.sessions ?? [];
+		const sets = (list: typeof sessions) =>
+			list.flatMap((x) => x.exercises).reduce((n, e) => n + e.sets, 0);
+		expect(facts.setsDone).toBe(2);
+		expect(facts.setsPlanned).toBe(sets(sessions.slice(3, 7)));
 	});
 
 	test("the first week plans only the lifting days from the start on", () => {
