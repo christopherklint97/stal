@@ -983,7 +983,15 @@ export function runReview(
 	const s = plan ? runningState(now) : null;
 	// A finished week's planned runs are the ones it had on its last day.
 	const last = startOfDay(start + 7, userTz()) - 1;
-	const planned = now > last && plan ? runningState(last).week : s?.week;
+	// A plan that was made or starts after the week planned nothing in it.
+	const row = activeRow();
+	const existed =
+		row != null && row.createdAt <= last && dayOf(row.startDate) < start + 7;
+	const planned = !existed
+		? null
+		: now > last
+			? runningState(last).week
+			: s?.week;
 	// Runs that no longer fit are missed; runs the plan held back for pain never were planned.
 	const runsPlanned =
 		planned?.start === start

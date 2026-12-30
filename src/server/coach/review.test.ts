@@ -329,6 +329,25 @@ describe("the automatic review, Monday morning", () => {
 			expect(stalled.join(" ")).toContain("1 of 3 planned runs done");
 		});
 	});
+
+	test("a run plan made or starting after the week planned nothing in it", () => {
+		const now = Date.parse("2026-12-28T05:10:00Z");
+		for (const [made, startDate] of [
+			["2026-12-28T04:30:00Z", "2026-12-28"],
+			["2026-12-28T04:30:00Z", "2026-12-21"],
+			["2026-12-23T09:00:00Z", "2026-12-28"],
+		])
+			asUser(createTestUser(), () => {
+				setSystemTime(new Date(made));
+				createRunPlan(
+					runPlanInput.parse({ goal: "run30", startDate, ready: true }),
+				);
+				setSystemTime(new Date(now));
+				const { running, stalled } = weekFacts(dayOf("2026-12-21"), now);
+				expect(running?.runsPlanned ?? null).toBeNull();
+				expect(stalled.join(" ")).not.toContain("planned runs");
+			});
+	});
 });
 
 test("the coach's lift trend leaves out the ramp-in, like the statistics", () => {
