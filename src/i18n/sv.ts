@@ -343,7 +343,7 @@ export const sv: Messages = {
 	},
 	volume: {
 		title: "Veckovolym",
-		help: "Tunga set per muskelgrupp den här veckan (set på RIR 4 eller tyngre; sekundära muskler räknas till hälften) mot målet.",
+		help: "Tunga set per muskelgrupp den här veckan (set på RIR 4 eller tyngre som tränar muskeln direkt) mot målet.",
 		week: "Veckan från {date}",
 		prev: "Föregående vecka",
 		next: "Nästa vecka",

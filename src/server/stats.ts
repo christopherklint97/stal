@@ -53,7 +53,7 @@ import {
 	weekStreak,
 } from "#/engine/stats.ts";
 import { isTimedSet, tonnageOf } from "#/engine/timed.ts";
-import { boundsOf, isHardSet, plannedSetsByGroup } from "#/engine/volume.ts";
+import { boundsOf, directSetsByGroup, isHardSet } from "#/engine/volume.ts";
 import type {
 	ExerciseSummary,
 	HealthStats,
@@ -370,7 +370,7 @@ function strengthStats(period: Period, now: number): StrengthStats {
 				for (const s of setsOf(w.id))
 					if (isHardSet({ setType: s.setType, rir: volumeRir(s) }))
 						addTo(hard, s.exerciseId, 1);
-			const groups = plannedSetsByGroup(
+			const groups = directSetsByGroup(
 				[...hard].map(([exerciseId, n]) => ({ exerciseId, sets: n })),
 				(id) => infos.get(id),
 			);
@@ -378,13 +378,15 @@ function strengthStats(period: Period, now: number): StrengthStats {
 				addTo(hardTotals, id, n);
 				const e = infos.get(id);
 				if (!e) continue;
+				// The same direct sets as the week's, so they add up to them.
 				for (const [g, share] of groupWeights(e.primary, e.secondary)) {
+					if (share < 1) continue;
 					let m = groupExercises.get(g);
 					if (!m) {
 						m = new Map();
 						groupExercises.set(g, m);
 					}
-					addTo(m, id, share * n);
+					addTo(m, id, n);
 				}
 			}
 			const t = totals(list);

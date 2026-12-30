@@ -11,8 +11,10 @@ import { db } from "#/db/index.ts";
 import { dayOf } from "#/engine/run/days.ts";
 import { asUser, createTestUser } from "#/test/users.ts";
 import { addWorkouts, type TestSet } from "#/test/workouts.ts";
+import { volumeLoad } from "../engine.ts";
 import { ensureExercises } from "../exercise-seed.ts";
 import { createProgramme } from "../programme.ts";
+import { stats } from "../stats.ts";
 import { weekFacts } from "./review.ts";
 import { loadCoachData, TOOLS } from "./tools.ts";
 
@@ -109,4 +111,40 @@ test("a rep record reads as weight times reps, in both languages", () => {
 	expect(improved("en")).toContain("New reps record on");
 	expect(improved("en")).toContain(": 62.5 kg × 8.");
 	expect(improved("sv")).toContain(": 62,5 kg × 8.");
+});
+
+test("only direct sets are held against a target: benching isn't triceps work", () => {
+	const now = Date.parse("2026-12-13T17:00:00Z");
+	setSystemTime(new Date(now));
+	asUser(createTestUser(), () => {
+		programme();
+		addWorkouts([
+			{
+				at: Date.parse("2026-12-08T17:00:00Z"),
+				exercises: [{ id: BENCH, sets: sets(9, 60, 8) }],
+			},
+		]);
+		const facts = weekFacts(MONDAY, now);
+		const review = Object.fromEntries(facts.volume.map((v) => [v.group, v]));
+		expect(review.triceps.target).toBeGreaterThan(0);
+		expect(review.triceps.done).toBe(0);
+		expect(review.chest.done).toBe(9);
+		expect(facts.stalled.join(" ")).toContain(
+			`triceps 0/${review.triceps.target}`,
+		);
+
+		const coach = tool("get_weekly_volume", {}, now) as {
+			groups: { group: string; hardSets: number }[];
+		};
+		expect(coach.groups.find((g) => g.group === "triceps")?.hardSets).toBe(0);
+
+		const s = stats("4w", now);
+		if (s.goal !== "strength") throw new Error("strength statistics expected");
+		expect(s.weeks.at(-1)?.groups).toEqual({ chest: 9 });
+		expect(s.muscles.map((m) => m.group)).toEqual(["chest"]);
+
+		// How hard the week was still counts the muscles that helped.
+		const load = volumeLoad(Date.parse("2026-12-07"), now);
+		expect(load).toMatchObject({ chest: 9, triceps: 4.5 });
+	});
 });

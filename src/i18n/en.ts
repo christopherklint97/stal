@@ -341,7 +341,7 @@ export const en = {
 	},
 	volume: {
 		title: "Weekly volume",
-		help: "Hard sets per muscle group this week (sets at RIR 4 or harder; secondary muscles count half) against the target.",
+		help: "Hard sets per muscle group this week (sets at RIR 4 or harder that train the muscle directly) against the target.",
 		week: "Week of {date}",
 		prev: "Previous week",
 		next: "Next week",

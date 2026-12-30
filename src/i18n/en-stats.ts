@@ -78,7 +78,7 @@ export const stats = {
 
 	muscles: {
 		title: "Muscles",
-		help: "Hard sets per muscle and week (RIR 4 or harder; helping muscles count half) against that week's target. Tap a muscle for more.",
+		help: "Hard sets per muscle and week (RIR 4 or harder, exercises that train the muscle directly) against that week's target. Tap a muscle for more.",
 		average: "sets a week",
 		untargeted: "Trained, no target",
 		detail: "{group} per week",
@@ -89,7 +89,7 @@ export const stats = {
 		ofTarget: "{n} sets, target {target}",
 		behind: "Exercises behind it",
 		behindHelp:
-			"Sets in the whole period. An exercise that only helps the muscle counts half.",
+			"Sets in the whole period, from exercises that train the muscle directly.",
 		none: "No hard sets in this period.",
 		balance: "Balance",
 		balanceHelp:

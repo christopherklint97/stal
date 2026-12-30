@@ -83,7 +83,7 @@ export const stats: typeof en = {
 
 	muscles: {
 		title: "Muskler",
-		help: "Tunga set per muskel och vecka (RIR 4 eller tyngre, hjälpande muskler räknas till hälften) mot den veckans mål. Tryck på en muskel för mer.",
+		help: "Tunga set per muskel och vecka (RIR 4 eller tyngre, övningar som tränar muskeln direkt) mot den veckans mål. Tryck på en muskel för mer.",
 		average: "set i veckan",
 		untargeted: "Tränad, inget mål",
 		detail: "{group} per vecka",
@@ -93,8 +93,7 @@ export const stats: typeof en = {
 		sets: "{n} set",
 		ofTarget: "{n} set, mål {target}",
 		behind: "Övningarna bakom",
-		behindHelp:
-			"Set i hela perioden. En övning där muskeln bara hjälper till räknas till hälften.",
+		behindHelp: "Set i hela perioden, från övningar som tränar muskeln direkt.",
 		none: "Inga tunga set i perioden.",
 		balance: "Balans",
 		balanceHelp:

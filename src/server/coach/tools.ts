@@ -432,7 +432,7 @@ function volume(args: { weeksAgo?: number }, { data }: ToolCtx) {
 	);
 	return {
 		weekStarting: isoOf(monday),
-		note: "Hard sets (RIR ≤ 4): direct sets count 1, synergist sets ½. Targets are weekly direct sets.",
+		note: "Hard sets (RIR ≤ 4) of exercises that train the group directly, the same sets the weekly targets count. Work where a muscle only helps isn't included: triceps in a bench press, for example.",
 		groups: rows
 			.filter((r) => r.done > 0 || r.target > 0)
 			.map((r) => ({

@@ -65,7 +65,7 @@ import type {
 import { extraOf } from "#/lib/extra.ts";
 import { mineAnd, owned, uid } from "../context.ts";
 import { runDayAdjustment } from "../daily-checkin.ts";
-import { exerciseInfos, recentCheckins, weeklyVolume } from "../engine.ts";
+import { exerciseInfos, recentCheckins, volumeLoad } from "../engine.ts";
 import {
 	goalOf,
 	healthLiftDays,
@@ -774,12 +774,11 @@ function loadWeeks(c: Computed): RunningDto["load"] {
 	for (let i = 5; i >= 0; i--) {
 		const start = c.week - i * 7;
 		const rs = c.runs.filter((r) => r.day >= start && r.day < start + 7);
-		const vol = weeklyVolume(start * DAY, (start + 7) * DAY, null, infos);
-		const legs = vol
-			.filter((v) =>
-				["quads", "hamstrings", "glutes", "calves"].includes(v.group),
-			)
-			.reduce((n, v) => n + v.done, 0);
+		const load = volumeLoad(start * DAY, (start + 7) * DAY, infos);
+		const sum = (groups: readonly (keyof typeof load)[]) =>
+			groups.reduce((n, g) => n + (load[g] ?? 0), 0);
+		const legs = sum(["quads", "hamstrings", "glutes", "calves"]);
+		const all = sum(Object.keys(load) as (keyof typeof load)[]);
 		out.push({
 			start,
 			runMinutes: Math.round(rs.reduce((n, r) => n + r.durationS / 60, 0)),
@@ -787,7 +786,7 @@ function loadWeeks(c: Computed): RunningDto["load"] {
 				Math.round(rs.reduce((n, r) => n + (r.distanceM ?? 0) / 1000, 0) * 10) /
 				10,
 			legSets: Math.round(legs * 10) / 10,
-			sets: Math.round(vol.reduce((n, v) => n + v.done, 0) * 10) / 10,
+			sets: Math.round(all * 10) / 10,
 		});
 	}
 	return out;

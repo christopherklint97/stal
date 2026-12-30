@@ -45,7 +45,10 @@ export type MuscleMap = (
 export const isHardSet = (s: Pick<CountedSet, "setType" | "rir">): boolean =>
 	s.setType !== "warmup" && (s.rir == null || s.rir <= HARD_SET_MAX_RIR);
 
-/** Hard sets per group from logged sets (fractional counting). */
+/**
+ * Hard sets per group from logged sets, helping muscles counted half. This is a measure of load;
+ * targets are direct sets, so hold those against `directSetsByGroup`.
+ */
 export function hardSetsByGroup(
 	sets: readonly CountedSet[],
 	muscles: MuscleMap,
@@ -61,22 +64,7 @@ export function hardSetsByGroup(
 	return out;
 }
 
-/** Sets per group from counts per exercise, planned or done (same counting). */
-export function plannedSetsByGroup(
-	items: readonly { exerciseId: string; sets: number }[],
-	muscles: MuscleMap,
-): Partial<Record<Group, number>> {
-	const out: Partial<Record<Group, number>> = {};
-	for (const it of items) {
-		const m = muscles(it.exerciseId);
-		if (!m) continue;
-		for (const [g, w] of groupWeights(m.primary, m.secondary))
-			out[g] = (out[g] ?? 0) + w * it.sets;
-	}
-	return out;
-}
-
-/** Direct (primary-muscle) planned sets per group, the unit targets are written in. */
+/** Direct (primary-muscle) sets per group, planned or done: the unit targets are written in. */
 export function directSetsByGroup(
 	items: readonly { exerciseId: string; sets: number }[],
 	muscles: MuscleMap,
