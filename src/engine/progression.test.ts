@@ -92,6 +92,9 @@ describe("linear progression (main lifts)", () => {
 	test("a top set harder than RPE 8.5 is a stall even with all reps", () => {
 		const s = fold([exposure(1, 80, [5, 5, 5], { rir: 1 })]);
 		expect(s.stalls).toBe(1);
+		expect(prescribe(main(s)).text).toBe(
+			"Same weight: all reps done, but the hardest set was close to failure (stall 1 of 2)",
+		);
 	});
 
 	test("after 2 stalls switches to an RPE top set and −10 % back-offs", () => {
@@ -251,5 +254,140 @@ describe("deloads and readiness", () => {
 		expect(
 			readinessLevel({ sleep: 3, soreness: 3, stress: 3 }, earlier),
 		).toMatchObject({ level: "low", reason: "baseline" });
+	});
+});
+
+describe("a load already lifted with room to spare is never planned lighter", () => {
+	const HEAVY = { repMin: 5, repMax: 8 };
+	const LIGHT = { repMin: 8, repMax: 10 };
+	const plan = (
+		range: typeof HEAVY,
+		role: "main" | "secondary" | "accessory",
+		targetRir = 3,
+		sets = 3,
+	) => ({ ...range, role, targetRir, sets, targetLoadKg: null });
+	/** Rated straight sets at the ghost load `told`. */
+	const done = (
+		i: number,
+		kg: number,
+		reps: number[],
+		rirs: number[],
+		range: { repMin: number; repMax: number },
+		opts: { mode?: Exposure["mode"]; targetRir?: number; told?: number } = {},
+	): Exposure => {
+		const e = exposure(i, kg, reps, {
+			...range,
+			mode: opts.mode ?? "ramp",
+			targetRir: opts.targetRir ?? 3,
+		});
+		return {
+			...e,
+			sets: e.sets.map((s, n) => ({
+				...s,
+				setType: "working",
+				rir: rirs[n],
+				targetKg: opts.told ?? kg,
+			})),
+		};
+	};
+	const easy = [4, 4, 4];
+
+	test("the first build week starts at the heavy day's load, not the light days'", () => {
+		const s = fold([
+			done(1, 50, [10, 10], [4, 4], LIGHT),
+			done(2, 60, [8, 8, 8], [4, 4, 2], HEAVY, { told: 50 }),
+			done(3, 50, [10, 10, 10], easy, LIGHT),
+		]);
+		const p = prescribe(
+			main(s, { plan: plan(HEAVY, "main"), baselineE1rm: null }),
+		);
+		expect(p.mode).toBe("lp");
+		expect(p.sets[0]).toEqual({ kg: 60, reps: 8 });
+		expect(p.text).toBe(
+			"8 reps at RIR 3 · You did 60 kg × 8 with 4 reps in reserve recently",
+		);
+	});
+
+	test("the heavy day isn't planned below what the light day lifted since", () => {
+		const s = fold([
+			done(1, 50, [8, 8, 8], easy, HEAVY, { mode: "lp" }),
+			done(2, 60, [8, 8, 8], [2.5, 2.5, 2.5], LIGHT, { mode: "double" }),
+		]);
+		expect(prescribe(main(s, { plan: plan(HEAVY, "main") })).sets[0].kg).toBe(
+			60,
+		);
+	});
+
+	test("double progression starts the new load at least there too", () => {
+		const s = fold([
+			done(1, 60, [10, 10, 10], easy, LIGHT, { mode: "double" }),
+			done(2, 70, [8, 8, 8], [2.5, 2.5, 2.5], HEAVY, { mode: "lp" }),
+		]);
+		const p = prescribe(main(s, { plan: plan(LIGHT, "secondary") }));
+		expect(p.sets[0]).toEqual({ kg: 70, reps: 8 });
+		expect(p.text).toContain("+10 kg: hit 3×10 at RIR 4 · You did 70 kg × 8");
+	});
+
+	test("a rated 15-rep lift doesn't get lighter week by week", () => {
+		const range = { repMin: 12, repMax: 15 };
+		const s = fold([
+			done(1, 30, [15], [2], range, { targetRir: 4 }),
+			done(2, 25, [15], [2.5], range, { targetRir: 4 }),
+		]);
+		const p = prescribe(
+			main(s, {
+				plan: plan(range, "accessory", 3, 1),
+				loadType: "machine",
+				phase: "ramp_in",
+				baselineE1rm: null,
+			}),
+		);
+		expect(p.sets[0].kg).toBe(25);
+	});
+
+	test("harder than planned, too few reps or sets, or unrated: not proven", () => {
+		const next = (e: Exposure) =>
+			prescribe(
+				main(fold([e, done(2, 50, [10, 10, 10], easy, LIGHT)]), {
+					plan: plan(HEAVY, "main"),
+					baselineE1rm: null,
+				}),
+			).text;
+		const ok = done(1, 60, [8, 8, 8], [3, 3, 3], HEAVY);
+		expect(next(ok)).toContain("You did 60 kg");
+		expect(next(done(1, 60, [8, 8, 8], [2, 2, 1], HEAVY))).not.toContain(
+			"You did",
+		);
+		expect(next(done(1, 60, [8, 8, 6], [3, 3, 3], HEAVY))).not.toContain(
+			"You did",
+		);
+		expect(next({ ...ok, targetSets: 4 })).not.toContain("You did");
+		expect(
+			next({ ...ok, sets: ok.sets.map((s) => ({ ...s, rir: null })) }),
+		).not.toContain("You did 60 kg");
+	});
+
+	test("a worse session since then cancels it; so do three weeks", () => {
+		const good = done(1, 60, [8, 8, 8], easy, HEAVY);
+		const over = { plan: plan(HEAVY, "main"), baselineE1rm: null };
+		const worse = fold([good, done(2, 57.5, [8, 8, 7], [1, 0, 0], HEAVY)]);
+		expect(prescribe(main(worse, over)).text).not.toContain("You did");
+		const s = fold([good]);
+		const at = s.exposures[0].at;
+		expect(
+			prescribe(main(s, { ...over, now: at + 22 * DAY })).text,
+		).not.toContain("You did");
+	});
+
+	test("deloads and lighter weeks still go lighter", () => {
+		const s = fold([done(1, 60, [8, 8, 8], easy, HEAVY)]);
+		const over = { plan: plan(HEAVY, "main") };
+		expect(
+			prescribe(main(s, { ...over, phase: "deload" })).sets[0].kg,
+		).toBeLessThan(60);
+		expect(
+			prescribe(main(s, { ...over, phase: "ramp_in", loadMultiplier: 0.9 }))
+				.text,
+		).not.toContain("You did");
 	});
 });
