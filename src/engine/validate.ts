@@ -197,17 +197,21 @@ function directByGroup(
 }
 
 /**
- * Harder than before: sets up, fewer reps in reserve, a heavier fixed load, or so few reps that
- * the load goes up. An empty RIR is what the engine plans for it (DEFAULT_RIR), so clearing or
- * setting one compares against that.
+ * Harder than before: sets up, fewer reps in reserve, a fixed load heavier than the planned one
+ * (without one: than the last top set, `lastKg`), or so few reps that the load goes up. An empty
+ * RIR is what the engine plans for it (DEFAULT_RIR), so clearing or setting one compares against
+ * that.
  */
-function isHarder(before: PlanItem, after: PlanItem): boolean {
+function isHarder(
+	before: PlanItem,
+	after: PlanItem,
+	lastKg: number | null,
+): boolean {
+	const kg = before.targetLoadKg ?? lastKg;
 	return (
 		after.sets > before.sets ||
 		(after.targetRir ?? DEFAULT_RIR) < (before.targetRir ?? DEFAULT_RIR) ||
-		(after.targetLoadKg != null &&
-			(before.targetLoadKg == null ||
-				after.targetLoadKg > before.targetLoadKg)) ||
+		(after.targetLoadKg != null && (kg == null || after.targetLoadKg > kg)) ||
 		after.repMax < before.repMin
 	);
 }
@@ -216,8 +220,12 @@ function isHarder(before: PlanItem, after: PlanItem): boolean {
  * More work than before: harder, or more reps. A higher rep range means lighter loads at the
  * same effort, so the ramp-in allows it, but a sore joint or a due deload shouldn't get it.
  */
-export const isIncrease = (before: PlanItem, after: PlanItem): boolean =>
-	isHarder(before, after) ||
+const isIncrease = (
+	before: PlanItem,
+	after: PlanItem,
+	lastKg: number | null,
+): boolean =>
+	isHarder(before, after, lastKg) ||
 	after.repMin > before.repMin ||
 	after.repMax > before.repMax;
 
@@ -897,7 +905,10 @@ export function validateDraft(
 		checked.add(key);
 		checkItem(e.after, ex, ctx, violations);
 	}
-	const increases = res.edits.some((e) => isIncrease(e.before, e.after));
+	const lastKg = ctx.lastTopKg(ex.id);
+	const increases = res.edits.some((e) =>
+		isIncrease(e.before, e.after, lastKg),
+	);
 	if (increases) {
 		if (plan.deloadRecommended)
 			violations.push({
@@ -925,7 +936,8 @@ export function validateDraft(
 			w.phase === "ramp_in" &&
 			w.sessions.some((s) =>
 				res.edits.some(
-					(e) => e.routineId === s.routineId && isHarder(e.before, e.after),
+					(e) =>
+						e.routineId === s.routineId && isHarder(e.before, e.after, lastKg),
 				),
 			),
 	);

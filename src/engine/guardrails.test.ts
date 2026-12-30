@@ -395,7 +395,10 @@ describe("draft validation", () => {
 		};
 		// RIR 2 is what the build plans, but harder than the 3 of the ramp-in session.
 		expect(squat({ targetRir: 2 })).toEqual(["increase_ramp_in"]);
+		// The last top set was 100 kg.
 		expect(squat({ targetLoadKg: 105 })).toEqual(["increase_ramp_in"]);
+		expect(squat({ targetLoadKg: 100 })).toEqual([]);
+		expect(squat({ targetLoadKg: 40 })).toEqual([]);
 		expect(squat({ repMin: 3, repMax: 5 })).toEqual(["increase_ramp_in"]);
 		// Easier and lighter-load rep ranges are fine, and all of it once the ramp-in is over.
 		expect(squat({ targetRir: 4 })).toEqual([]);
@@ -406,6 +409,23 @@ describe("draft validation", () => {
 			{ repMin: 3, repMax: 5 },
 		])
 			expect(squat(c, plan())).toEqual([]);
+	});
+
+	test("a fixed load is compared with the planned one before the last top set", () => {
+		const p = plan({ deloadRecommended: true });
+		for (const w of p.weeks)
+			for (const s of w.sessions) s.exercises[0].targetLoadKg = 80;
+		const codes = (targetLoadKg: number) =>
+			validateDraft(
+				{
+					kind: "tweak_exercise",
+					exerciseId: "Barbell_Squat",
+					changes: { targetLoadKg },
+				},
+				ctx({ plan: p }),
+			).violations.map((x) => x.code);
+		expect(codes(90)).toEqual(["deload_pending"]);
+		expect(codes(75)).toEqual([]);
 	});
 
 	test("more reps count as an increase for pain flags and a pending deload", () => {
