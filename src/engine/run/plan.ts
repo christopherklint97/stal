@@ -502,7 +502,8 @@ export type RunSpec = {
 	minutes: number;
 	/** Minutes at hard effort (quality reps, strides). */
 	hardMinutes: number;
-	/** Ladder reps for walk-run sessions. */
+	/** Ladder step and reps for walk-run sessions. */
+	step?: number;
 	reps?: number;
 	/** Quality reps: [hard min, easy min, reps]. */
 	intervals?: [number, number, number];
@@ -532,6 +533,7 @@ export function weekTarget(
 				type: "walk_run" as const,
 				minutes,
 				hardMinutes: 0,
+				step: s.step,
 				reps: WALK_RUN[s.step][2],
 			})),
 			codes: ["ladder"],
@@ -718,10 +720,15 @@ function seconds(min: number) {
 	return Math.max(0, Math.round(min * 60));
 }
 
+/** Five 20-second strides with a minute's jog after each. */
+const STRIDES_MIN = 5 * (20 / 60 + 1);
+
 /** The structured steps of a run (warm-up, intervals, cool-down) for the screen and the watch. */
-export function stepsFor(spec: RunSpec, step = 0): Step[] {
+export function stepsFor(spec: RunSpec): Step[] {
+	// A session cut to under 11 minutes gets a shorter walk before and after.
+	const edge = Math.min(WARM_MIN, Math.max(0, (spec.minutes - 1) / 2));
 	if (spec.type === "walk_run") {
-		const [run, walk, n] = WALK_RUN[Math.min(step, WALK_RUN.length - 1)];
+		const [run, walk, n] = WALK_RUN[spec.step ?? 0];
 		const reps = spec.reps ?? n;
 		const body: Step[] =
 			reps > 1 && walk > 0
@@ -738,9 +745,9 @@ export function stepsFor(spec: RunSpec, step = 0): Step[] {
 					]
 				: [{ kind: "run", seconds: seconds(run * reps) }];
 		return [
-			{ kind: "warmup", seconds: seconds(WARM_MIN) },
+			{ kind: "warmup", seconds: seconds(edge) },
 			...body,
-			{ kind: "cooldown", seconds: seconds(COOL_MIN) },
+			{ kind: "cooldown", seconds: seconds(edge) },
 		];
 	}
 	if (spec.type === "quality" && spec.intervals) {
@@ -759,11 +766,8 @@ export function stepsFor(spec: RunSpec, step = 0): Step[] {
 			{ kind: "cooldown", seconds: seconds(10) },
 		];
 	}
-	const main = Math.max(1, spec.minutes - WARM_MIN - COOL_MIN);
 	if (spec.type === "strides") {
-		const stride = 20 / 60;
-		const jog = 1;
-		const body = main - 5 * (stride + jog);
+		const body = spec.minutes - WARM_MIN - COOL_MIN - STRIDES_MIN;
 		return [
 			{ kind: "warmup", seconds: seconds(WARM_MIN) },
 			{ kind: "run", seconds: seconds(Math.max(5, body)) },
@@ -779,9 +783,9 @@ export function stepsFor(spec: RunSpec, step = 0): Step[] {
 		];
 	}
 	return [
-		{ kind: "warmup", seconds: seconds(WARM_MIN) },
-		{ kind: "run", seconds: seconds(main) },
-		{ kind: "cooldown", seconds: seconds(COOL_MIN) },
+		{ kind: "warmup", seconds: seconds(edge) },
+		{ kind: "run", seconds: seconds(Math.max(1, spec.minutes - 2 * edge)) },
+		{ kind: "cooldown", seconds: seconds(edge) },
 	];
 }
 
@@ -824,6 +828,7 @@ export function specFor(
 			type,
 			minutes: ladderMinutes(state.step),
 			hardMinutes: 0,
+			step: state.step,
 			reps: WALK_RUN[state.step][2],
 		};
 	if (type === "strides")
@@ -841,16 +846,27 @@ export function specFor(
 }
 
 /**
- * Trim a spec to `limit` minutes: walk-run sessions lose whole reps, quality sessions lose reps,
- * continuous runs get shorter. Returns null when even the smallest session doesn't fit.
+ * Trim a spec to `limit` minutes, always: walk-run sessions lose whole reps and then go down the
+ * ladder until one fits, quality sessions lose reps, a run too short for its strides becomes
+ * easy, continuous runs get shorter.
  */
-export function trimTo(spec: RunSpec, limit: number, step: number): RunSpec {
+export function trimTo(spec: RunSpec, limit: number): RunSpec {
 	if (spec.minutes <= limit) return spec;
 	if (spec.type === "walk_run") {
+		let step = spec.step ?? 0;
 		let reps = spec.reps ?? WALK_RUN[step][2];
-		while (reps > 1 && ladderMinutes(step, reps) > limit) reps--;
-		return { ...spec, reps, minutes: ladderMinutes(step, reps) };
+		while (ladderMinutes(step, reps) > limit) {
+			if (reps > 1) reps--;
+			else if (step > 0) reps = WALK_RUN[--step][2];
+			else return { ...spec, step, reps, minutes: Math.floor(limit) };
+		}
+		return { ...spec, step, reps, minutes: ladderMinutes(step, reps) };
 	}
+	if (
+		spec.type === "strides" &&
+		Math.floor(limit) < WARM_MIN + 5 + STRIDES_MIN + COOL_MIN
+	)
+		return { type: "easy", minutes: Math.floor(limit), hardMinutes: 0 };
 	if (spec.type === "quality" && spec.intervals) {
 		const [hard, easy, n] = spec.intervals;
 		let reps = n;
@@ -989,7 +1005,7 @@ export function weekRuns(input: WeekInput): {
 				spec.type === "strides"
 			)
 				spec = { ...spec, type: "easy", hardMinutes: 0, intervals: undefined };
-			spec = trimTo(spec, spec.minutes * AMBER_CUT, state.step);
+			spec = trimTo(spec, spec.minutes * AMBER_CUT);
 			reasons.push({
 				code: "amber_cut",
 				text: tr({
@@ -1003,7 +1019,7 @@ export function weekRuns(input: WeekInput): {
 		if (input.readinessLow && onDay === today) {
 			if (spec.type === "quality" || spec.type === "strides")
 				spec = { ...spec, type: "easy", hardMinutes: 0, intervals: undefined };
-			spec = trimTo(spec, spec.minutes * LOW_READINESS_MULT, state.step);
+			spec = trimTo(spec, spec.minutes * LOW_READINESS_MULT);
 			reasons.push({
 				code: "readiness_low",
 				text: tr({
@@ -1013,7 +1029,7 @@ export function weekRuns(input: WeekInput): {
 			});
 		}
 		if (ov?.minutes != null && ov.minutes < spec.minutes) {
-			spec = trimTo(spec, ov.minutes, state.step);
+			spec = trimTo(spec, ov.minutes);
 			reasons.push({
 				code: "override_minutes",
 				text: tr({ en: "Shortened.", sv: "Förkortad." }),
@@ -1026,7 +1042,7 @@ export function weekRuns(input: WeekInput): {
 		if (pace != null && Number.isFinite(cap.maxKm))
 			limit = Math.min(limit, cap.maxKm * pace);
 		if (spec.minutes > limit) {
-			spec = trimTo(spec, limit, state.step);
+			spec = trimTo(spec, limit);
 			reasons.push({
 				code: cap.allowance ? "first_run" : "spike_cap",
 				text: cap.allowance
@@ -1046,7 +1062,7 @@ export function weekRuns(input: WeekInput): {
 			type: spec.type,
 			minutes: Math.round(spec.minutes),
 			km: pace ? Math.round((spec.minutes / pace) * 10) / 10 : null,
-			steps: stepsFor(spec, state.step),
+			steps: stepsFor(spec),
 			hardMinutes: spec.hardMinutes,
 			status,
 			reasons,
