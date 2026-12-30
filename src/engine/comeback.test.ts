@@ -241,15 +241,7 @@ describe("generateComeback", () => {
 			role: "main" | "secondary" | "accessory",
 			restSeconds: number,
 			phase: "ramp_in" | "build" | "deload" | null,
-			before?: typeof own,
-		) =>
-			plannedRest(
-				{ exerciseId, role, restSeconds },
-				phase,
-				own,
-				"compound",
-				before,
-			);
+		) => plannedRest({ exerciseId, role, restSeconds }, phase, own, "compound");
 		for (const phase of ["build", "deload"] as const) {
 			// Stored with the default rests.
 			expect(rest("Barbell_Squat", "main", 180, phase)).toBe(200);
@@ -260,15 +252,11 @@ describe("generateComeback", () => {
 			expect(rest("Dumbbell_Lunges", "accessory", 150, phase)).toBe(100);
 			// Set by hand.
 			expect(rest("Barbell_Squat", "main", 240, phase)).toBe(240);
-			// Stored with earlier settings: only known when they are given.
-			const before = {
-				...own,
-				rest: { main: 240, secondary: 80, accessory: 30 },
-			};
-			expect(rest("Barbell_Squat", "main", 240, phase, before)).toBe(200);
 		}
 		expect(rest("Barbell_Squat", "main", 120, "ramp_in")).toBe(120);
 		expect(rest("Leg_Extensions", "accessory", 60, "ramp_in")).toBe(45);
+		// A rest set by hand stays when it happens to equal the setting, also in the ramp-in.
+		expect(rest("Barbell_Squat", "main", 200, "ramp_in")).toBe(200);
 		// Outside a programme nothing changes.
 		expect(rest("Barbell_Squat", "main", 180, null)).toBe(180);
 	});

@@ -635,17 +635,16 @@ type StoredRest = { exerciseId: string; role: Role; restSeconds: number };
 
 /**
  * The rest a stored programme item gets in its week's phase. Routines are stored per week with
- * the rest they were generated with, so a stored rest that is a stock value for its role (by the
- * current settings, the defaults or the settings `before` a change) becomes what the current
- * settings give for that phase. Any other value was set by hand for that exercise and stays, as
- * does everything in routines outside a programme (no phase).
+ * the default rest for the role and phase, never with the lifter's settings, so a stored stock
+ * rest becomes what the current settings give for that phase. Any other value was set by hand for
+ * that exercise and stays, as does everything in routines outside a programme (no phase). A rest
+ * set by hand to exactly the stock value can't be told apart: it follows the settings.
  */
 export function plannedRest(
 	item: StoredRest,
 	phase: Phase | null,
 	settings: GymSettings,
 	mechanic?: string | null,
-	before?: GymSettings,
 ): number {
 	if (!phase) return item.restSeconds;
 	const isolation =
@@ -654,11 +653,8 @@ export function plannedRest(
 	const stock =
 		(kind === "accessory" &&
 			item.restSeconds === OLD_ACCESSORY_COMPOUND_REST) ||
-		[settings, DEFAULT_SETTINGS, before ?? settings].some(
-			(s) =>
-				item.restSeconds === normalRest(kind, s) ||
-				item.restSeconds === restFor(item.role, isolation, phase, s),
-		);
+		item.restSeconds === normalRest(kind, DEFAULT_SETTINGS) ||
+		item.restSeconds === restFor(item.role, isolation, phase, DEFAULT_SETTINGS);
 	return stock
 		? restFor(item.role, isolation, phase, settings)
 		: item.restSeconds;
@@ -814,11 +810,12 @@ export function buildWeek(
 						repMin: slot.reps[0],
 						repMax: slot.reps[1],
 						targetRir: rir,
+						// The stock rest; the lifter's settings apply when it is read (plannedRest).
 						restSeconds: restFor(
 							slot.role,
 							Boolean(slot.isolation),
 							spec.phase,
-							settings,
+							DEFAULT_SETTINGS,
 						),
 						warmup: settings.warmups && slot.role !== "accessory",
 						supersetGroup: slot.superset ?? null,

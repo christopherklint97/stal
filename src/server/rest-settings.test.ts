@@ -7,16 +7,13 @@ import { routineExercises } from "#/db/schema/index.ts";
 import { DEFAULT_SETTINGS } from "#/engine/settings.ts";
 import { asUser, createTestUser } from "#/test/users.ts";
 import { ensureExercises } from "./exercise-seed.ts";
-import {
-	activeProgramme,
-	createProgramme,
-	saveGymSettings,
-} from "./programme.ts";
+import { activeProgramme, createProgramme } from "./programme.ts";
+import { saveSettings } from "./settings.ts";
 
 beforeAll(() => ensureExercises(db));
 
 const save = (main: number, secondary: number, accessory: number) =>
-	saveGymSettings({
+	saveSettings({
 		...DEFAULT_SETTINGS,
 		rest: { main, secondary, accessory },
 	});
@@ -46,16 +43,20 @@ function rests() {
 	};
 }
 
+const programme = () =>
+	createProgramme({
+		daysPerWeek: 4,
+		rampWeeks: 3,
+		monthsOff: 6,
+		startDate: "2026-12-07",
+		baselines: {},
+	});
+
 test("a changed rest setting reaches every phase of the stored programme, again and again", () => {
 	asUser(createTestUser(), () => {
-		createProgramme({
-			daysPerWeek: 4,
-			rampWeeks: 3,
-			monthsOff: 6,
-			startDate: "2026-12-07",
-			baselines: {},
-		});
+		// Made with the lifter's own rests: they still follow a later change.
 		save(200, 80, 50);
+		programme();
 		expect(rests()).toEqual({
 			ramp: { main: [120], secondary: [80] },
 			later: { main: [200], secondary: [80], accessory: [50, 80] },
@@ -65,16 +66,24 @@ test("a changed rest setting reaches every phase of the stored programme, again 
 			ramp: { main: [100], secondary: [90] },
 			later: { main: [100], secondary: [170], accessory: [70, 170] },
 		});
-		// One exercise's rest set by hand stays when the settings change.
-		const last = activeProgramme()?.sessions.at(-1)?.exercises[0];
+	});
+});
+
+test("a rest set by hand stays, also when the setting passes through its value", () => {
+	asUser(createTestUser(), () => {
+		programme();
+		const lift = () =>
+			activeProgramme()
+				?.sessions.at(-1)
+				?.exercises.find((e) => e.role === "main");
 		db.update(routineExercises)
-			.set({ restSeconds: 260 })
-			.where(eq(routineExercises.id, last?.id ?? ""))
+			.set({ restSeconds: 240 })
+			.where(eq(routineExercises.id, lift()?.id ?? ""))
 			.run();
-		save(110, 170, 70);
-		expect(activeProgramme()?.sessions.at(-1)?.exercises[0].restSeconds).toBe(
-			260,
-		);
-		expect(rests().later.main.sort((a, b) => a - b)).toEqual([110, 260]);
+		for (const main of [180, 240, 180, 100]) {
+			save(main, 150, 90);
+			expect(lift()?.restSeconds).toBe(240);
+			expect(rests().later.main).toContain(main);
+		}
 	});
 });

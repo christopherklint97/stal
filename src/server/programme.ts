@@ -3,7 +3,6 @@
 // prescribed at session start from logged history (src/engine/progression.ts), falling back to
 // the setup baselines. The plan is completion-based: the next session is the first one not done,
 // so a missed day shifts the plan instead of skipping work.
-import { isDeepStrictEqual } from "node:util";
 import { asc, eq, gte, inArray, isNotNull, isNull, lt, lte } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db/index.ts";
@@ -46,7 +45,6 @@ import {
 	validWeekdays,
 } from "#/engine/lift-week.ts";
 import { dayOf, isoOf, localDay, weekday, weekOf } from "#/engine/run/days.ts";
-import type { GymSettings } from "#/engine/settings.ts";
 import { plannedDone } from "#/engine/stats.ts";
 import type { GroupSignals, VolumeChange } from "#/engine/volume.ts";
 import type {
@@ -61,7 +59,7 @@ import { HttpError } from "./http.ts";
 import { workIn } from "./records.ts";
 import { loadRoutines } from "./routines.ts";
 import { userTz } from "./run/runs.ts";
-import { getSettings, saveSettings } from "./settings.ts";
+import { getSettings } from "./settings.ts";
 
 const DAY = 86_400_000;
 
@@ -715,9 +713,8 @@ function nominalDay(week: number, day: number, days: number): number {
 function withPhaseRests(
 	routines: RoutineDto[],
 	weeks: readonly ProgrammeWeekMeta[],
-	settings: GymSettings,
-	before?: GymSettings,
 ): RoutineDto[] {
+	const settings = getSettings();
 	const phase = new Map(weeks.map((w) => [w.week, w.phase]));
 	const mechanic = new Map(
 		db
@@ -742,36 +739,9 @@ function withPhaseRests(
 				phase.get(r.week ?? 0) ?? null,
 				settings,
 				mechanic.get(e.exerciseId),
-				before,
 			),
 		})),
 	}));
-}
-
-/**
- * Save the gym settings. Rests in the active programme that came from the old settings follow
- * the new ones; without this they would look set by hand from then on (plannedRest).
- */
-export function saveGymSettings(input: unknown): GymSettings {
-	return db.transaction((tx) => {
-		const before = getSettings();
-		const after = saveSettings(input);
-		const p = activeRow();
-		if (!p || isDeepStrictEqual(before.rest, after.rest)) return after;
-		const { weeks } = p.config as Config;
-		const stored = loadRoutines({ programmeId: p.id });
-		const was = new Map(
-			stored.flatMap((r) => r.exercises.map((e) => [e.id, e.restSeconds])),
-		);
-		for (const r of withPhaseRests(stored, weeks, after, before))
-			for (const e of r.exercises)
-				if (e.restSeconds !== was.get(e.id))
-					tx.update(routineExercises)
-						.set({ restSeconds: e.restSeconds })
-						.where(mineAnd(routineExercises, eq(routineExercises.id, e.id)))
-						.run();
-		return after;
-	});
 }
 
 export function activeProgramme(
@@ -785,7 +755,6 @@ export function activeProgramme(
 	const planned = withPhaseRests(
 		loadRoutines({ programmeId: p.id }),
 		config.weeks,
-		getSettings(),
 	);
 	const done = new Map<string, { id: string; startedAt: number; tz: string }>();
 	/** Extra workouts done, by the extra's id. */
