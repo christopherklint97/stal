@@ -1,15 +1,27 @@
 // Weekly review: engine facts (always) plus, when the coach is enabled, a short narrative from
-// the light model that may only rephrase those facts. On demand, and optionally Sunday evening.
-import { desc, eq, gte, isNotNull, isNull, lt } from "drizzle-orm";
+// the light model that may only rephrase those facts. On demand for the current week,
+// and optionally on Monday morning for the week that just ended.
+import { desc, eq, gte, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db/index.ts";
-import { coachReviews, personalRecords, sessions } from "#/db/schema/index.ts";
+import {
+	coachReviews,
+	personalRecords,
+	runs,
+	sessions,
+} from "#/db/schema/index.ts";
 import type { Group } from "#/engine/comeback.ts";
 import { e1rmPoints } from "#/engine/progression.ts";
 import { readinessScore } from "#/engine/readiness.ts";
 import { checkRedFlags, regionCovers } from "#/engine/red-flags.ts";
 import { type ReviewFacts, reviewFacts } from "#/engine/review.ts";
-import { isoOf, localDay, startOfDay, weekOf } from "#/engine/run/days.ts";
+import {
+	isoOf,
+	localDay,
+	localHour,
+	startOfDay,
+	weekOf,
+} from "#/engine/run/days.ts";
 import { liftTrend, plateauCheck } from "#/engine/trend.ts";
 import { tr } from "#/i18n/locale.ts";
 import { currentUser, mine, mineAnd, uid } from "../context.ts";
@@ -67,7 +79,6 @@ export function weekFacts(week: number, now = Date.now()): ReviewFacts {
 	const end = startOfDay(week + 7, tz);
 	const data = loadCoachData(Math.min(now, end));
 	const p = data.programme;
-	const planned = p?.sessions.filter((s) => s.week === p.currentWeek) ?? [];
 	// Planned vs done is the calendar week's: its lifting days against the plan's workouts. A
 	// programme week runs out of step with the calendar once a session shifts, so counting it
 	// read four workouts in a week as "3 of 4".
@@ -85,7 +96,7 @@ export function weekFacts(week: number, now = Date.now()): ReviewFacts {
 			),
 		)
 		.all();
-	const volume = weeklyVolume(start, end, p?.targets ?? null, data.infos);
+	const volume = weeklyVolume(start, end, cal?.targets ?? null, data.infos);
 	const lifts = Object.entries(data.states)
 		.filter(([, s]) => s.exposures.some((e) => e.at >= start && e.at < end))
 		.filter(([id]) => {
@@ -146,11 +157,6 @@ export function weekFacts(week: number, now = Date.now()): ReviewFacts {
 	const checkins = data.engine.checkins.filter(
 		(c) => c.at >= start && c.at < end,
 	);
-	const next = p?.weeks.find(
-		(w) =>
-			w.week ===
-			(p.currentWeek ?? 0) + (planned.every((s) => s.doneSessionId) ? 1 : 0),
-	);
 	return reviewFacts(
 		{
 			weekStart: isoOf(week),
@@ -170,7 +176,7 @@ export function weekFacts(week: number, now = Date.now()): ReviewFacts {
 			lifts,
 			prs,
 			deload: data.engine.deload.dismissed ? null : data.engine.deload,
-			nextWeek: next ? { week: next.week, phase: next.phase } : null,
+			nextWeek: cal?.next ?? null,
 			readinessAvg: checkins.length
 				? Math.round(
 						(checkins.reduce((n, c) => n + readinessScore(c), 0) /
@@ -230,12 +236,13 @@ export function latestReview(): ReviewDto | null {
 
 export async function createReview(opts: {
 	trigger: "manual" | "scheduled";
+	/** The week's Monday (a day number); without one, the current week so far. */
+	week?: number;
 	now?: number;
 	transport?: ChatFn;
 }): Promise<ReviewDto> {
 	const now = opts.now ?? Date.now();
-	// Sunday evening and on demand both review the current week (Monday → now).
-	const facts = weekFacts(weekOf(localDay(now, userTz())), now);
+	const facts = weekFacts(opts.week ?? weekOf(localDay(now, userTz())), now);
 	let narrative: ReviewDto["narrative"] = null;
 	let model: string | null = null;
 	let error: string | undefined;
@@ -312,59 +319,95 @@ export async function createReview(opts: {
 			narrative,
 			model: narrative ? model : null,
 			trigger: opts.trigger,
+			createdAt: now,
 		})
 		.returning()
 		.get();
 	return { ...toDto(row), error };
 }
 
-/** Local hour and weekday in a time zone. */
-export function localTime(
-	now: number,
-	tz: string,
-): { weekday: number; hour: number } {
-	try {
-		const parts = new Intl.DateTimeFormat("en-GB", {
-			timeZone: tz,
-			weekday: "short",
-			hour: "numeric",
-			hourCycle: "h23",
-		}).formatToParts(new Date(now));
-		const wd = parts.find((p) => p.type === "weekday")?.value ?? "";
-		return {
-			weekday: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(wd),
-			hour: Number(parts.find((p) => p.type === "hour")?.value ?? 0),
-		};
-	} catch {
-		const d = new Date(now);
-		return { weekday: d.getUTCDay(), hour: d.getUTCHours() };
-	}
+/** The automatic review comes on Monday from this hour, the user's time. */
+export const REVIEW_HOUR = 6;
+
+/**
+ * Whether the automatic review of the week starting on `week` has nothing to add: one was made
+ * after everything trained that week was in (by hand or automatically), or training only
+ * started later. What counts is when a workout or run was finished and when it reached the
+ * server, whichever came last: a review can't hold a run that synced after it.
+ */
+export function weekReviewed(week: number, tz: string): boolean {
+	const start = startOfDay(week, tz);
+	const end = startOfDay(week + 7, tz);
+	const lifted = db
+		.select({
+			at: sessions.startedAt,
+			inAt: sql<number>`max(${sessions.endedAt}, ${sessions.createdAt})`,
+		})
+		.from(sessions)
+		.where(
+			mineAnd(
+				sessions,
+				isNull(sessions.deletedAt),
+				isNotNull(sessions.endedAt),
+				lt(sessions.startedAt, end),
+			),
+		)
+		.all();
+	const ran = db
+		.select({
+			at: runs.startedAt,
+			inAt: sql<number>`max(${runs.startedAt} + ${runs.durationS} * 1000, ${runs.createdAt})`,
+		})
+		.from(runs)
+		.where(mineAnd(runs, isNull(runs.deletedAt), lt(runs.startedAt, end)))
+		.all();
+	const done = [...lifted, ...ran];
+	if (done.length === 0) return true;
+	const review = db
+		.select({ at: coachReviews.createdAt })
+		.from(coachReviews)
+		.where(mineAnd(coachReviews, eq(coachReviews.weekStart, isoOf(week))))
+		.orderBy(desc(coachReviews.createdAt))
+		.get();
+	if (!review) return false;
+	// Made once the week was over: that was its one automatic review.
+	if (review.at >= end) return true;
+	return done.every((d) => d.at < start || d.inAt <= review.at);
 }
 
 /**
- * For the current user (the job runs it per user): Sunday from 18:00 in their time zone (from
- * their latest session), once per week, when they turned it on and the coach is available.
+ * When the automatic review runs next: Monday from 06:00 in `tz`, for the week that just ended.
+ * Until that week is `reviewed` it stays due, so a morning the server was down is made up for
+ * at the next hourly run (src/server/jobs/index.ts).
  */
-export async function maybeScheduledReview(now = Date.now()): Promise<boolean> {
+export function nextWeeklyReview(
+	now: number,
+	tz: string,
+	reviewed: boolean,
+): { at: number; due: boolean } {
+	const monday = weekOf(localDay(now, tz));
+	const at = localHour(reviewed ? monday + 7 : monday, REVIEW_HOUR, tz);
+	return now >= at ? { at: now, due: true } : { at, due: false };
+}
+
+/** The week the next automatic review covers has been reviewed already, as of `now`. */
+export const lastWeekReviewed = (now: number, tz: string) =>
+	weekReviewed(weekOf(localDay(now, tz)) - 7, tz);
+
+/**
+ * For the current user (the job runs it per user): last week's review, once, when they turned it
+ * on and the coach is available.
+ */
+export async function maybeScheduledReview(
+	now = Date.now(),
+	transport?: ChatFn,
+): Promise<boolean> {
 	if (!coachEnabled() || !coachSettings().weeklyReviewAuto) return false;
 	// The weekly review reads lifting numbers; the Health & energy week has its own Today view.
 	if (goalOf().goal === "health") return false;
 	const tz = userTz();
-	const { weekday, hour } = localTime(now, tz);
-	if (weekday !== 0 || hour < 18) return false;
-	const weekStart = isoOf(weekOf(localDay(now, tz)));
-	const done = db
-		.select({ id: coachReviews.id })
-		.from(coachReviews)
-		.where(
-			mineAnd(
-				coachReviews,
-				eq(coachReviews.weekStart, weekStart),
-				eq(coachReviews.trigger, "scheduled"),
-			),
-		)
-		.get();
-	if (done) return false;
-	await createReview({ trigger: "scheduled", now });
+	if (!nextWeeklyReview(now, tz, lastWeekReviewed(now, tz)).due) return false;
+	const week = weekOf(localDay(now, tz)) - 7;
+	await createReview({ trigger: "scheduled", week, now, transport });
 	return true;
 }

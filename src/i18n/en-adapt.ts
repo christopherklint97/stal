@@ -57,7 +57,7 @@ export const adapt = {
 		offNoKey:
 			"Off: this server has no AI key. Everything else works without it.",
 		weekly: "Weekly review",
-		weeklyAuto: "Automatic, Sundays from 18:00",
+		weeklyAuto: "Automatic, Mondays from 06:00, for the week before",
 		weeklyManual: "Only when you ask",
 		nextReview: "Next automatic review: {when}",
 		dueNow: "Due now: it runs within the hour.",
@@ -65,7 +65,7 @@ export const adapt = {
 		lastRunFailed: "Last AI run: {task}, {when} (didn't finish)",
 		lastRunRunning: "AI running now: {task}, started {when}",
 		neverRun:
-			"The AI hasn't run for you yet. It runs only when you ask the coach, write a review, or on Sundays once the weekly review is on.",
+			"The AI hasn't run for you yet. It runs only when you ask the coach, write a review, or on Mondays once the weekly review is on.",
 		neverRunHealth:
 			"The AI hasn't run for you yet. It runs only when you ask the coach.",
 		neverRunShort: "Hasn't run yet",
@@ -82,7 +82,7 @@ export const adapt = {
 		capReached: "The shared budget is used up until next month.",
 		runReview: "Run review now",
 		turnOnWeekly: "Turn on weekly review",
-		turnedOn: "Weekly review is on: Sundays from 18:00.",
+		turnedOn: "Weekly review is on: Mondays from 06:00, for the week before.",
 		ask: "Ask the coach",
 		drafts: "{n|1 draft|# drafts} waiting for you",
 		shortOff: "Off",

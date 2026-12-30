@@ -54,7 +54,7 @@ const DAY = 86_400_000;
 const r1 = (n: number | null | undefined) =>
 	n == null ? null : Math.round(n * 10) / 10;
 
-/** Data shared by the tools of one turn (loaded once). */
+/** Data shared by the tools of one turn (loaded once), as it stood at `now`. */
 export type CoachData = {
 	now: number;
 	/** The user's time zone: days and weeks are theirs, not UTC's. */
@@ -69,8 +69,8 @@ export type CoachData = {
 };
 
 export function loadCoachData(now = Date.now()): CoachData {
-	const states = liftStates();
-	const programme = activeProgramme(now);
+	const states = liftStates(now);
+	const programme = activeProgramme(now, now);
 	const infos = exerciseInfos();
 	const engine = engineState({
 		now,
@@ -427,7 +427,10 @@ function volume(args: { weeksAgo?: number }, { data }: ToolCtx) {
 	const rows = weeklyVolume(
 		startOfDay(monday, data.tz),
 		startOfDay(monday + 7, data.tz),
-		ago === 0 ? (data.programme?.targets ?? null) : null,
+		// Past weeks show sets only.
+		ago === 0 && data.programme
+			? calendarWeek(data.programme, monday, data.now).targets
+			: null,
 		data.infos,
 	);
 	return {

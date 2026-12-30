@@ -31,7 +31,6 @@ import {
 	type Group,
 	MAIN_LIFT_EXERCISE,
 	MAIN_LIFTS,
-	type Phase,
 } from "#/engine/comeback.ts";
 import { lastSetAt, workoutMs } from "#/engine/duration.ts";
 import { e1rmOfSet, rirOf, round1 } from "#/engine/e1rm.ts";
@@ -70,9 +69,9 @@ import { activePainFlags, volumeRir } from "./engine.ts";
 import { listExercises } from "./exercises.ts";
 import { goalOf } from "./goal.ts";
 import {
-	type PlannedWeekInfo,
 	type ProgrammeHistory,
 	programmeHistory,
+	weekPlan,
 } from "./programme.ts";
 import { recordCounts, setCounts } from "./records.ts";
 import { userTz } from "./run/runs.ts";
@@ -278,37 +277,6 @@ export function stats(period: Period, now = Date.now()): StatsDto {
 }
 
 // --- strength ---------------------------------------------------------------------------------
-
-/**
- * The programme week most of these workouts came from, for the targets of a calendar week (the
- * two don't line up once a session shifts), and whether the week was planned light: at least
- * half its workouts in the ramp-in or a deload.
- */
-function weekPlan(
-	list: readonly Workout[],
-	plan: ProgrammeHistory,
-): { info: PlannedWeekInfo | null; light: Exclude<Phase, "build"> | null } {
-	const infos = list.flatMap((w) => plan.planOf(w) ?? []);
-	const key = (i: PlannedWeekInfo) => `${i.programmeId}:${i.week}`;
-	const votes = new Map<string, number>();
-	for (const i of infos) addTo(votes, key(i), 1);
-	let info: PlannedWeekInfo | null = null;
-	// The later programme week wins a tie.
-	for (const i of infos)
-		if (!info || (votes.get(key(i)) ?? 0) >= (votes.get(key(info)) ?? 0))
-			info = i;
-	const light = infos.filter((i) => i.phase !== "build");
-	const deloads = light.filter((i) => i.phase === "deload").length;
-	return {
-		info,
-		light:
-			light.length > 0 && light.length * 2 >= list.length
-				? deloads * 2 > light.length
-					? "deload"
-					: "ramp_in"
-				: null,
-	};
-}
 
 function strengthStats(period: Period, now: number): StrengthStats {
 	const tz = userTz();

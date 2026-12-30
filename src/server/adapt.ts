@@ -17,7 +17,6 @@ import {
 	setLogs,
 } from "#/db/schema/index.ts";
 import { readinessLevel } from "#/engine/readiness.ts";
-import { isoOf, localDay, localHour, weekOf } from "#/engine/run/days.ts";
 import {
 	heldOf,
 	isTimedEntry,
@@ -34,7 +33,7 @@ import type {
 } from "#/lib/api-types.ts";
 import { ctxFor, prescriptionFor } from "#/lib/workout.ts";
 import { coachEnabled, coachSettings, monthSpend } from "./coach/client.ts";
-import { localTime } from "./coach/review.ts";
+import { lastWeekReviewed, nextWeeklyReview } from "./coach/review.ts";
 import { mine, mineAnd, owned, uid } from "./context.ts";
 import {
 	engineState,
@@ -508,23 +507,6 @@ function validTz(tz: string): string {
 	}
 }
 
-/**
- * When the automatic weekly review runs next: Sunday from 18:00 in `tz` (the hourly job in
- * src/server/jobs/index.ts, `maybeScheduledReview`). On a Sunday evening before this week's
- * review exists it is due now (within the hour); otherwise the next Sunday 18:00.
- */
-export function nextWeeklyReview(
-	now: number,
-	tz: string,
-	doneThisWeek: boolean,
-): { at: number; due: boolean } {
-	const { weekday, hour } = localTime(now, tz);
-	if (weekday === 0 && hour >= 18 && !doneThisWeek)
-		return { at: now, due: true };
-	const add = weekday === 0 ? (hour < 18 ? 0 : 7) : 7 - weekday;
-	return { at: localHour(localDay(now, tz) + add, 18, tz), due: false };
-}
-
 // --- status -------------------------------------------------------------------------------
 
 /** Longer than any coach call may take: an unsettled row older than this never finished. */
@@ -554,20 +536,6 @@ export function adaptStatus(now = Date.now()): AdaptDto {
 	const enabled = coachEnabled();
 	const reviewAvailable = goal !== "health";
 	const tz = validTz(userTz());
-	const weekStart = isoOf(weekOf(localDay(now, tz)));
-	const scheduledDone = Boolean(
-		db
-			.select({ id: coachReviews.id })
-			.from(coachReviews)
-			.where(
-				mineAnd(
-					coachReviews,
-					eq(coachReviews.weekStart, weekStart),
-					eq(coachReviews.trigger, "scheduled"),
-				),
-			)
-			.get(),
-	);
 	const call = db
 		.select({
 			at: aiCalls.createdAt,
@@ -630,7 +598,7 @@ export function adaptStatus(now = Date.now()): AdaptDto {
 			weeklyReviewAuto: settings.weeklyReviewAuto,
 			nextReview:
 				enabled && reviewAvailable && settings.weeklyReviewAuto
-					? nextWeeklyReview(now, tz, scheduledDone)
+					? nextWeeklyReview(now, tz, lastWeekReviewed(now, tz))
 					: null,
 			tz,
 			lastCall: call

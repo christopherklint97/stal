@@ -200,7 +200,7 @@ function Today() {
 						.slice(0, 2)
 						.map((p) => <PlateauCard key={p.exerciseId} plateau={p} />)}
 				{/* Which layer adjusts the plan and when it runs next: the rules after every workout,
-				    the AI coach only on request or on Sunday evenings. */}
+				    the AI coach only on request or on Monday mornings. */}
 				<AdaptCard now={now} />
 				<nav className="grid gap-2 pb-4">
 					{boot.engine.coach.pendingDrafts > 0 && (

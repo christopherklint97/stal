@@ -16,7 +16,14 @@ import { healthMode, modeNotes } from "#/engine/health/profile.ts";
 import { readinessLevel } from "#/engine/readiness.ts";
 import type { ReviewRunning } from "#/engine/review.ts";
 import { spikeOf } from "#/engine/run/caps.ts";
-import { dayOf, isoOf, localDay, weekday, weekOf } from "#/engine/run/days.ts";
+import {
+	dayOf,
+	isoOf,
+	localDay,
+	startOfDay,
+	weekday,
+	weekOf,
+} from "#/engine/run/days.ts";
 import { type Gate, gateOf, type PainArea } from "#/engine/run/pain-gate.ts";
 import {
 	GOAL_ORDER,
@@ -970,16 +977,32 @@ export function runReview(
 	const week = runs.filter((r) => r.day >= start && r.day < start + 7);
 	if (!plan && week.length === 0) return null;
 	const s = plan ? runningState(now) : null;
+	// A finished week's planned runs are the ones it had on its last day.
+	const last = startOfDay(start + 7, userTz()) - 1;
+	const planned = now > last && plan ? runningState(last).week : s?.week;
+	// Runs that no longer fit are missed; runs the plan held back for pain never were planned.
+	const runsPlanned =
+		planned?.start === start
+			? [...planned.runs, ...planned.dropped].filter(
+					(r) => r.status !== "blocked",
+				).length
+			: null;
 	const count = (g: Gate) => week.filter((r) => r.gate?.gate === g).length;
 	const level = !s
 		? null
 		: s.phase === "walk_run"
-			? `walk-run step ${s.step + 1} of ${s.steps}`
-			: `${s.weeklyMinutes} min of running this week`;
+			? tr({
+					en: `walk-run step ${s.step + 1} of ${s.steps}`,
+					sv: `gå-spring steg ${s.step + 1} av ${s.steps}`,
+				})
+			: tr({
+					en: `${s.weeklyMinutes} min of running a week`,
+					sv: `${s.weeklyMinutes} min löpning i veckan`,
+				});
 	return {
 		level,
 		runsDone: week.length,
-		runsPlanned: s?.week?.start === start ? s.week.runs.length : null,
+		runsPlanned,
 		minutes: Math.round(week.reduce((n, r) => n + r.durationS / 60, 0)),
 		km:
 			Math.round(week.reduce((n, r) => n + (r.distanceM ?? 0) / 1000, 0) * 10) /

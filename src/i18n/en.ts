@@ -627,12 +627,13 @@ export const en = {
 		regenerate: "Write it again",
 		improved: "Improved",
 		stalled: "Stalled",
-		focus: "Next week",
+		focus: "The week ahead",
 		sessions: "Sessions",
 		sets: "Sets",
 		readiness: "Readiness",
 		none: "No review yet.",
-		noneBody: "What went well, what stalled and what to focus on next week.",
+		noneBody:
+			"What went well, what stalled and what to focus on in the week ahead.",
 		factsOnly: "Engine facts only (the coach is off or unavailable).",
 		unverified: "Couldn't verify: {nums}.",
 	},
@@ -695,8 +696,9 @@ export const en = {
 		coachCap: "Monthly budget (USD)",
 		coachCapHelp: "The coach stops for the month once this is spent.",
 		coachSpend: "This month: {cost} of {cap} · {calls} calls · {tokens} tokens",
-		coachWeekly: "Weekly review on Sunday evening",
-		coachWeeklyHelp: "Writes the review automatically after 18:00 on Sundays.",
+		coachWeekly: "Weekly review on Monday morning",
+		coachWeeklyHelp:
+			"Reviews the week that just ended, automatically from 06:00 on Mondays.",
 		painFlags: "Pain notes",
 		painFlagsHelp:
 			"From the coach chat. While active, changes that load these areas are held back.",

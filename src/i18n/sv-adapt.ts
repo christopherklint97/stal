@@ -59,7 +59,7 @@ export const adapt: Messages["adapt"] = {
 		off: "Av",
 		offNoKey: "Av: servern har ingen AI-nyckel. Allt annat fungerar utan den.",
 		weekly: "Veckosammanfattning",
-		weeklyAuto: "Automatisk, söndagar från 18:00",
+		weeklyAuto: "Automatisk, måndagar från 06:00, för veckan innan",
 		weeklyManual: "Bara när du ber om den",
 		nextReview: "Nästa automatiska sammanfattning: {when}",
 		dueNow: "Dags nu: den körs inom en timme.",
@@ -67,7 +67,7 @@ export const adapt: Messages["adapt"] = {
 		lastRunFailed: "AI kördes senast: {task}, {when} (blev inte klar)",
 		lastRunRunning: "AI körs nu: {task}, startade {when}",
 		neverRun:
-			"AI:n har inte körts för dig än. Den körs bara när du frågar coachen, skriver en sammanfattning, eller på söndagar när veckosammanfattningen är på.",
+			"AI:n har inte körts för dig än. Den körs bara när du frågar coachen, skriver en sammanfattning, eller på måndagar när veckosammanfattningen är på.",
 		neverRunHealth:
 			"AI:n har inte körts för dig än. Den körs bara när du frågar coachen.",
 		neverRunShort: "Har inte körts än",
@@ -84,7 +84,8 @@ export const adapt: Messages["adapt"] = {
 		capReached: "Den gemensamma budgeten är slut till nästa månad.",
 		runReview: "Skriv sammanfattning nu",
 		turnOnWeekly: "Slå på veckosammanfattning",
-		turnedOn: "Veckosammanfattningen är på: söndagar från 18:00.",
+		turnedOn:
+			"Veckosammanfattningen är på: måndagar från 06:00, för veckan innan.",
 		ask: "Fråga coachen",
 		drafts: "{n|1 utkast|# utkast} väntar på dig",
 		shortOff: "Av",

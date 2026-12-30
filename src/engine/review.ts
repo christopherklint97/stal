@@ -47,7 +47,7 @@ export type ReviewRunning = {
 	/** Where the plan stands, e.g. "walk-run step 3 of 9" (null without a plan). */
 	level: string | null;
 	runsDone: number;
-	/** Planned runs, when the reviewed week is the plan's current week. */
+	/** Runs the plan had for the week; null when it had none for it. */
 	runsPlanned: number | null;
 	minutes: number;
 	km: number;

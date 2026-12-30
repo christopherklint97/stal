@@ -1,6 +1,16 @@
 // Server side of the adaptive engine: replays logged history into lift states and evaluates the
 // deload, plateau and volume rules (src/engine/*) for the bootstrap, the screens and the coach.
-import { asc, desc, eq, gt, gte, isNotNull, isNull, lt } from "drizzle-orm";
+import {
+	asc,
+	desc,
+	eq,
+	gt,
+	gte,
+	isNotNull,
+	isNull,
+	lt,
+	lte,
+} from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import {
 	coachDrafts,
@@ -46,8 +56,10 @@ import type { Config } from "./programme.ts";
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
 
-/** Every finished session's exposures, folded per exercise (oldest first). */
-export function liftStates(): Record<string, LiftState> {
+/** Every finished session's exposures (up to `until`), folded per exercise (oldest first). */
+export function liftStates(
+	until = Number.MAX_SAFE_INTEGER,
+): Record<string, LiftState> {
 	const rows = db
 		.select({
 			entryId: sessionExercises.id,
@@ -85,6 +97,7 @@ export function liftStates(): Record<string, LiftState> {
 				isNull(sessionExercises.deletedAt),
 				isNull(sessions.deletedAt),
 				isNotNull(sessions.endedAt),
+				lte(sessions.startedAt, until),
 			),
 		)
 		.orderBy(
@@ -243,7 +256,10 @@ export function engineState(input: {
 	const now = input.now ?? Date.now();
 	const { states, programme, config } = input;
 	const infos = input.infos ?? exerciseInfos();
-	const checkins = recentCheckins(now);
+	// Asked about an earlier moment, later check-ins don't count.
+	const checkins = recentCheckins(now).filter(
+		(c) => input.now == null || c.at <= input.now,
+	);
 	const week = programme?.weeks.find((w) => w.week === programme.currentWeek);
 	const since = weeksSinceDeload(states, config, now);
 	const check = deloadCheck({
