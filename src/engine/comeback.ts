@@ -631,7 +631,25 @@ const SLOT_ISOLATION = new Map<string, boolean>(
 	Object.values(S).map((s: Slot) => [s.ex, Boolean(s.isolation)]),
 );
 
+const plansIsolation = (exerciseId: string, mechanic?: string | null) =>
+	SLOT_ISOLATION.get(exerciseId) ?? mechanic === "isolation";
+
 type StoredRest = { exerciseId: string; role: Role; restSeconds: number };
+
+/** Whether a stored rest is the default for the exercise and phase, so not set by hand. */
+function isStockRest(
+	item: StoredRest,
+	isolation: boolean,
+	phase: Phase,
+): boolean {
+	const kind = restKind(item.role, isolation);
+	return (
+		(kind === "accessory" &&
+			item.restSeconds === OLD_ACCESSORY_COMPOUND_REST) ||
+		item.restSeconds === normalRest(kind, DEFAULT_SETTINGS) ||
+		item.restSeconds === restFor(item.role, isolation, phase, DEFAULT_SETTINGS)
+	);
+}
 
 /**
  * The rest a stored programme item gets in its week's phase. Routines are stored per week with
@@ -647,17 +665,25 @@ export function plannedRest(
 	mechanic?: string | null,
 ): number {
 	if (!phase) return item.restSeconds;
-	const isolation =
-		SLOT_ISOLATION.get(item.exerciseId) ?? mechanic === "isolation";
-	const kind = restKind(item.role, isolation);
-	const stock =
-		(kind === "accessory" &&
-			item.restSeconds === OLD_ACCESSORY_COMPOUND_REST) ||
-		item.restSeconds === normalRest(kind, DEFAULT_SETTINGS) ||
-		item.restSeconds === restFor(item.role, isolation, phase, DEFAULT_SETTINGS);
-	return stock
+	const isolation = plansIsolation(item.exerciseId, mechanic);
+	return isStockRest(item, isolation, phase)
 		? restFor(item.role, isolation, phase, settings)
 		: item.restSeconds;
+}
+
+/**
+ * The rest to store when another exercise takes a stored item's place: the new one's default, so
+ * it still follows the settings, unless the old rest was set by hand.
+ */
+export function swappedRest(
+	item: StoredRest & { mechanic?: string | null },
+	to: { exerciseId: string; mechanic?: string | null },
+	phase: Phase,
+): number {
+	const was = plansIsolation(item.exerciseId, item.mechanic);
+	if (!isStockRest(item, was, phase)) return item.restSeconds;
+	const isolation = plansIsolation(to.exerciseId, to.mechanic);
+	return restFor(item.role, isolation, phase, DEFAULT_SETTINGS);
 }
 
 function rirFor(

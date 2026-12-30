@@ -21,6 +21,7 @@ import {
 	routines,
 	setLogs,
 } from "#/db/schema/index.ts";
+import { type Role, swappedRest } from "#/engine/comeback.ts";
 import { isHealthDraft } from "#/engine/health/drafts.ts";
 import { ACTIVITY_KINDS } from "#/engine/health/week.ts";
 import { working } from "#/engine/progression.ts";
@@ -419,8 +420,20 @@ export function applyDraft(id: string): DraftDto & { routineId?: string } {
 		if (!claimed) throw new HttpError(409, "draft is no longer pending");
 		if (payload.kind === "tweak_exercise" || payload.kind === "swap_exercise") {
 			if (!ctx.plan) throw new HttpError(409, "no programme");
+			const phase = new Map(
+				ctx.plan.weeks.flatMap((w) =>
+					w.sessions.map((s) => [s.routineId, w.phase]),
+				),
+			);
 			for (const e of applyToPlan(ctx.plan, payload, ctx).edits) {
 				if (!e.before.id) continue;
+				const stored = tx
+					.select()
+					.from(routineExercises)
+					.where(owned(routineExercises, e.before.id))
+					.get();
+				const inPhase = phase.get(e.routineId);
+				if (!stored || !inPhase) continue;
 				tx.update(routineExercises)
 					.set({
 						exerciseId: e.after.exerciseId,
@@ -429,6 +442,20 @@ export function applyDraft(id: string): DraftDto & { routineId?: string } {
 						repMax: e.after.repMax,
 						targetRir: e.after.targetRir,
 						targetLoadKg: e.after.targetLoadKg,
+						...(payload.kind === "swap_exercise" && {
+							restSeconds: swappedRest(
+								{
+									...stored,
+									role: stored.role as Role,
+									mechanic: ctx.exercise(stored.exerciseId)?.mechanic,
+								},
+								{
+									exerciseId: e.after.exerciseId,
+									mechanic: ctx.exercise(e.after.exerciseId)?.mechanic,
+								},
+								inPhase,
+							),
+						}),
 					})
 					.where(owned(routineExercises, e.before.id))
 					.run();

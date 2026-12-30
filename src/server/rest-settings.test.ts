@@ -6,6 +6,7 @@ import { db } from "#/db/index.ts";
 import { routineExercises } from "#/db/schema/index.ts";
 import { DEFAULT_SETTINGS } from "#/engine/settings.ts";
 import { asUser, createTestUser } from "#/test/users.ts";
+import { applyDraft, createDraft } from "./drafts.ts";
 import { ensureExercises } from "./exercise-seed.ts";
 import { activeProgramme, createProgramme } from "./programme.ts";
 import { saveSettings } from "./settings.ts";
@@ -85,5 +86,38 @@ test("a rest set by hand stays, also when the setting passes through its value",
 			expect(lift()?.restSeconds).toBe(240);
 			expect(rests().later.main).toContain(main);
 		}
+	});
+});
+
+test("a swapped exercise rests like the new one and keeps following the settings", () => {
+	asUser(createTestUser(), () => {
+		save(60, 60, 60);
+		programme();
+		const items = () =>
+			(activeProgramme()?.sessions ?? []).flatMap((s) => s.exercises);
+		const swap = (fromExerciseId: string, toExerciseId: string) => {
+			const before = items().filter((e) => e.exerciseId === fromExerciseId);
+			expect(before.length).toBeGreaterThan(1);
+			// One of them has a rest set by hand.
+			const byHand = before.at(-1)?.id ?? "";
+			db.update(routineExercises)
+				.set({ restSeconds: 200 })
+				.where(eq(routineExercises.id, byHand))
+				.run();
+			const draft = createDraft({
+				source: "engine",
+				payload: { kind: "swap_exercise", fromExerciseId, toExerciseId },
+				rationale: "swap",
+			});
+			expect(draft.validation.violations).toEqual([]);
+			applyDraft(draft.id);
+			for (const { id } of before) {
+				const now = items().find((e) => e.id === id);
+				expect(now?.exerciseId).toBe(toExerciseId);
+				expect(now?.restSeconds).toBe(id === byHand ? 200 : 60);
+			}
+		};
+		swap("Incline_Dumbbell_Press", "Dumbbell_Flyes");
+		swap("Triceps_Pushdown_-_Rope_Attachment", "Bench_Dips");
 	});
 });
