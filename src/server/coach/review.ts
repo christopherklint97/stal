@@ -9,6 +9,7 @@ import { e1rmPoints } from "#/engine/progression.ts";
 import { readinessScore } from "#/engine/readiness.ts";
 import { checkRedFlags, regionCovers } from "#/engine/red-flags.ts";
 import { type ReviewFacts, reviewFacts } from "#/engine/review.ts";
+import { isoOf, localDay, startOfDay, weekOf } from "#/engine/run/days.ts";
 import { liftTrend, plateauCheck } from "#/engine/trend.ts";
 import { tr } from "#/i18n/locale.ts";
 import { currentUser, mine, mineAnd, uid } from "../context.ts";
@@ -17,6 +18,7 @@ import { coachFixtures } from "../env.ts";
 import { goalOf } from "../health.ts";
 import { calendarWeek } from "../programme.ts";
 import { runReview } from "../run/plan.ts";
+import { userTz } from "../run/runs.ts";
 import { ungroundedNumbers } from "./agent.ts";
 import {
 	type ChatFn,
@@ -29,10 +31,7 @@ import {
 } from "./client.ts";
 import { fixtureChat } from "./fixtures.ts";
 import { languageRule } from "./prompt.ts";
-import { loadCoachData, weekStartUtc } from "./tools.ts";
-
-const DAY = 86_400_000;
-const WEEK = 7 * DAY;
+import { loadCoachData } from "./tools.ts";
 
 const REVIEW_RULES =
 	'You write a strength-first athlete\'s weekly review (lifting, plus running when present) from engine facts. Rephrase the facts plainly, encouragingly and specifically. Use only numbers present in the facts; add none. Never give medical advice. If a focus item is a pain flag or a running pain check, keep its meaning exactly and suggest nothing for that area. Reply with JSON only: {"summary": string (1–2 sentences), "improved": string[], "stalled": string[], "focus": string[] (max 3)}.';
@@ -61,16 +60,18 @@ export type ReviewDto = {
 	error?: string;
 };
 
-/** Facts for the week starting `start` (Monday 00:00 UTC). */
-export function weekFacts(start: number, now = Date.now()): ReviewFacts {
-	const end = start + WEEK;
+/** Facts for the calendar week starting on Monday `week` (a day number), in the user's own days. */
+export function weekFacts(week: number, now = Date.now()): ReviewFacts {
+	const tz = userTz();
+	const start = startOfDay(week, tz);
+	const end = startOfDay(week + 7, tz);
 	const data = loadCoachData(Math.min(now, end));
 	const p = data.programme;
 	const planned = p?.sessions.filter((s) => s.week === p.currentWeek) ?? [];
 	// Planned vs done is the calendar week's: its lifting days against the plan's workouts. A
 	// programme week runs out of step with the calendar once a session shifts, so counting it
 	// read four workouts in a week as "3 of 4".
-	const cal = p ? calendarWeek(p, Math.round(start / DAY), now) : null;
+	const cal = p ? calendarWeek(p, week, now) : null;
 	const done = db
 		.select({ id: sessions.id })
 		.from(sessions)
@@ -150,7 +151,7 @@ export function weekFacts(start: number, now = Date.now()): ReviewFacts {
 	);
 	return reviewFacts(
 		{
-			weekStart: new Date(start).toISOString().slice(0, 10),
+			weekStart: isoOf(week),
 			// Without a programme, every finished session this week counts and none is planned.
 			sessionsDone: cal ? cal.done : done.length,
 			sessionsPlanned: cal ? cal.planned : 0,
@@ -179,7 +180,7 @@ export function weekFacts(start: number, now = Date.now()): ReviewFacts {
 				region: f.region,
 				level: f.level,
 			})),
-			running: runReview(new Date(start).toISOString().slice(0, 10), now),
+			running: runReview(isoOf(week), now),
 		},
 		(id, region) => {
 			const info = data.infos.get(id);
@@ -232,8 +233,7 @@ export async function createReview(opts: {
 }): Promise<ReviewDto> {
 	const now = opts.now ?? Date.now();
 	// Sunday evening and on demand both review the current week (Monday → now).
-	const start = weekStartUtc(now);
-	const facts = weekFacts(start, now);
+	const facts = weekFacts(weekOf(localDay(now, userTz())), now);
 	let narrative: ReviewDto["narrative"] = null;
 	let model: string | null = null;
 	let error: string | undefined;
@@ -347,16 +347,10 @@ export async function maybeScheduledReview(now = Date.now()): Promise<boolean> {
 	if (!coachEnabled() || !coachSettings().weeklyReviewAuto) return false;
 	// The weekly review reads lifting numbers; the Health & energy week has its own Today view.
 	if (goalOf().goal === "health") return false;
-	const tz =
-		db
-			.select({ tz: sessions.tz })
-			.from(sessions)
-			.where(mine(sessions))
-			.orderBy(desc(sessions.startedAt))
-			.get()?.tz ?? "UTC";
+	const tz = userTz();
 	const { weekday, hour } = localTime(now, tz);
 	if (weekday !== 0 || hour < 18) return false;
-	const weekStart = new Date(weekStartUtc(now)).toISOString().slice(0, 10);
+	const weekStart = isoOf(weekOf(localDay(now, tz)));
 	const done = db
 		.select({ id: coachReviews.id })
 		.from(coachReviews)

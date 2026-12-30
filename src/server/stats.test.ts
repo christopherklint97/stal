@@ -580,7 +580,7 @@ describe("planned and done", () => {
 			done: 2,
 			other: 3,
 		});
-		const facts = asUser(u, () => weekFacts(dayOf("2026-12-14") * DAY, now));
+		const facts = asUser(u, () => weekFacts(dayOf("2026-12-14"), now));
 		expect(facts).toMatchObject({
 			sessionsDone: 2,
 			sessionsPlanned: 4,

@@ -17,6 +17,7 @@ import {
 	setLogs,
 } from "#/db/schema/index.ts";
 import { readinessLevel } from "#/engine/readiness.ts";
+import { isoOf, localDay, localHour, weekOf } from "#/engine/run/days.ts";
 import {
 	heldOf,
 	isTimedEntry,
@@ -34,7 +35,6 @@ import type {
 import { ctxFor, prescriptionFor } from "#/lib/workout.ts";
 import { coachEnabled, coachSettings, monthSpend } from "./coach/client.ts";
 import { localTime } from "./coach/review.ts";
-import { weekStartUtc } from "./coach/tools.ts";
 import { mine, mineAnd, owned, uid } from "./context.ts";
 import {
 	engineState,
@@ -47,6 +47,7 @@ import { listExercises } from "./exercises.ts";
 import { goalOf } from "./goal.ts";
 import { performanceSummary } from "./history.ts";
 import { activeConfig, activeProgramme } from "./programme.ts";
+import { userTz } from "./run/runs.ts";
 import { getSettings } from "./settings.ts";
 
 // --- the decision -------------------------------------------------------------------------
@@ -498,44 +499,6 @@ function latestDecision(): EngineDecisionDto | null {
 
 // --- AI schedule --------------------------------------------------------------------------
 
-/** UTC offset of `tz` at `t`, in ms (local wall clock minus UTC). */
-function tzOffset(t: number, tz: string): number {
-	const parts = new Intl.DateTimeFormat("en-GB", {
-		timeZone: tz,
-		year: "numeric",
-		month: "numeric",
-		day: "numeric",
-		hour: "numeric",
-		minute: "numeric",
-		second: "numeric",
-		hourCycle: "h23",
-	}).formatToParts(new Date(t));
-	const n = (type: string) =>
-		Number(parts.find((p) => p.type === type)?.value ?? 0);
-	const wall = Date.UTC(
-		n("year"),
-		n("month") - 1,
-		n("day"),
-		n("hour"),
-		n("minute"),
-		n("second"),
-	);
-	return wall - Math.floor(t / 1000) * 1000;
-}
-
-/** A local wall-clock time in `tz` as epoch ms (DST-safe for whole hours like 18:00). */
-function zoned(
-	y: number,
-	m: number,
-	d: number,
-	hour: number,
-	tz: string,
-): number {
-	const guess = Date.UTC(y, m, d, hour);
-	const first = guess - tzOffset(guess, tz);
-	return guess - tzOffset(first, tz);
-}
-
 function validTz(tz: string): string {
 	try {
 		new Intl.DateTimeFormat("en-GB", { timeZone: tz });
@@ -552,37 +515,14 @@ function validTz(tz: string): string {
  */
 export function nextWeeklyReview(
 	now: number,
-	tzIn: string,
+	tz: string,
 	doneThisWeek: boolean,
 ): { at: number; due: boolean } {
-	const tz = validTz(tzIn);
 	const { weekday, hour } = localTime(now, tz);
 	if (weekday === 0 && hour >= 18 && !doneThisWeek)
 		return { at: now, due: true };
-	const local = new Date(now + tzOffset(now, tz));
 	const add = weekday === 0 ? (hour < 18 ? 0 : 7) : 7 - weekday;
-	return {
-		at: zoned(
-			local.getUTCFullYear(),
-			local.getUTCMonth(),
-			local.getUTCDate() + add,
-			18,
-			tz,
-		),
-		due: false,
-	};
-}
-
-/** The time zone the scheduled review uses: the latest session's (as the job does). */
-function reviewTz(): string {
-	return (
-		db
-			.select({ tz: sessions.tz })
-			.from(sessions)
-			.where(mine(sessions))
-			.orderBy(desc(sessions.startedAt))
-			.get()?.tz ?? "UTC"
-	);
+	return { at: localHour(localDay(now, tz) + add, 18, tz), due: false };
 }
 
 // --- status -------------------------------------------------------------------------------
@@ -613,8 +553,8 @@ export function adaptStatus(now = Date.now()): AdaptDto {
 	const settings = coachSettings();
 	const enabled = coachEnabled();
 	const reviewAvailable = goal !== "health";
-	const tz = validTz(reviewTz());
-	const weekStart = new Date(weekStartUtc(now)).toISOString().slice(0, 10);
+	const tz = validTz(userTz());
+	const weekStart = isoOf(weekOf(localDay(now, tz)));
 	const scheduledDone = Boolean(
 		db
 			.select({ id: coachReviews.id })
