@@ -104,6 +104,7 @@ import {
 	moveDayInput,
 	moveLiftingDay,
 	removeExtra,
+	saveGymSettings,
 	startNextBlock,
 } from "./programme.ts";
 import {
@@ -150,12 +151,7 @@ import {
 	uploadFiles,
 	userTz,
 } from "./run/runs.ts";
-import {
-	getUiPrefs,
-	saveSettings,
-	saveUiPrefs,
-	uiPrefsInput,
-} from "./settings.ts";
+import { getUiPrefs, saveUiPrefs, uiPrefsInput } from "./settings.ts";
 import { stats } from "./stats.ts";
 import { applyOps } from "./sync.ts";
 
@@ -808,7 +804,7 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 		"PUT",
 		"/api/settings",
 		async ({ request }) =>
-			saveSettings(await body(request, z.record(z.string(), z.unknown()))),
+			saveGymSettings(await body(request, z.record(z.string(), z.unknown()))),
 	],
 	[
 		"PUT",

@@ -11,7 +11,6 @@ import {
 	generateComeback,
 	MAJOR_GROUPS,
 	plannedRest,
-	RAMP_REST,
 	restFor,
 	sessionGroupSets,
 	TEMPLATES,
@@ -177,7 +176,7 @@ describe("generateComeback", () => {
 					role === "main" ? 120 : role === "secondary" ? 90 : iso ? 60 : 90,
 				);
 		}
-		// Build and deload weeks keep the normal rests.
+		// Build and deload weeks get the normal rests; compound accessories as other compounds.
 		const later = plan.weeks.filter((w) => w.phase !== "ramp_in");
 		expect(later.length).toBeGreaterThan(0);
 		for (const w of later)
@@ -189,7 +188,7 @@ describe("generateComeback", () => {
 							? 150
 							: e.isolation
 								? 90
-								: 120,
+								: 150,
 				);
 	});
 
@@ -201,9 +200,8 @@ describe("generateComeback", () => {
 		expect(restFor("main", false, "ramp_in", short)).toBe(100);
 		expect(restFor("secondary", false, "ramp_in", short)).toBe(75);
 		expect(restFor("accessory", true, "ramp_in", short)).toBe(45);
-		expect(restFor("accessory", false, "ramp_in", short)).toBe(
-			RAMP_REST.accessory,
-		);
+		expect(restFor("accessory", false, "ramp_in", short)).toBe(75);
+		expect(restFor("accessory", false, "build", short)).toBe(75);
 		expect(restFor("main", false, "build", short)).toBe(100);
 		expect(restFor("main", false, "deload", DEFAULT_SETTINGS)).toBe(180);
 	});
@@ -231,15 +229,48 @@ describe("generateComeback", () => {
 		// Already ramp-in rests: unchanged (idempotent).
 		expect(r(item("Barbell_Squat", "main", 120))).toBe(120);
 		expect(r(item("Leg_Extensions", "accessory", 60), "isolation")).toBe(60);
-		// Build and deload weeks, and routines outside a programme, keep what is stored.
-		for (const phase of ["build", "deload", null] as const)
-			expect(
-				plannedRest(
-					item("Barbell_Squat", "main", 180),
-					phase,
-					DEFAULT_SETTINGS,
-				),
-			).toBe(180);
+	});
+
+	test("the rest settings reach every phase; a rest set by hand stays", () => {
+		const own = {
+			...DEFAULT_SETTINGS,
+			rest: { main: 200, secondary: 100, accessory: 45 },
+		};
+		const rest = (
+			exerciseId: string,
+			role: "main" | "secondary" | "accessory",
+			restSeconds: number,
+			phase: "ramp_in" | "build" | "deload" | null,
+			before?: typeof own,
+		) =>
+			plannedRest(
+				{ exerciseId, role, restSeconds },
+				phase,
+				own,
+				"compound",
+				before,
+			);
+		for (const phase of ["build", "deload"] as const) {
+			// Stored with the default rests.
+			expect(rest("Barbell_Squat", "main", 180, phase)).toBe(200);
+			expect(rest("Barbell_Deadlift", "secondary", 150, phase)).toBe(100);
+			expect(rest("Leg_Extensions", "accessory", 90, phase)).toBe(45);
+			// Compound accessories: other compounds' rest, also when stored with the old 2 min.
+			expect(rest("Dumbbell_Lunges", "accessory", 120, phase)).toBe(100);
+			expect(rest("Dumbbell_Lunges", "accessory", 150, phase)).toBe(100);
+			// Set by hand.
+			expect(rest("Barbell_Squat", "main", 240, phase)).toBe(240);
+			// Stored with earlier settings: only known when they are given.
+			const before = {
+				...own,
+				rest: { main: 240, secondary: 80, accessory: 30 },
+			};
+			expect(rest("Barbell_Squat", "main", 240, phase, before)).toBe(200);
+		}
+		expect(rest("Barbell_Squat", "main", 120, "ramp_in")).toBe(120);
+		expect(rest("Leg_Extensions", "accessory", 60, "ramp_in")).toBe(45);
+		// Outside a programme nothing changes.
+		expect(rest("Barbell_Squat", "main", 180, null)).toBe(180);
 	});
 
 	test("starting loads: recent best, reduced for the layoff, at the week's RIR", () => {

@@ -582,8 +582,8 @@ export function clampDays(days: number): 3 | 4 | 5 | 6 {
 	return (d <= 3 ? 3 : d >= 6 ? 6 : d) as 3 | 4 | 5 | 6;
 }
 
-/** Accessories that aren't isolation moves rest like other compounds (02 §1.4: 2–3 min). */
-export const ACCESSORY_COMPOUND_REST = 120;
+/** What compound accessories were stored with before they followed the lifter's settings. */
+const OLD_ACCESSORY_COMPOUND_REST = 120;
 
 // Ramp-in rests, seconds (design choice). The ramp-in is about half the volume at RPE 6–7
 // (3–4 RIR), so sets end further from failure and recovery between them is quicker; about 2 min
@@ -602,13 +602,16 @@ type RestKind = keyof typeof RAMP_REST;
 const restKind = (role: Role, isolation: boolean): RestKind =>
 	role === "accessory" ? (isolation ? "isolation" : "accessory") : role;
 
-/** Rest outside the ramp-in: the lifter's settings by role (02 §1.4). */
+/**
+ * Rest outside the ramp-in: the lifter's settings by role (02 §1.4). Accessories that aren't
+ * isolation moves (rows, lunges, dips) rest like other compounds (2–3 min), as they do when
+ * one is added during a workout.
+ */
 function normalRest(kind: RestKind, settings: GymSettings): number {
 	if (kind === "main") return settings.rest.main;
-	if (kind === "secondary") return settings.rest.secondary;
 	return kind === "isolation"
 		? settings.rest.accessory
-		: ACCESSORY_COMPOUND_REST;
+		: settings.rest.secondary;
 }
 
 /** Rest for a planned exercise in a week of this phase: shorter in the ramp-in, else normal. */
@@ -628,26 +631,34 @@ const SLOT_ISOLATION = new Map<string, boolean>(
 	Object.values(S).map((s: Slot) => [s.ex, Boolean(s.isolation)]),
 );
 
+type StoredRest = { exerciseId: string; role: Role; restSeconds: number };
+
 /**
  * The rest a stored programme item gets in its week's phase. Routines are stored per week with
- * the rest they were generated with, and a programme generated before ramp-in rests existed
- * still holds the normal rests in its ramp-in weeks. So in a ramp-in week a stored rest equal to
- * the normal one for its role (by the current settings or the defaults) becomes the ramp-in
- * rest; any other value was set by hand and stays. Other phases keep what is stored.
+ * the rest they were generated with, so a stored rest that is a stock value for its role (by the
+ * current settings, the defaults or the settings `before` a change) becomes what the current
+ * settings give for that phase. Any other value was set by hand for that exercise and stays, as
+ * does everything in routines outside a programme (no phase).
  */
 export function plannedRest(
-	item: { exerciseId: string; role: Role; restSeconds: number },
+	item: StoredRest,
 	phase: Phase | null,
 	settings: GymSettings,
 	mechanic?: string | null,
+	before?: GymSettings,
 ): number {
-	if (phase !== "ramp_in") return item.restSeconds;
+	if (!phase) return item.restSeconds;
 	const isolation =
 		SLOT_ISOLATION.get(item.exerciseId) ?? mechanic === "isolation";
 	const kind = restKind(item.role, isolation);
 	const stock =
-		item.restSeconds === normalRest(kind, settings) ||
-		item.restSeconds === normalRest(kind, DEFAULT_SETTINGS);
+		(kind === "accessory" &&
+			item.restSeconds === OLD_ACCESSORY_COMPOUND_REST) ||
+		[settings, DEFAULT_SETTINGS, before ?? settings].some(
+			(s) =>
+				item.restSeconds === normalRest(kind, s) ||
+				item.restSeconds === restFor(item.role, isolation, phase, s),
+		);
 	return stock
 		? restFor(item.role, isolation, phase, settings)
 		: item.restSeconds;

@@ -577,12 +577,12 @@ describe("ramp-in rests at the start of a workout", () => {
 		]);
 	});
 
-	test("build weeks keep the stored rests", () => {
+	test("build weeks get the normal rests; one set by hand stays", () => {
 		expect(rests("build")).toEqual([
 			["Squat", 180],
 			["DB_Press", 150],
 			["Curl", 90],
-			["Pullup", 120],
+			["Pullup", 150],
 			["Bench", 240],
 		]);
 	});
