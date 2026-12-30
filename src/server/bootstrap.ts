@@ -35,7 +35,7 @@ export function me(): MeDto {
 export function bootstrap(): Bootstrap {
 	const active = activeSession();
 	const now = Date.now();
-	const states = liftStates(active?.session.id);
+	const states = liftStates();
 	const programme = activeProgramme(now);
 	return {
 		serverTime: Date.now(),

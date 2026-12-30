@@ -44,9 +44,7 @@ const DAY = 86_400_000;
 const WEEK = 7 * DAY;
 
 /** Every finished session's exposures, folded per exercise (oldest first). */
-export function liftStates(
-	excludeSessionId?: string,
-): Record<string, LiftState> {
+export function liftStates(): Record<string, LiftState> {
 	const rows = db
 		.select({
 			entryId: sessionExercises.id,
@@ -83,6 +81,7 @@ export function liftStates(
 				isNull(setLogs.deletedAt),
 				isNull(sessionExercises.deletedAt),
 				isNull(sessions.deletedAt),
+				isNotNull(sessions.endedAt),
 			),
 		)
 		.orderBy(
@@ -90,8 +89,7 @@ export function liftStates(
 			asc(sessionExercises.position),
 			asc(setLogs.position),
 		)
-		.all()
-		.filter((r) => r.sessionId !== excludeSessionId);
+		.all();
 	const byEntry = new Map<string, typeof rows>();
 	for (const r of rows)
 		byEntry.set(r.entryId, [...(byEntry.get(r.entryId) ?? []), r]);
