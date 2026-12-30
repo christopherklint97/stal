@@ -7,8 +7,8 @@
 // - ramp:      comeback ramp-in weeks; e1RM-based loads at RPE 6–7 (src/engine/comeback.ts).
 //              Bodyweight work with no weight added gets reps at the ramp's RIR instead.
 // - lp:        linear progression on main lifts after the ramp. Add load each exposure while
-//              every set hits its reps and the top set is ≤ RPE 8.5; after 2 stalls switch to
-//              rpe (02 §1.1 recommended defaults; ACSM 2009 / NSCA [W]).
+//              every set hits its reps and none is harder than RPE 8.5; after 2 stalls in a row
+//              (missed reps, or the same weight too hard twice) switch to rpe (02 §1.1 recommended defaults; ACSM 2009 / NSCA [W]).
 // - rpe:       a top set at target reps @ RIR from the smoothed e1RM, then back-off sets at −10 %
 //              (Helms et al. 2018 pattern [M]; back-off % is a coaching model [W]; §8.2).
 // - double:    hypertrophy and accessories: raise reps to the top of the range, then add load and
@@ -99,6 +99,22 @@ export const TRUST_MAX_AGE_MS = 21 * 86_400_000;
 export const trustedSince = (
 	input: Pick<PrescribeInput, "now" | "rampStartAt">,
 ) => Math.max(input.now - TRUST_MAX_AGE_MS, input.rampStartAt ?? -Infinity);
+/** Reps in reserve a proven load may miss the next target by (proven): half a rep is a rating step. */
+export const PROVEN_RIR_SLACK = 0.5;
+/**
+ * A proven session whose e1RM is this many times the best of all the others is read as a typo
+ * (160 for 60), not as strength (design choice: one plate more on a light machine or dumbbell gives about 1.35).
+ */
+export const PROVEN_MAX_LEAP = 1.4;
+/** A set at this many reps in reserve or fewer shows what the lifter can do, not just did. */
+export const NEAR_FAILURE_RIR = 1;
+/**
+ * Up to here a rating is a number; "4 or more" only says it was easy. A session rated like this
+ * argues against a proven load when its e1RM is below this share of what that load takes
+ * (design choice: a rep's rating error is about 3 %).
+ */
+export const TELLING_RIR = 3;
+export const CLEARLY_LESS = 0.9;
 /** A load this close to the ghost counts as the ghost (float rounding, not a change by hand). */
 export const LOAD_TOLERANCE_KG = 0.25;
 
@@ -113,23 +129,46 @@ export function hardestRir(sets: readonly ExposureSet[]): number | null {
 	return rirs.length ? Math.min(...rirs) : null;
 }
 
-/** LP target met: every planned set done at its reps, top set not harder than RPE 8.5. */
-export function lpMet(e: Exposure): boolean {
+/** Every planned set done at its reps, however hard. */
+function lpRepsDone(e: Exposure): boolean {
 	const work = working(e);
-	if (work.length === 0 || work.length < (e.targetSets ?? 1)) return false;
-	const repsOk = work.every(
-		(s) => (s.reps ?? 0) >= (s.targetReps ?? e.repMax ?? 0),
+	return (
+		work.length > 0 &&
+		work.length >= (e.targetSets ?? 1) &&
+		work.every((s) => (s.reps ?? 0) >= (s.targetReps ?? e.repMax ?? 0))
 	);
-	const rir = hardestRir(work);
-	return repsOk && (rir == null || rir >= LP_MIN_TOP_RIR);
+}
+
+/** LP target met: every planned set done at its reps, none harder than RPE 8.5. */
+export function lpMet(e: Exposure): boolean {
+	const rir = hardestRir(working(e));
+	return lpRepsDone(e) && (rir == null || rir >= LP_MIN_TOP_RIR);
+}
+
+/**
+ * Stalls in a row after this LP session. A met target clears them. Missed reps or sets are a
+ * stall. All reps done but too hard only repeats the weight; it is a stall when the same weight
+ * was already repeated for that, or the lift would be held there for good.
+ */
+function lpStalls(state: LiftState, e: Exposure): number {
+	if (e.mode !== "lp") return state.stalls;
+	// Switched to RPE mode already: an LP session from a routine doesn't undo that.
+	if (state.stalls >= LP_MAX_STALLS) return state.stalls;
+	if (lpMet(e)) return 0;
+	const prev = state.exposures.filter((x) => x.mode === "lp").at(-1);
+	const stuck =
+		prev != null &&
+		lpRepsDone(prev) &&
+		!lpMet(prev) &&
+		Math.abs((topKg(prev) ?? 0) - (topKg(e) ?? 0)) <= LOAD_TOLERANCE_KG;
+	return lpRepsDone(e) && !stuck ? state.stalls : state.stalls + 1;
 }
 
 /** Fold one more exposure into the state (server replays all; the phone adds one on finish). */
 export function advanceLiftState(state: LiftState, e: Exposure): LiftState {
 	if (working(e).length === 0) return state;
-	const stalls = e.mode === "lp" && !lpMet(e) ? state.stalls + 1 : state.stalls;
 	return {
-		stalls,
+		stalls: lpStalls(state, e),
 		exposures: [...state.exposures, e]
 			.sort((a, b) => a.at - b.at)
 			.slice(-KEEP_EXPOSURES),
@@ -221,6 +260,8 @@ export type ReasonNote =
 	| { code: "assumed_rir"; rir: number; planned: number; met: boolean }
 	/** Last time's sets were all done as planned: not lighter for the same reps. */
 	| { code: "held"; kg: number }
+	/** This load was lifted for these reps with enough in reserve, on this or another day (proven). */
+	| { code: "proven"; kg: number; reps: number; rir: number }
 	/** The rep target rose, so the load is lighter than last time. */
 	| { code: "more_reps"; from: number; to: number };
 
@@ -238,7 +279,8 @@ type ReasonCode =
 			reps: number;
 			rir: number | null;
 	  }
-	| { code: "lp_repeat"; short: number; stalls: number }
+	/** `short` reps or `sets` missing; with neither, the hardest set was past LP_MIN_TOP_RIR. */
+	| { code: "lp_repeat"; short: number; missingSets?: number; stalls: number }
 	| {
 			code: "lp_to_rpe";
 			stalls: number;
@@ -254,7 +296,8 @@ type ReasonCode =
 			reps: number;
 			rir: number | null;
 	  }
-	| { code: "dp_add_reps"; reps: number[] }
+	/** `same`: too hard last time for more reps or more weight. */
+	| { code: "dp_add_reps"; reps: number[]; same?: boolean }
 	| { code: "dp_hold"; dropped: number }
 	/** `bodyweight`: bodyweight alone, so no load to lighten. */
 	| { code: "deload"; kind: "planned" | "reactive"; bodyweight?: boolean }
@@ -329,6 +372,8 @@ export type PrescribeInput = {
 	settings: GymSettings;
 	/** Only for an exercise with no history at all; ignored once anything is logged. */
 	estimate?: StartEstimate | null;
+	/** The health goal: a load already lifted never raises the plan (proven). */
+	healthGoal?: boolean;
 	/** When the prescription is made (ms): the floor ignores older exposures. */
 	now: number;
 	/** When the comeback ramp started (ms): the programme start, if it opens with ramp-in weeks. */
@@ -362,6 +407,11 @@ export function noteText(n: ReasonNote): string {
 				en: `kept at ${kgText(n.kg)} kg: every set done as planned last time`,
 				sv: `behåller ${kgText(n.kg)} kg: alla set gjordes som planerat förra gången`,
 			});
+		case "proven":
+			return tr({
+				en: `You did ${kgText(n.kg)} kg × ${n.reps} with ${n.rir} ${n.rir === 1 ? "rep" : "reps"} in reserve recently`,
+				sv: `Du klarade ${kgText(n.kg)} kg × ${n.reps} med ${num(n.rir)} reps kvar nyligen`,
+			});
 		case "more_reps":
 			return tr({
 				en: `More reps next time (${n.to} vs ${n.from}), so slightly lighter`,
@@ -376,7 +426,9 @@ export function reasonText(r: Reason): string {
 	return reasonBody(r) + notes;
 }
 
-const held = (r: Reason) => r.notes?.some((n) => n.code === "held") ?? false;
+/** The load comes from sets already done, not from the e1RM. */
+const held = (r: Reason) =>
+	r.notes?.some((n) => n.code === "held" || n.code === "proven") ?? false;
 
 function reasonBody(r: Reason): string {
 	switch (r.code) {
@@ -422,22 +474,59 @@ function reasonBody(r: Reason): string {
 				en: `+${kgText(r.addKg)} kg: hit ${r.sets}×${r.reps}${rirText(r.rir)}`,
 				sv: `+${kgText(r.addKg)} kg: klarade ${r.sets}×${r.reps}${rirText(r.rir)}`,
 			});
-		case "lp_repeat":
-			return tr({
-				en: `Same weight: ${r.short} ${r.short === 1 ? "rep" : "reps"} short last time (stall ${r.stalls} of ${LP_MAX_STALLS})`,
-				sv: `Samma vikt: ${r.short} ${r.short === 1 ? "rep" : "reps"} kvar till målet förra gången (stopp ${r.stalls} av ${LP_MAX_STALLS})`,
-			});
+		case "lp_repeat": {
+			const why =
+				r.short > 0
+					? tr({
+							en: `${r.short} ${r.short === 1 ? "rep" : "reps"} short last time`,
+							sv: `${r.short} ${r.short === 1 ? "rep" : "reps"} kvar till målet förra gången`,
+						})
+					: r.missingSets
+						? tr({
+								en: `${r.missingSets} ${r.missingSets === 1 ? "set" : "sets"} short last time`,
+								sv: `${r.missingSets} set kvar till målet förra gången`,
+							})
+						: tr({
+								en: "all reps done, but the hardest set was close to failure",
+								sv: "alla reps klara, men det tyngsta setet var nära max",
+							});
+			const stall =
+				r.stalls > 0
+					? tr({
+							en: ` (stall ${r.stalls} of ${LP_MAX_STALLS})`,
+							sv: ` (stopp ${r.stalls} av ${LP_MAX_STALLS})`,
+						})
+					: "";
+			return tr({ en: "Same weight: ", sv: "Samma vikt: " }) + why + stall;
+		}
 		case "lp_to_rpe":
 			return tr({
 				en: `${r.stalls} stalls: now a top set of ${r.reps} at RIR ${r.rir}, then back-offs −10 %`,
 				sv: `${r.stalls} stopp: nu ett toppset på ${r.reps} på RIR ${num(r.rir)}, sedan back-off-set −10 %`,
 			});
 		case "rpe_top":
+			// A load already lifted set it, not the e1RM.
+			if (held(r))
+				return tr({
+					en: `Top set ${r.reps} at RIR ${r.rir}; back-offs −10 %`,
+					sv: `Toppset ${r.reps} på RIR ${num(r.rir)}; back-off-set −10 %`,
+				});
 			return tr({
 				en: `Top set ${r.reps} at RIR ${r.rir} from e1RM ${kgText(r.e1rm)} kg; back-offs −10 %`,
 				sv: `Toppset ${r.reps} på RIR ${num(r.rir)} utifrån e1RM ${kgText(r.e1rm)} kg; back-off-set −10 %`,
 			});
 		case "dp_add_reps":
+			// Raised to a load another day proved: not last time's weight.
+			if (held(r))
+				return tr({
+					en: `Aim for ${r.reps.join(", ")} reps`,
+					sv: `Sikta på ${r.reps.join(", ")} reps`,
+				});
+			if (r.same)
+				return tr({
+					en: `Same weight and reps, last time was hard enough: aim for ${r.reps.join(", ")}`,
+					sv: `Samma vikt och reps, förra gången var tung nog: sikta på ${r.reps.join(", ")}`,
+				});
 			return tr({
 				en: `Same weight, one more rep: aim for ${r.reps.join(", ")}`,
 				sv: `Samma vikt, en rep till: sikta på ${r.reps.join(", ")}`,
@@ -633,13 +722,146 @@ function withNotes(
 	return all.length ? { ...reason, notes: all } : reason;
 }
 
+const median = (xs: readonly number[]) => {
+	const s = [...xs].sort((a, b) => a - b);
+	const mid = Math.floor(s.length / 2);
+	return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+};
+
+/**
+ * The heaviest load the lifter recently (trustedSince) lifted for at least `reps` with about
+ * `rir` in reserve or more: every planned set done and rated, the lightest straight set's load,
+ * the sets' median rating (the last set is always the hardest). It counts from every session with
+ * the lift, whatever its rep range. A programme alternates heavy and light days, and the e1RM
+ * (a median, and capped at 12 reps to failure) then reads the light ones, which are light because
+ * the engine said so: without this the heavy day was planned below what the light day lifted, and
+ * a rated 15-rep lift got lighter every week.
+ * Not when:
+ * - a set was more than a rep harder than asked, or the session had two sets fewer than planned now;
+ * - a later session showed less strength (showsLess) or was made lighter by hand;
+ * - no other session comes near it: most likely a typo (PROVEN_MAX_LEAP).
+ */
+function proven(
+	input: PrescribeInput,
+	reps: number,
+	rir: number,
+): { kg: number; reps: number; rir: number } | null {
+	if (input.healthGoal || (input.loadMultiplier ?? 1) < 1) return null;
+	const since = trustedSince(input);
+	const all = (input.state?.exposures ?? []).filter((e) => e.mode !== "deload");
+	const xs = all.filter((e) => e.at >= since);
+	const minSets = (e: Exposure) =>
+		Math.max(1, e.targetSets ?? 1, input.plan.sets - 1);
+	let best: { kg: number; reps: number; rir: number } | null = null;
+	xs.forEach((e, i) => {
+		const sets = straight(e);
+		const kg = floorKg(e);
+		const done = floorReps(e);
+		const rated = sets.flatMap((s) => (s.rir == null ? [] : [s.rir]));
+		if (kg == null || kg <= 0 || done == null || done < reps) return;
+		if (sets.length < minSets(e) || rated.length < sets.length) return;
+		const reserve = median(rated);
+		if (reserve < rir - PROVEN_RIR_SLACK || Math.min(...rated) < rir - 1)
+			return;
+		if (best && kg < best.kg) return;
+		// Older sessions only when there is nothing newer to compare with.
+		const near = xs.length > 1 ? xs : all;
+		const others = near.filter((x) => x !== e).map(capacity);
+		if (
+			others.length > 0 &&
+			(capacity(e) ?? 0) > PROVEN_MAX_LEAP * Math.max(...others)
+		)
+			return;
+		if (xs.slice(i + 1).some((later) => showsLess(later, kg, reps, rir)))
+			return;
+		// Shown in the note: down to a half rep, the finest rating there is.
+		best = { kg, reps: done, rir: Math.floor(reserve * 2) / 2 };
+	});
+	return best;
+}
+
+/** Epley without the cap on reps: only for comparing sessions with each other. */
+const epley = (kg: number, repsToFailure: number) =>
+	kg * (1 + repsToFailure / 30);
+
+/** Best e1RM of a session as rated (failure and AMRAP sets at 0), 0 without a load. */
+const capacity = (e: Exposure) =>
+	Math.max(
+		0,
+		...working(e).map((s) =>
+			s.setType === "drop" || s.kg == null
+				? 0
+				: epley(s.kg, (s.reps ?? 0) + (exposureSetRir(e, s).rir ?? 0)),
+		),
+	);
+
+/**
+ * A later session that argues against `kg` × `reps` at `rir`: worse at that load or a lighter
+ * one; missed reps or a set near failure in a session that falls short of it, or honest ratings
+ * in one that falls clearly short; or a load the lifter took below the plan. An easy light day
+ * says nothing: it was light because the plan said so.
+ */
+function showsLess(
+	later: Exposure,
+	kg: number,
+	reps: number,
+	rir: number,
+): boolean {
+	const sets = working(later).filter((s) => s.setType !== "drop");
+	const read = sets.map((s) => ({ s, rir: exposureSetRir(later, s).rir }));
+	const needed = reps + rir - PROVEN_RIR_SLACK;
+	const worse = read.some(
+		({ s, rir: r }) =>
+			s.kg != null &&
+			s.reps != null &&
+			s.kg <= kg + LOAD_TOLERANCE_KG &&
+			(r != null
+				? s.reps + r < needed && r <= rir
+				: s.reps < Math.min(reps, s.targetReps ?? reps)),
+	);
+	const spent = read.some(
+		({ s, rir: r }) =>
+			(s.reps ?? 0) < (s.targetReps ?? 0) ||
+			(r != null && r <= NEAR_FAILURE_RIR),
+	);
+	const telling = read.some(({ rir: r }) => r != null && r <= TELLING_RIR);
+	const share = spent ? 1 : telling ? CLEARLY_LESS : 0;
+	const eased = straight(later).some(
+		(s) =>
+			s.kg != null &&
+			s.targetKg != null &&
+			s.kg < Math.min(s.targetKg, kg) - LOAD_TOLERANCE_KG,
+	);
+	return worse || eased || capacity(later) < share * epley(kg, needed);
+}
+
+/** `kg`, or the proven load for these reps when that is heavier, with the note that says so. */
+function atLeastProven(
+	input: PrescribeInput,
+	kg: number | null,
+	reps: number,
+	rir: number,
+): { kg: number | null; note: ReasonNote | null } {
+	const { loadType } = input;
+	if (loadType === "bodyweight" || loadType === "band")
+		return { kg, note: null };
+	const p = proven(input, reps, rir);
+	return p && p.kg > (kg ?? 0) + LOAD_TOLERANCE_KG
+		? {
+				kg: p.kg,
+				note: { code: "proven", ...p },
+			}
+		: { kg, note: null };
+}
+
 /**
  * No-surprise rule for e1RM-based loads (ramp-in, the first LP load, RPE top sets). After a
  * session done exactly as prescribed with at least one set left unrated, the next load for no
  * more reps than the fewest done is never below the lightest straight load just done: the
  * effort behind the e1RM may be read conservatively, but the lifter just showed that load is
- * right. The floor only holds; it never raises a load past one already done. Not when:
- * - every set was rated: the ratings drive the load (autoregulation), as before;
+ * right. The floor only holds; it never raises a load past one already done. A rated load that
+ * was easy enough holds too (proven). Not when:
+ * - every set was rated and harder than that: the ratings drive the load (autoregulation);
  * - the plan eases off (a higher target RIR than last time, a load multiplier below 1; deloads
  *   never get here);
  * - the last exposure is older than TRUST_MAX_AGE_MS or from before the comeback ramp
@@ -647,6 +869,19 @@ function withNotes(
  * When the rep target rises, a lighter load is expected, and the note says so.
  */
 function guardLoad(
+	input: PrescribeInput,
+	kg: number | null,
+	reps: number,
+	rir: number,
+): { kg: number | null; notes: ReasonNote[] } {
+	const shown = atLeastProven(input, kg, reps, rir);
+	return shown.note
+		? { kg: shown.kg, notes: [shown.note] }
+		: holdLast(input, kg, reps, rir);
+}
+
+/** The floor for a session with unrated sets (guardLoad). */
+function holdLast(
 	input: PrescribeInput,
 	kg: number | null,
 	reps: number,
@@ -869,6 +1104,14 @@ function bodyweightOnly(input: PrescribeInput): boolean {
 	return !last || !working(last).some((s) => addedKg(s.kg) != null);
 }
 
+/** One rep more than the set did, or as many again after a set taken to failure. */
+const nextReps = (s: ExposureSet) => {
+	const failed =
+		s.rir === 0 ||
+		(s.rir == null && (s.setType === "failure" || s.setType === "amrap"));
+	return (s.reps ?? 0) + (failed ? 0 : 1);
+};
+
 /**
  * Reps per set: one more than last time, up to the top of the range (the top the first time).
  * `rampRir`: a ramp-in week, prescribed at that effort.
@@ -878,8 +1121,8 @@ function bodyweight(input: PrescribeInput, rampRir?: number): Prescription {
 	const last = lastComparable(input.state, plan.repMin, plan.repMax);
 	const prev = last ? working(last) : [];
 	const reps = Array.from({ length: plan.sets }, (_, i) => {
-		const r = prev[Math.min(i, prev.length - 1)]?.reps;
-		return r == null ? plan.repMax : Math.min(plan.repMax, r + 1);
+		const s = prev[Math.min(i, prev.length - 1)];
+		return s?.reps == null ? plan.repMax : Math.min(plan.repMax, nextReps(s));
 	});
 	return finish(
 		input,
@@ -962,7 +1205,13 @@ function mainLift(input: PrescribeInput, rir: number): Prescription {
 	if (lpMet(last)) {
 		const step = input.lowerBody ? LP_INCREMENT.lower : LP_INCREMENT.upper;
 		const capped = Math.min(step, lastTop * MAX_JUMP);
-		const kg = stepUp(lastTop, Math.max(capped, 0), loadType, settings);
+		const { kg: shown, note } = atLeastProven(
+			input,
+			stepUp(lastTop, Math.max(capped, 0), loadType, settings),
+			plan.repMax,
+			rir,
+		);
+		const kg = shown ?? lastTop;
 		const reps = Math.min(...work.map((s) => s.reps ?? 0));
 		return finish(
 			input,
@@ -977,6 +1226,7 @@ function mainLift(input: PrescribeInput, rir: number): Prescription {
 					rir: hardestRir(work),
 				},
 				assumedNote(input, last),
+				note,
 			),
 		);
 	}
@@ -988,6 +1238,7 @@ function mainLift(input: PrescribeInput, rir: number): Prescription {
 	return finish(input, "lp", repeat(plan.sets, lastTop, plan.repMax), {
 		code: "lp_repeat",
 		short: Math.max(short, 0),
+		missingSets: Math.max(0, (last.targetSets ?? 1) - work.length),
 		stalls: state.stalls,
 	});
 }
@@ -1034,7 +1285,13 @@ function doubleProgression(input: PrescribeInput, rir: number): Prescription {
 		(hardest == null || hardest >= rir - 1)
 	) {
 		const add = Math.max(loadStep(loadType, settings), DP_MIN_PCT * load);
-		const kg = stepUp(load, add, loadType, settings);
+		const { kg: shown, note } = atLeastProven(
+			input,
+			stepUp(load, add, loadType, settings),
+			lo,
+			rir,
+		);
+		const kg = shown ?? load;
 		return finish(
 			input,
 			"double",
@@ -1048,31 +1305,41 @@ function doubleProgression(input: PrescribeInput, rir: number): Prescription {
 					rir: hardest,
 				},
 				assumedNote(input, last),
+				note,
 			),
 		);
 	}
 	// §8.2 DP_REGRESSION_FLAG: total reps fell by more than one per set → hold at the bottom.
-	const prev = exposures.filter((e) => e !== last).at(-1);
+	// Only against the same kind of day, and only the sets both have.
+	const prev = exposures
+		.filter(
+			(e) => e !== last && e.repMin === last.repMin && e.repMax === last.repMax,
+		)
+		.at(-1);
 	if (prev) {
+		const both = Math.min(working(prev).length, work.length);
 		const total = (e: Exposure) =>
-			working(e).reduce((n, s) => n + (s.reps ?? 0), 0);
+			working(e)
+				.slice(0, both)
+				.reduce((n, s) => n + (s.reps ?? 0), 0);
 		const sameLoad = (working(prev)[0]?.kg ?? null) === load;
 		const dropped = total(prev) - total(last);
-		if (sameLoad && dropped > work.length)
+		if (sameLoad && dropped > both)
 			return finish(input, "double", repeat(plan.sets, load, lo), {
 				code: "dp_hold",
 				dropped,
 			});
 	}
-	const reps = Array.from({ length: plan.sets }, (_, i) => {
-		const r = work[Math.min(i, work.length - 1)]?.reps ?? lo;
-		return Math.max(lo, Math.min(hi, r + 1));
-	});
+	const reps = Array.from({ length: plan.sets }, (_, i) =>
+		Math.max(lo, Math.min(hi, nextReps(work[Math.min(i, work.length - 1)]))),
+	);
+	const more = reps.some((r, i) => r > (work[i]?.reps ?? 0));
+	const { kg, note } = atLeastProven(input, load, Math.max(...reps), rir);
 	return finish(
 		input,
 		"double",
-		reps.map((r) => ({ kg: load, reps: r })),
-		{ code: "dp_add_reps", reps },
+		reps.map((r) => ({ kg, reps: r })),
+		withNotes({ code: "dp_add_reps", reps, same: !more }, note),
 	);
 }
 

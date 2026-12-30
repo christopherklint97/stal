@@ -267,6 +267,7 @@ export function prescriptionFor(
 		readiness: ctx.readiness,
 		settings: ctx.settings,
 		estimate: startEstimate(ctx, exerciseId),
+		healthGoal: ctx.healthGoal,
 		now: ctx.now,
 		rampStartAt: ctx.rampStartAt ?? null,
 	});
@@ -405,7 +406,10 @@ function newEntry(
 		restSeconds: plan.restSeconds ?? 120,
 		notes: "",
 		replacedExerciseId: null,
-		targetSets: plan.sets ?? null,
+		// On a low-readiness day fewer sets are asked for: doing those is the target met.
+		targetSets: prescription?.readiness
+			? prescription.sets.length
+			: (plan.sets ?? null),
 		targetRepMin: plan.repMin ?? null,
 		targetRepMax: plan.repMax ?? null,
 		targetRir: plan.targetRir ?? null,

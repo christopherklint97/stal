@@ -446,9 +446,9 @@ describe("only a straight set done as planned, recently and unrated, is read gen
 		expect(p.reason.notes).toBeUndefined();
 	});
 
-	test("every set rated as planned: no hold either (autoregulation decides)", () => {
+	test("every set rated as planned: the same load again", () => {
 		const p = next(rpe(x3({ kg: 100, reps: 5, rir: 2 })));
-		expect(p.text).not.toContain("kept at");
+		expect(p.sets[0]).toEqual({ kg: 100, reps: 5 });
 	});
 
 	test("no target RIR: compared with the default RIR 2, not taken as met", () => {
@@ -709,7 +709,7 @@ describe("safety rules still cut", () => {
 	});
 });
 
-describe("property: done as prescribed, unrated → never lighter for the same reps", () => {
+describe("property: done as prescribed → never lighter for the same reps", () => {
 	const kinds = new Set<string>();
 	for (const days of [3, 4, 5, 6] as const)
 		for (const s of TEMPLATES[days])
@@ -740,8 +740,8 @@ describe("property: done as prescribed, unrated → never lighter for the same r
 
 	/**
 	 * `rated`: null leaves every set unrated (the floor's case); 0 rates them at the planned RIR,
-	 * -1 one rep harder. Rated, the engine must read them exactly as before the fix (logged
-	 * effort, no assumption, no floor), so the next load is never above what it used to be.
+	 * -1 one rep harder. Rated, nothing is assumed about the effort: the e1RM reads the logged
+	 * one, and the only floor is a load done with enough in reserve (proven).
 	 */
 	function simulate(o: {
 		rated: null | 0 | -1;
@@ -755,7 +755,8 @@ describe("property: done as prescribed, unrated → never lighter for the same r
 		baseline: number | null;
 	}) {
 		let state = emptyLiftState();
-		let prev: { kg: number; reps: number } | null = null;
+		let prev: { kg: number; reps: number; rir: number } | null = null;
+		let heaviest = 0;
 		let i = 0;
 		// Ramp-in and the build, twice a week; the deload week intends a cut and is left out.
 		const weeks = comebackSpecs(o.ramp).filter((w) => w.phase !== "deload");
@@ -790,9 +791,14 @@ describe("property: done as prescribed, unrated → never lighter for the same r
 							kg: Math.max(kg, prev.kg),
 						});
 				} else {
-					// Upper bound: rated sets get no floor and no assumed effort. Within Epley's range the
-					// engine's estimate is the honest (logged-effort) one it used before the fix.
-					expect(p.reason.notes ?? []).toEqual([]);
+					// Rated as planned, and the plan doesn't ease off: never lighter for the same reps.
+					if (o.rated === 0 && prev && reps <= prev.reps && rir <= prev.rir)
+						expect(kg).toBeGreaterThanOrEqual(prev.kg);
+					// No assumed effort, and the floor never goes past a load already done.
+					for (const n of p.reason.notes ?? []) {
+						expect(n.code).toBe("proven");
+						expect(kg).toBeLessThanOrEqual(heaviest);
+					}
 					const inRange = state.exposures.every((e) =>
 						e.sets.every((x) => (x.reps ?? 0) + (x.rir ?? 0) <= 12),
 					);
@@ -821,7 +827,8 @@ describe("property: done as prescribed, unrated → never lighter for the same r
 						},
 					),
 				);
-				prev = { kg, reps };
+				prev = { kg, reps, rir };
+				heaviest = Math.max(heaviest, kg);
 			}
 	}
 });
