@@ -28,7 +28,7 @@
 // - A lifting deload week runs easy only at 75 % (02 §8.4); a week that raises leg sets holds
 //   run volume (02 §3.2 rule 5, design choice).
 import { tr } from "../text.ts";
-import { type CapRun, capFor } from "./caps.ts";
+import { type CapRun, capFor, capMinutes, SHORTEST_RUN_MIN } from "./caps.ts";
 import { weekOf } from "./days.ts";
 import {
 	AMBER_CUT,
@@ -666,6 +666,8 @@ export type PlannedRun = {
 	/** Estimated from the recent easy pace; null without one. */
 	km: number | null;
 	steps: Step[];
+	/** The walk-run ladder step it follows (0-based), after any trimming. */
+	ladderStep?: number;
 	hardMinutes: number;
 	status: "planned" | "done" | "blocked";
 	reasons: Reason[];
@@ -726,7 +728,7 @@ const STRIDES_MIN = 5 * (20 / 60 + 1);
 /** The structured steps of a run (warm-up, intervals, cool-down) for the screen and the watch. */
 export function stepsFor(spec: RunSpec): Step[] {
 	// A session cut to under 11 minutes gets a shorter walk before and after.
-	const edge = Math.min(WARM_MIN, Math.max(0, (spec.minutes - 1) / 2));
+	const edge = Math.min(WARM_MIN, (spec.minutes - 1) / 2);
 	if (spec.type === "walk_run") {
 		const [run, walk, n] = WALK_RUN[spec.step ?? 0];
 		const reps = spec.reps ?? n;
@@ -754,14 +756,18 @@ export function stepsFor(spec: RunSpec): Step[] {
 		const [hard, easy, reps] = spec.intervals;
 		return [
 			{ kind: "warmup", seconds: seconds(10) },
-			{
-				kind: "repeat",
-				times: reps - 1,
-				steps: [
-					{ kind: "hard", seconds: seconds(hard) },
-					{ kind: "recover", seconds: seconds(easy) },
-				],
-			},
+			...(reps > 1
+				? [
+						{
+							kind: "repeat" as const,
+							times: reps - 1,
+							steps: [
+								{ kind: "hard" as const, seconds: seconds(hard) },
+								{ kind: "recover" as const, seconds: seconds(easy) },
+							],
+						},
+					]
+				: []),
 			{ kind: "hard", seconds: seconds(hard) },
 			{ kind: "cooldown", seconds: seconds(10) },
 		];
@@ -846,11 +852,12 @@ export function specFor(
 }
 
 /**
- * Trim a spec to `limit` minutes, always: walk-run sessions lose whole reps and then go down the
+ * Trim a spec to `limit` minutes, but never under the shortest run: walk-run sessions lose whole reps and then go down the
  * ladder until one fits, quality sessions lose reps, a run too short for its strides becomes
  * easy, continuous runs get shorter.
  */
-export function trimTo(spec: RunSpec, limit: number): RunSpec {
+export function trimTo(spec: RunSpec, max: number): RunSpec {
+	const limit = Math.max(max, SHORTEST_RUN_MIN);
 	if (spec.minutes <= limit) return spec;
 	if (spec.type === "walk_run") {
 		let step = spec.step ?? 0;
@@ -1038,9 +1045,7 @@ export function weekRuns(input: WeekInput): {
 		// The single-run cap is applied last, so nothing above can lift a run past it.
 		const cap = capFor(input.runs, onDay);
 		const pace = input.pace ?? null;
-		let limit = cap.maxMinutes;
-		if (pace != null && Number.isFinite(cap.maxKm))
-			limit = Math.min(limit, cap.maxKm * pace);
+		const limit = capMinutes(cap, pace);
 		if (spec.minutes > limit) {
 			spec = trimTo(spec, limit);
 			reasons.push({
@@ -1063,6 +1068,7 @@ export function weekRuns(input: WeekInput): {
 			minutes: Math.round(spec.minutes),
 			km: pace ? Math.round((spec.minutes / pace) * 10) / 10 : null,
 			steps: stepsFor(spec),
+			...(spec.type === "walk_run" ? { ladderStep: spec.step } : {}),
 			hardMinutes: spec.hardMinutes,
 			status,
 			reasons,

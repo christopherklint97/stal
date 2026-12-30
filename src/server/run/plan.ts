@@ -1182,12 +1182,11 @@ export function moveRun(key: string, date: string | null): RunningDto {
 export function plannedRun(key: string): {
 	run: PlannedRun;
 	easyHr: [number, number] | null;
-	step: number;
 } {
 	const c = compute();
 	if (!c) throw new HttpError(404, "no run plan");
 	const run = c.planned.find((r) => r.key === key);
 	if (run?.status !== "planned")
 		throw new HttpError(404, "no such planned run");
-	return { run, easyHr: easyHrOf(hrMaxOf(c).hrMax), step: c.state.step };
+	return { run, easyHr: easyHrOf(hrMaxOf(c).hrMax) };
 }

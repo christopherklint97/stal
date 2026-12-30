@@ -727,8 +727,8 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 		"GET",
 		"/api/running/planned/:key/workout.fit",
 		({ params }) => {
-			const { run, easyHr, step } = plannedRun(params.key);
-			const name = workoutName(run, step);
+			const { run, easyHr } = plannedRun(params.key);
+			const name = workoutName(run);
 			const bytes = encodeWorkout({
 				name,
 				steps: run.steps,

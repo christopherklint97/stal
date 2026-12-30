@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { capFor, FIRST_RUN_ALLOWANCE, HARD_CAP } from "./caps.ts";
+import {
+	capFor,
+	FIRST_RUN_ALLOWANCE,
+	HARD_CAP,
+	SHORTEST_RUN_MIN,
+} from "./caps.ts";
 import { weekOf } from "./days.ts";
 import {
 	GOAL_ORDER,
@@ -18,6 +23,7 @@ import {
 	weekTarget,
 } from "./plan.ts";
 import { scheduleWeek } from "./schedule.ts";
+import { workoutName } from "./workout.ts";
 
 // A Monday.
 const START = weekOf(20_400);
@@ -465,12 +471,44 @@ describe("the single-run limit (02 §4.3)", () => {
 	});
 
 	test("under one repeat of the first step, the session is just shorter", () => {
-		const [next] = week(0, [run(START - 2, { minutes: 8 })], START);
-		expect(next.minutes).toBe(8);
-		expect(stepMinutes(next.steps)).toBeCloseTo(8, 6);
+		const [next] = week(0, [run(START - 2, { minutes: 10 })], START);
+		expect(next.minutes).toBe(10);
+		expect(stepMinutes(next.steps)).toBeCloseTo(10, 6);
 	});
 
-	test("no planned run is over 110 % of the longest in 30 days, in any history", () => {
+	test("an unmeasured distance and an activity too short to be a run set no limit", () => {
+		const left = (runs: RunEvent[]) =>
+			weekRuns({
+				plan: plan(),
+				state: replay({ plan: plan(), runs: [], today: START + 2 }),
+				week: START,
+				today: START + 2,
+				runs,
+				done: runs.filter((r) => r.day >= START),
+				pace: 8,
+			})
+				.runs.filter((r) => r.status === "planned")
+				.map((r) => r.minutes);
+		// A treadmill run without distance last week, a run outside today.
+		const full = ladderMinutes(0);
+		for (const km of [0, 0.05, null])
+			expect(
+				left([
+					run(START - 3, { minutes: 28, km }),
+					run(START + 2, { minutes: 28, km: 3.5 }),
+				]),
+			).toEqual([full, full]);
+		// A watch started by mistake: like no run at all.
+		expect(left([run(START - 3, { minutes: 0.67 })])).toEqual(left([]));
+	});
+
+	test("the watch workout is named by the step it was cut to", () => {
+		const [first] = week(WALK_RUN.length - 1, [], START);
+		expect(workoutName(first)).toBe(`Walk-run ${WALK_RUN.length - 1}`);
+		expect(workoutName(week(3, [], START)[0])).toBe("Walk-run 4");
+	});
+
+	test("every planned run is a real session of at most 110 % of the longest in 30 days", () => {
 		let seed = 11;
 		const rnd = () => {
 			seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
@@ -478,6 +516,7 @@ describe("the single-run limit (02 §4.3)", () => {
 		};
 		let checked = 0;
 		const over: string[] = [];
+		const empty: string[] = [];
 		for (let sim = 0; sim < 180; sim++) {
 			const p = plan({
 				goal: GOAL_ORDER[sim % GOAL_ORDER.length],
@@ -513,11 +552,22 @@ describe("the single-run limit (02 §4.3)", () => {
 						longest == null ? FIRST_RUN_ALLOWANCE.minutes : longest * HARD_CAP;
 					for (const r of planned) {
 						checked++;
+						if (
+							r.minutes < SHORTEST_RUN_MIN ||
+							r.steps.length === 0 ||
+							r.steps.some((st) =>
+								st.kind === "repeat" ? st.times < 1 : st.seconds <= 0,
+							)
+						)
+							empty.push(`sim ${sim} day ${today - START}: ${r.minutes} min`);
 						if (Math.max(r.minutes, stepMinutes(r.steps)) > limit + 0.02)
 							over.push(
 								`sim ${sim} day ${today - START}: ${r.type} ${r.minutes} (${stepMinutes(r.steps)}) > ${limit}`,
 							);
 					}
+					// Now and then the watch is started by mistake.
+					if (rnd() < 0.05)
+						runs.push(run(today, { minutes: rnd() * 9, gate: null }));
 					const next = planned[0];
 					if (!next || rnd() < 0.1) continue;
 					const g = rnd();
@@ -526,7 +576,8 @@ describe("the single-run limit (02 §4.3)", () => {
 					runs.push(
 						run(today, {
 							minutes,
-							km: pace && minutes / pace,
+							// Now and then on a treadmill, with no distance.
+							km: rnd() < 0.15 ? 0 : pace && minutes / pace,
 							gate: g < 0.85 ? "green" : g < 0.95 ? "amber" : "red",
 							area: "knee",
 						}),
@@ -536,5 +587,6 @@ describe("the single-run limit (02 §4.3)", () => {
 		}
 		expect(checked).toBeGreaterThan(10_000);
 		expect(over).toEqual([]);
+		expect(empty).toEqual([]);
 	});
 });
