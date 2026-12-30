@@ -122,6 +122,14 @@ describe("linear progression (main lifts)", () => {
 		expect(s.stalls).toBe(2);
 	});
 
+	test("missed reps, then every rep done but hard: one stall, not two", () => {
+		const s = fold([
+			exposure(1, 80, [5, 5, 4]),
+			exposure(2, 80, [5, 5, 5], { rir: 1 }),
+		]);
+		expect(s.stalls).toBe(1);
+	});
+
 	test("a missing set is named", () => {
 		const s = fold([exposure(1, 80, [5, 5], { targetSets: 3, rir: 3 })]);
 		expect(prescribe(main(s)).text).toBe(
@@ -463,6 +471,22 @@ describe("a load already lifted with room to spare is never planned lighter", ()
 		expect(p.sets[0].kg).toBe(65);
 	});
 
+	test("a typo is caught with only older sessions to compare with", () => {
+		const old = done(1, 60, [8, 8, 8], [3, 3, 3], HEAVY);
+		const typo = done(9, 160, [8, 8, 8], [3, 3, 3], LIGHT);
+		expect(first([old, typo]).text).not.toContain("You did 160");
+	});
+
+	test("clearly weaker sessions cancel it, also without going near failure", () => {
+		const good = done(1, 80, [8, 8, 8], [3, 3, 3], HEAVY);
+		const weak = done(2, 60, [9, 9, 9], [2.5, 2.5, 2.5], LIGHT);
+		expect(first([good, weak]).text).not.toContain("You did");
+		const missed = done(2, 82.5, [3, 3, 3], [2, 2, 2], HEAVY, { mode: "lp" });
+		expect(
+			first([good, missed, { ...missed, at: missed.at + DAY }]).text,
+		).not.toContain("You did");
+	});
+
 	test("a load taken lighter by hand since then isn't raised back", () => {
 		const p = first([
 			done(1, 70, [8, 8, 8], easy, HEAVY, { mode: "lp" }),
@@ -520,7 +544,7 @@ describe("double progression after a hard or a different day", () => {
 		const p = prescribe(main(s, { plan }));
 		expect(p.sets.map((x) => x.reps)).toEqual([9, 9, 9]);
 		expect(p.text).toBe(
-			"Same weight and reps, last time was to failure: aim for 9, 9, 9",
+			"Same weight and reps, last time was hard enough: aim for 9, 9, 9",
 		);
 	});
 });

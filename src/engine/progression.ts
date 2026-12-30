@@ -108,6 +108,13 @@ export const PROVEN_RIR_SLACK = 0.5;
 export const PROVEN_MAX_LEAP = 1.4;
 /** A set at this many reps in reserve or fewer shows what the lifter can do, not just did. */
 export const NEAR_FAILURE_RIR = 1;
+/**
+ * Up to here a rating is a number; "4 or more" only says it was easy. A session rated like this
+ * argues against a proven load when its e1RM is below this share of what that load takes
+ * (design choice: a rep's rating error is about 3 %).
+ */
+export const TELLING_RIR = 3;
+export const CLEARLY_LESS = 0.9;
 /** A load this close to the ghost counts as the ghost (float rounding, not a change by hand). */
 export const LOAD_TOLERANCE_KG = 0.25;
 
@@ -151,6 +158,7 @@ function lpStalls(state: LiftState, e: Exposure): number {
 	const prev = state.exposures.filter((x) => x.mode === "lp").at(-1);
 	const stuck =
 		prev != null &&
+		lpRepsDone(prev) &&
 		!lpMet(prev) &&
 		Math.abs((topKg(prev) ?? 0) - (topKg(e) ?? 0)) <= LOAD_TOLERANCE_KG;
 	return lpRepsDone(e) && !stuck ? state.stalls : state.stalls + 1;
@@ -288,7 +296,7 @@ type ReasonCode =
 			reps: number;
 			rir: number | null;
 	  }
-	/** `same`: every set went to failure last time, so no more reps than then. */
+	/** `same`: too hard last time for more reps or more weight. */
 	| { code: "dp_add_reps"; reps: number[]; same?: boolean }
 	| { code: "dp_hold"; dropped: number }
 	/** `bodyweight`: bodyweight alone, so no load to lighten. */
@@ -516,8 +524,8 @@ function reasonBody(r: Reason): string {
 				});
 			if (r.same)
 				return tr({
-					en: `Same weight and reps, last time was to failure: aim for ${r.reps.join(", ")}`,
-					sv: `Samma vikt och reps, förra gången gick till max: sikta på ${r.reps.join(", ")}`,
+					en: `Same weight and reps, last time was hard enough: aim for ${r.reps.join(", ")}`,
+					sv: `Samma vikt och reps, förra gången var tung nog: sikta på ${r.reps.join(", ")}`,
 				});
 			return tr({
 				en: `Same weight, one more rep: aim for ${r.reps.join(", ")}`,
@@ -740,9 +748,8 @@ function proven(
 ): { kg: number; reps: number; rir: number } | null {
 	if (input.healthGoal || (input.loadMultiplier ?? 1) < 1) return null;
 	const since = trustedSince(input);
-	const xs = (input.state?.exposures ?? []).filter(
-		(e) => e.mode !== "deload" && e.at >= since,
-	);
+	const all = (input.state?.exposures ?? []).filter((e) => e.mode !== "deload");
+	const xs = all.filter((e) => e.at >= since);
 	const minSets = (e: Exposure) =>
 		Math.max(1, e.targetSets ?? 1, input.plan.sets - 1);
 	let best: { kg: number; reps: number; rir: number } | null = null;
@@ -757,7 +764,9 @@ function proven(
 		if (reserve < rir - PROVEN_RIR_SLACK || Math.min(...rated) < rir - 1)
 			return;
 		if (best && kg < best.kg) return;
-		const others = xs.filter((x) => x !== e).map(capacity);
+		// Older sessions only when there is nothing newer to compare with.
+		const near = xs.length > 1 ? xs : all;
+		const others = near.filter((x) => x !== e).map(capacity);
 		if (
 			others.length > 0 &&
 			(capacity(e) ?? 0) > PROVEN_MAX_LEAP * Math.max(...others)
@@ -771,21 +780,26 @@ function proven(
 	return best;
 }
 
+/** Epley without the cap on reps: only for comparing sessions with each other. */
+const epley = (kg: number, repsToFailure: number) =>
+	kg * (1 + repsToFailure / 30);
+
 /** Best e1RM of a session as rated (failure and AMRAP sets at 0), 0 without a load. */
 const capacity = (e: Exposure) =>
 	Math.max(
 		0,
 		...working(e).map((s) =>
-			s.setType === "drop"
+			s.setType === "drop" || s.kg == null
 				? 0
-				: (prescriptionE1rm(s.kg, s.reps, exposureSetRir(e, s).rir) ?? 0),
+				: epley(s.kg, (s.reps ?? 0) + (exposureSetRir(e, s).rir ?? 0)),
 		),
 	);
 
 /**
  * A later session that argues against `kg` × `reps` at `rir`: worse at that load or a lighter
- * one; a set near failure in a session that falls short of it; or a load the lifter took below
- * the plan. An easy light day says nothing: it was light because the plan said so.
+ * one; missed reps or a set near failure in a session that falls short of it, or honest ratings
+ * in one that falls clearly short; or a load the lifter took below the plan. An easy light day
+ * says nothing: it was light because the plan said so.
  */
 function showsLess(
 	later: Exposure,
@@ -805,21 +819,20 @@ function showsLess(
 				? s.reps + r < needed && r <= rir
 				: s.reps < Math.min(reps, s.targetReps ?? reps)),
 	);
-	const nearFailure = read.some(({ s, rir: r }) =>
-		r != null ? r <= NEAR_FAILURE_RIR : (s.reps ?? 0) < (s.targetReps ?? 0),
+	const spent = read.some(
+		({ s, rir: r }) =>
+			(s.reps ?? 0) < (s.targetReps ?? 0) ||
+			(r != null && r <= NEAR_FAILURE_RIR),
 	);
+	const telling = read.some(({ rir: r }) => r != null && r <= TELLING_RIR);
+	const share = spent ? 1 : telling ? CLEARLY_LESS : 0;
 	const eased = straight(later).some(
 		(s) =>
 			s.kg != null &&
 			s.targetKg != null &&
 			s.kg < Math.min(s.targetKg, kg) - LOAD_TOLERANCE_KG,
 	);
-	return (
-		worse ||
-		eased ||
-		(nearFailure &&
-			capacity(later) < (prescriptionE1rm(kg, reps, needed - reps) ?? 0))
-	);
+	return worse || eased || capacity(later) < share * epley(kg, needed);
 }
 
 /** `kg`, or the proven load for these reps when that is heavier, with the note that says so. */
@@ -1092,7 +1105,12 @@ function bodyweightOnly(input: PrescribeInput): boolean {
 }
 
 /** One rep more than the set did, or as many again after a set taken to failure. */
-const nextReps = (s: ExposureSet) => (s.reps ?? 0) + (s.rir === 0 ? 0 : 1);
+const nextReps = (s: ExposureSet) => {
+	const failed =
+		s.rir === 0 ||
+		(s.rir == null && (s.setType === "failure" || s.setType === "amrap"));
+	return (s.reps ?? 0) + (failed ? 0 : 1);
+};
 
 /**
  * Reps per set: one more than last time, up to the top of the range (the top the first time).

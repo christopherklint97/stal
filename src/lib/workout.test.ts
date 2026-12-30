@@ -142,6 +142,17 @@ const routine: RoutineDto = {
 };
 
 describe("workout", () => {
+	test("a low-readiness day's target is the sets it asks for", () => {
+		const target = (readiness: Ctx["readiness"]) =>
+			startSession(ctx({ readiness }), {
+				routine,
+				title: "Upper",
+				programmeId: null,
+			}).state.entries[0].targetSets;
+		expect(target(null)).toBe(3);
+		expect(target("low")).toBe(2);
+	});
+
 	test("start: ghost values from the baseline, last time, or the lightest load", () => {
 		const { state, changes } = startSession(ctx(), {
 			routine,
