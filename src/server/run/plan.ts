@@ -781,7 +781,11 @@ function loadWeeks(c: Computed): RunningDto["load"] {
 	for (let i = 5; i >= 0; i--) {
 		const start = c.week - i * 7;
 		const rs = c.runs.filter((r) => r.day >= start && r.day < start + 7);
-		const load = volumeLoad(start * DAY, (start + 7) * DAY, infos);
+		const load = volumeLoad(
+			startOfDay(start, c.tz),
+			startOfDay(start + 7, c.tz),
+			infos,
+		);
 		const sum = (groups: readonly (keyof typeof load)[]) =>
 			groups.reduce((n, g) => n + (load[g] ?? 0), 0);
 		const legs = sum(["quads", "hamstrings", "glutes", "calves"]);
