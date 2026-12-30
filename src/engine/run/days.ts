@@ -44,3 +44,41 @@ export function localDay(ms: number, tz = "UTC"): number {
 		return Math.floor(ms / DAY_MS);
 	}
 }
+
+/** How far `tz` is ahead of UTC at `ms` (local wall clock minus UTC). */
+function offsetAt(ms: number, tz: string): number {
+	const parts = new Intl.DateTimeFormat("en-GB", {
+		timeZone: tz,
+		year: "numeric",
+		month: "numeric",
+		day: "numeric",
+		hour: "numeric",
+		minute: "numeric",
+		second: "numeric",
+		hourCycle: "h23",
+	}).formatToParts(new Date(ms));
+	const n = (type: string) =>
+		Number(parts.find((p) => p.type === type)?.value ?? 0);
+	const wall = Date.UTC(
+		n("year"),
+		n("month") - 1,
+		n("day"),
+		n("hour"),
+		n("minute"),
+		n("second"),
+	);
+	return wall - Math.floor(ms / 1000) * 1000;
+}
+
+/** When local day `day` reaches `hour` o'clock in a time zone, also across clock changes. */
+export function localHour(day: number, hour: number, tz = "UTC"): number {
+	const guess = day * DAY_MS + hour * 3_600_000;
+	try {
+		return guess - offsetAt(guess - offsetAt(guess, tz), tz);
+	} catch {
+		return guess;
+	}
+}
+
+/** Midnight that starts local day `day`: sums over local days run between two of these. */
+export const startOfDay = (day: number, tz = "UTC") => localHour(day, 0, tz);

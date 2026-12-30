@@ -34,7 +34,7 @@ behind a Cloudflare tunnel, and speaks English and Swedish.
 - **AI coach (optional, OpenRouter):** chat about your own data through read tools that return
   summaries; any plan change is a draft the engine validates against hard limits and you apply
   or reject. Pain and warning signs are caught by a fixed check before any model call. Weekly
-  review on demand or on Sunday evenings, with a monthly spend cap.
+  review on demand or on Monday mornings, with a monthly spend cap.
 - **How your plan adapts:** a card on Today and a page (`/adapt`) show which layer does what and
   when: the rules engine after every workout (what it set for next time, with its deload,
   plateau, readiness and ramp-in checks), and the AI coach (on or off, the next automatic review,

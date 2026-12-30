@@ -3,7 +3,7 @@
 // prescribed at session start from logged history (src/engine/progression.ts), falling back to
 // the setup baselines. The plan is completion-based: the next session is the first one not done,
 // so a missed day shifts the plan instead of skipping work.
-import { asc, eq, gte, inArray, isNotNull, isNull, lt } from "drizzle-orm";
+import { asc, eq, gte, inArray, isNotNull, isNull, lt, lte } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db/index.ts";
 import {
@@ -29,6 +29,7 @@ import {
 	generateComeback,
 	MAIN_LIFT_EXERCISE,
 	MAIN_LIFTS,
+	type Phase,
 	type PlannedWeek,
 	plannedRest,
 	type WeekSpec,
@@ -472,8 +473,15 @@ export type CalendarWeek = {
 	other: number;
 	/** Working sets done in all of them. */
 	setsDone: number;
-	/** What those workouts planned: a programme session's sets, else what was done. */
+	/**
+	 * What those workouts planned (a programme session's sets, else what was done), and the
+	 * sets of the planned workouts that weren't done.
+	 */
 	setsPlanned: number;
+	/** The weekly targets the week's workouts were planned with (direct sets per group). */
+	targets: Record<string, number> | null;
+	/** The programme week most of the calendar week after it holds; null when the plan ends. */
+	next: { week: number; phase: ProgrammeWeekMeta["phase"] } | null;
 };
 
 /**
@@ -513,22 +521,38 @@ export function calendarWeek(
 	const plan = programmeHistory(tz);
 	const done = plan.doneOf(rows.map((r) => ({ ...r, sets: setsIn(r.id) })));
 	const routine = new Map(programme.sessions.map((r) => [r.id, r]));
+	const setsOf = (r: ProgrammeDto["sessions"][number]) =>
+		r.exercises.reduce((m, e) => m + e.sets, 0);
 	let setsDone = 0;
 	let setsPlanned = 0;
 	for (const r of rows) {
 		const n = setsIn(r.id);
-		const planned = r.routineId ? routine.get(r.routineId) : undefined;
+		const session = r.routineId ? routine.get(r.routineId) : undefined;
 		setsDone += n;
-		setsPlanned += planned
-			? planned.exercises.reduce((m, e) => m + e.sets, 0)
-			: n;
+		setsPlanned += session ? setsOf(session) : n;
 	}
+	const planned = plan.plannedIn(week, today) ?? 0;
+	// A missed workout is still next in the programme, so its sets are the plan's next ones.
+	const open = programme.sessions.filter((s) => !s.doneSessionId);
+	for (const r of open.slice(0, Math.max(0, planned - done)))
+		setsPlanned += setsOf(r);
+	// The week after starts with what this week's lifting days still to come leave.
+	const daysLeft = (plan.plannedIn(week, week + 6) ?? 0) - planned;
+	const after = open.slice(daysLeft, daysLeft + programme.daysPerWeek);
+	const holds = (w: number) => after.filter((s) => s.week === w).length;
+	const next = programme.weeks
+		.filter((w) => holds(w.week) > 0)
+		.sort((a, b) => holds(b.week) - holds(a.week) || b.week - a.week)[0];
 	return {
-		planned: plan.plannedIn(week, today) ?? 0,
+		planned,
 		done,
 		other: rows.length - done,
 		setsDone,
 		setsPlanned,
+		targets:
+			(weekPlan(rows, plan).info?.targets as Record<string, number>) ??
+			programme.targets,
+		next: next ? { week: next.week, phase: next.phase } : null,
 	};
 }
 
@@ -563,6 +587,37 @@ export type PlannedWeekInfo = {
 	phase: ProgrammeWeekMeta["phase"];
 	targets: Targets | null;
 };
+
+/**
+ * The programme week most of these workouts came from, for the targets of a calendar week (the
+ * two don't line up once a session shifts), and whether the week was planned light: at least
+ * half its workouts in the ramp-in or a deload.
+ */
+export function weekPlan(
+	list: readonly { routineId: string | null; startedAt: number }[],
+	plan: ProgrammeHistory,
+): { info: PlannedWeekInfo | null; light: Exclude<Phase, "build"> | null } {
+	const infos = list.flatMap((w) => plan.planOf(w) ?? []);
+	const key = (i: PlannedWeekInfo) => `${i.programmeId}:${i.week}`;
+	const votes = new Map<string, number>();
+	for (const i of infos) votes.set(key(i), (votes.get(key(i)) ?? 0) + 1);
+	let info: PlannedWeekInfo | null = null;
+	// The later programme week wins a tie.
+	for (const i of infos)
+		if (!info || (votes.get(key(i)) ?? 0) >= (votes.get(key(info)) ?? 0))
+			info = i;
+	const light = infos.filter((i) => i.phase !== "build");
+	const deloads = light.filter((i) => i.phase === "deload").length;
+	return {
+		info,
+		light:
+			light.length > 0 && light.length * 2 >= list.length
+				? deloads * 2 > light.length
+					? "deload"
+					: "ramp_in"
+				: null,
+	};
+}
 
 export function programmeHistory(tz = userTz()): ProgrammeHistory {
 	const rows = db
@@ -659,35 +714,41 @@ function withPhaseRests(
 	routines: RoutineDto[],
 	weeks: readonly ProgrammeWeekMeta[],
 ): RoutineDto[] {
+	const settings = getSettings();
 	const phase = new Map(weeks.map((w) => [w.week, w.phase]));
-	const ramp = routines.filter((r) => phase.get(r.week ?? 0) === "ramp_in");
-	if (ramp.length === 0) return routines;
-	const ids = [
-		...new Set(ramp.flatMap((r) => r.exercises.map((e) => e.exerciseId))),
-	];
 	const mechanic = new Map(
 		db
 			.select({ id: exercises.id, mechanic: exercises.mechanic })
 			.from(exercises)
-			.where(inArray(exercises.id, ids))
+			.where(
+				inArray(exercises.id, [
+					...new Set(
+						routines.flatMap((r) => r.exercises.map((e) => e.exerciseId)),
+					),
+				]),
+			)
 			.all()
 			.map((e) => [e.id, e.mechanic]),
 	);
-	const settings = getSettings();
-	return routines.map((r) => {
-		const ph = phase.get(r.week ?? 0) ?? null;
-		if (ph !== "ramp_in") return r;
-		return {
-			...r,
-			exercises: r.exercises.map((e) => ({
-				...e,
-				restSeconds: plannedRest(e, ph, settings, mechanic.get(e.exerciseId)),
-			})),
-		};
-	});
+	return routines.map((r) => ({
+		...r,
+		exercises: r.exercises.map((e) => ({
+			...e,
+			restSeconds: plannedRest(
+				e,
+				phase.get(r.week ?? 0) ?? null,
+				settings,
+				mechanic.get(e.exerciseId),
+			),
+		})),
+	}));
 }
 
-export function activeProgramme(now = Date.now()): ProgrammeDto | null {
+export function activeProgramme(
+	now = Date.now(),
+	/** Workouts started later don't count as done yet. */
+	until = Number.MAX_SAFE_INTEGER,
+): ProgrammeDto | null {
 	const p = activeRow();
 	if (!p) return null;
 	const config = p.config as Config;
@@ -717,6 +778,7 @@ export function activeProgramme(now = Date.now()): ProgrammeDto | null {
 					),
 					isNotNull(sessions.endedAt),
 					isNull(sessions.deletedAt),
+					lte(sessions.startedAt, until),
 				),
 			)
 			.all()) {

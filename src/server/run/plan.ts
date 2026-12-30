@@ -16,7 +16,14 @@ import { healthMode, modeNotes } from "#/engine/health/profile.ts";
 import { readinessLevel } from "#/engine/readiness.ts";
 import type { ReviewRunning } from "#/engine/review.ts";
 import { spikeOf } from "#/engine/run/caps.ts";
-import { dayOf, isoOf, localDay, weekday, weekOf } from "#/engine/run/days.ts";
+import {
+	dayOf,
+	isoOf,
+	localDay,
+	startOfDay,
+	weekday,
+	weekOf,
+} from "#/engine/run/days.ts";
 import { type Gate, gateOf, type PainArea } from "#/engine/run/pain-gate.ts";
 import {
 	GOAL_ORDER,
@@ -65,7 +72,7 @@ import type {
 import { extraOf } from "#/lib/extra.ts";
 import { mineAnd, owned, uid } from "../context.ts";
 import { runDayAdjustment } from "../daily-checkin.ts";
-import { exerciseInfos, recentCheckins, weeklyVolume } from "../engine.ts";
+import { exerciseInfos, recentCheckins, volumeLoad } from "../engine.ts";
 import {
 	goalOf,
 	healthLiftDays,
@@ -774,12 +781,15 @@ function loadWeeks(c: Computed): RunningDto["load"] {
 	for (let i = 5; i >= 0; i--) {
 		const start = c.week - i * 7;
 		const rs = c.runs.filter((r) => r.day >= start && r.day < start + 7);
-		const vol = weeklyVolume(start * DAY, (start + 7) * DAY, null, infos);
-		const legs = vol
-			.filter((v) =>
-				["quads", "hamstrings", "glutes", "calves"].includes(v.group),
-			)
-			.reduce((n, v) => n + v.done, 0);
+		const load = volumeLoad(
+			startOfDay(start, c.tz),
+			startOfDay(start + 7, c.tz),
+			infos,
+		);
+		const sum = (groups: readonly (keyof typeof load)[]) =>
+			groups.reduce((n, g) => n + (load[g] ?? 0), 0);
+		const legs = sum(["quads", "hamstrings", "glutes", "calves"]);
+		const all = sum(Object.keys(load) as (keyof typeof load)[]);
 		out.push({
 			start,
 			runMinutes: Math.round(rs.reduce((n, r) => n + r.durationS / 60, 0)),
@@ -787,7 +797,7 @@ function loadWeeks(c: Computed): RunningDto["load"] {
 				Math.round(rs.reduce((n, r) => n + (r.distanceM ?? 0) / 1000, 0) * 10) /
 				10,
 			legSets: Math.round(legs * 10) / 10,
-			sets: Math.round(vol.reduce((n, v) => n + v.done, 0) * 10) / 10,
+			sets: Math.round(all * 10) / 10,
 		});
 	}
 	return out;
@@ -971,16 +981,40 @@ export function runReview(
 	const week = runs.filter((r) => r.day >= start && r.day < start + 7);
 	if (!plan && week.length === 0) return null;
 	const s = plan ? runningState(now) : null;
+	// A finished week's planned runs are the ones it had on its last day.
+	const last = startOfDay(start + 7, userTz()) - 1;
+	// A plan that was made or starts after the week planned nothing in it.
+	const row = activeRow();
+	const existed =
+		row != null && row.createdAt <= last && dayOf(row.startDate) < start + 7;
+	const planned = !existed
+		? null
+		: now > last
+			? runningState(last).week
+			: s?.week;
+	// Runs that no longer fit are missed; runs the plan held back for pain never were planned.
+	const runsPlanned =
+		planned?.start === start
+			? [...planned.runs, ...planned.dropped].filter(
+					(r) => r.status !== "blocked",
+				).length
+			: null;
 	const count = (g: Gate) => week.filter((r) => r.gate?.gate === g).length;
 	const level = !s
 		? null
 		: s.phase === "walk_run"
-			? `walk-run step ${s.step + 1} of ${s.steps}`
-			: `${s.weeklyMinutes} min of running this week`;
+			? tr({
+					en: `walk-run step ${s.step + 1} of ${s.steps}`,
+					sv: `gå-spring steg ${s.step + 1} av ${s.steps}`,
+				})
+			: tr({
+					en: `${s.weeklyMinutes} min of running a week`,
+					sv: `${s.weeklyMinutes} min löpning i veckan`,
+				});
 	return {
 		level,
 		runsDone: week.length,
-		runsPlanned: s?.week?.start === start ? s.week.runs.length : null,
+		runsPlanned,
 		minutes: Math.round(week.reduce((n, r) => n + r.durationS / 60, 0)),
 		km:
 			Math.round(week.reduce((n, r) => n + (r.distanceM ?? 0) / 1000, 0) * 10) /
@@ -1156,12 +1190,11 @@ export function moveRun(key: string, date: string | null): RunningDto {
 export function plannedRun(key: string): {
 	run: PlannedRun;
 	easyHr: [number, number] | null;
-	step: number;
 } {
 	const c = compute();
 	if (!c) throw new HttpError(404, "no run plan");
 	const run = c.planned.find((r) => r.key === key);
 	if (run?.status !== "planned")
 		throw new HttpError(404, "no such planned run");
-	return { run, easyHr: easyHrOf(hrMaxOf(c).hrMax), step: c.state.step };
+	return { run, easyHr: easyHrOf(hrMaxOf(c).hrMax) };
 }

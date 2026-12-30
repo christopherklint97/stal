@@ -4,9 +4,11 @@ import { eq } from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import { exercises, routineExercises } from "#/db/schema/index.ts";
 import type { Bootstrap, ProgrammeDto } from "#/lib/api-types.ts";
-import { createTestUser, headersFor } from "#/test/users.ts";
+import { asUser, createTestUser, headersFor } from "#/test/users.ts";
+import { addWorkouts } from "#/test/workouts.ts";
 import { handleApi } from "./api.ts";
 import type { DraftDto } from "./drafts.ts";
+import { liftStates } from "./engine.ts";
 import { ensureExercises } from "./exercise-seed.ts";
 
 const user = createTestUser();
@@ -211,4 +213,23 @@ describe("per-user engine inputs", () => {
 		expect(await codes(other)).toContain("archived_exercise");
 		expect(await codes(user)).not.toContain("archived_exercise");
 	});
+});
+
+test("a workout in progress isn't part of a lift's history until it is finished", () => {
+	const set = (kg: number) => [{ kg, reps: 5, rir: 2 }];
+	const counted = asUser(createTestUser(), () => {
+		addWorkouts([
+			{
+				at: Date.parse("2026-12-01T17:00:00Z"),
+				exercises: [{ id: OHP, sets: set(40) }],
+			},
+			{
+				at: Date.parse("2026-12-03T17:00:00Z"),
+				finished: false,
+				exercises: [{ id: OHP, sets: set(60) }],
+			},
+		]);
+		return liftStates()[OHP].exposures.map((e) => e.sets[0].kg);
+	});
+	expect(counted).toEqual([40]);
 });

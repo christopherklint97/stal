@@ -57,7 +57,7 @@ registerJob({
 	run: () => (isProd ? syncAssetArchive() : undefined),
 });
 
-// Weekly review on Sunday evening, per user, for those who turned it on in Settings
+// Weekly review on Monday morning, per user, for those who turned it on in Settings
 // (src/server/coach/review.ts). One user's failure doesn't stop the others.
 registerJob({
 	name: "weekly-review",

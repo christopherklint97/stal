@@ -46,6 +46,8 @@ export const MAX_SESSION_GROUP_SETS = 10;
 export const MAX_ROUTINE_EXERCISES = 10;
 export const MIN_RIR_COMPOUND = 1;
 export const MIN_RIR_SPINAL = 2;
+/** Further from failure than this is no longer training; the plan itself goes up to 4. */
+export const MAX_RIR = 5;
 const SPINAL = /squat|deadlift|good_?morning/i;
 
 export type ExerciseInfo = {
@@ -195,20 +197,37 @@ function directByGroup(
 }
 
 /**
- * More work than before: sets up, fewer reps in reserve, heavier fixed load or lower reps. An
- * empty RIR is what the engine plans for it (DEFAULT_RIR), so clearing or setting one compares
- * against that.
+ * Harder than before: sets up, fewer reps in reserve, a fixed load heavier than the planned one
+ * (without one: than the last top set, `lastKg`), or so few reps that the load goes up. An empty
+ * RIR is what the engine plans for it (DEFAULT_RIR), so clearing or setting one compares against
+ * that.
  */
-export function isIncrease(before: PlanItem, after: PlanItem): boolean {
+function isHarder(
+	before: PlanItem,
+	after: PlanItem,
+	lastKg: number | null,
+): boolean {
+	const kg = before.targetLoadKg ?? lastKg;
 	return (
 		after.sets > before.sets ||
 		(after.targetRir ?? DEFAULT_RIR) < (before.targetRir ?? DEFAULT_RIR) ||
-		(after.targetLoadKg != null &&
-			(before.targetLoadKg == null ||
-				after.targetLoadKg > before.targetLoadKg)) ||
+		(after.targetLoadKg != null && (kg == null || after.targetLoadKg > kg)) ||
 		after.repMax < before.repMin
 	);
 }
+
+/**
+ * More work than before: harder, or more reps. A higher rep range means lighter loads at the
+ * same effort, so the ramp-in allows it, but a sore joint or a due deload shouldn't get it.
+ */
+const isIncrease = (
+	before: PlanItem,
+	after: PlanItem,
+	lastKg: number | null,
+): boolean =>
+	isHarder(before, after, lastKg) ||
+	after.repMin > before.repMin ||
+	after.repMax > before.repMax;
 
 /** Item-level limits shared by tweaks, swaps and new routines. */
 function checkItem(
@@ -247,6 +266,14 @@ function checkItem(
 			tr({
 				en: `${ex.name}: keep at least ${minRir(ex)} rep${minRir(ex) === 1 ? "" : "s"} in reserve${SPINAL.test(ex.id) ? " on spine-loading lifts" : " on compound lifts"}.`,
 				sv: `${ex.name}: spara minst ${minRir(ex)} ${minRir(ex) === 1 ? "rep" : "reps"} kvar${SPINAL.test(ex.id) ? " i lyft som belastar ryggen" : " i basövningar"}.`,
+			}),
+		);
+	if (it.targetRir != null && it.targetRir > MAX_RIR)
+		v(
+			"rir_ceiling",
+			tr({
+				en: `${ex.name}: at most ${MAX_RIR} reps in reserve; more than that is too light to count.`,
+				sv: `${ex.name}: högst ${MAX_RIR} reps kvar; mer än så är för lätt för att räknas.`,
 			}),
 		);
 	if (it.targetLoadKg != null) {
@@ -878,7 +905,10 @@ export function validateDraft(
 		checked.add(key);
 		checkItem(e.after, ex, ctx, violations);
 	}
-	const increases = res.edits.some((e) => isIncrease(e.before, e.after));
+	const lastKg = ctx.lastTopKg(ex.id);
+	const increases = res.edits.some((e) =>
+		isIncrease(e.before, e.after, lastKg),
+	);
 	if (increases) {
 		if (plan.deloadRecommended)
 			violations.push({
@@ -900,6 +930,26 @@ export function validateDraft(
 			});
 	}
 	checkVolume(plan, res.plan, ctx, violations);
+	// Extra sets are already caught above; here the harder RIR, load or reps.
+	const harderRampWeek = res.plan.weeks.find(
+		(w) =>
+			w.phase === "ramp_in" &&
+			w.sessions.some((s) =>
+				res.edits.some(
+					(e) =>
+						e.routineId === s.routineId && isHarder(e.before, e.after, lastKg),
+				),
+			),
+	);
+	if (harderRampWeek && !violations.some((v) => v.code === "volume_ramp_in"))
+		violations.push({
+			code: "increase_ramp_in",
+			message: tr({
+				en: `${ex.name}: this is harder than planned in ramp-in week ${harderRampWeek.week}; nothing gets harder until the ramp-in is done.`,
+				sv: `${ex.name}: det här är tyngre än planerat i upptrappningsvecka ${harderRampWeek.week}; inget blir tyngre förrän upptrappningen är klar.`,
+			}),
+			exerciseId: ex.id,
+		});
 	// Sessions can differ (Upper 1 at 5–8, Upper 2 at 8–12): list every distinct "before".
 	for (const f of FIELDS) {
 		if (c[f] === undefined) continue;

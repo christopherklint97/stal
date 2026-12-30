@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { type Source, SourceTag } from "#/components/source.tsx";
 import { Button, Card, EmptyState, PageHeader } from "#/components/ui.tsx";
+import { isoOf, localDay, weekOf } from "#/engine/run/days.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
 import { ApiError, api } from "#/lib/api.ts";
 import { useFetch } from "#/lib/hooks.ts";
@@ -19,6 +20,9 @@ function ReviewPage() {
 		"/api/coach/review",
 	);
 	const [busy, setBusy] = useState(false);
+	// By hand it is always the current week: Monday's automatic one covers the week before.
+	const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	const again = data?.weekStart === isoOf(weekOf(localDay(Date.now(), tz)));
 
 	async function generate() {
 		setBusy(true);
@@ -76,7 +80,7 @@ function ReviewPage() {
 					disabled={busy}
 					onClick={() => void generate()}
 				>
-					{data ? t.review.regenerate : t.review.generate}
+					{again ? t.review.regenerate : t.review.generate}
 				</Button>
 			</div>
 		</>

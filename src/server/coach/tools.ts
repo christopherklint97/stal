@@ -11,9 +11,9 @@ import { MAIN_LIFT_EXERCISE } from "#/engine/comeback.ts";
 import { SIGNAL_TEXT } from "#/engine/fatigue.ts";
 import { e1rmPoints, type LiftState } from "#/engine/progression.ts";
 import { readinessLevel, readinessScore } from "#/engine/readiness.ts";
-import { localDay, weekOf } from "#/engine/run/days.ts";
+import { isoOf, localDay, startOfDay, weekOf } from "#/engine/run/days.ts";
 import { addedKg, isBodyweightLoad } from "#/engine/settings.ts";
-import { LEVEL_WEEKS } from "#/engine/stats.ts";
+import type { Period } from "#/engine/stats.ts";
 import {
 	formatSeconds,
 	heldOf,
@@ -47,24 +47,21 @@ import { activeConfig, activeProgramme, calendarWeek } from "../programme.ts";
 import { countedSets } from "../records.ts";
 import { userTz } from "../run/runs.ts";
 import { getSettings } from "../settings.ts";
+import { liftChanges } from "../stats.ts";
 import type { ToolSpec } from "./client.ts";
 import { RUN_READ_TOOLS } from "./run-tools.ts";
 
 const DAY = 86_400_000;
-const WEEK = 7 * DAY;
+/** The stretch lift trends are read over. */
+const TREND_PERIOD: Period = "3m";
 const r1 = (n: number | null | undefined) =>
 	n == null ? null : Math.round(n * 10) / 10;
 
-/** Monday 00:00 UTC of the week containing `t`. */
-export function weekStartUtc(t: number): number {
-	const d = new Date(t);
-	const day = (d.getUTCDay() + 6) % 7;
-	return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - day);
-}
-
-/** Data shared by the tools of one turn (loaded once). */
+/** Data shared by the tools of one turn (loaded once), as it stood at `now`. */
 export type CoachData = {
 	now: number;
+	/** The user's time zone: days and weeks are theirs, not UTC's. */
+	tz: string;
 	states: Record<string, LiftState>;
 	programme: ProgrammeDto | null;
 	engine: EngineDto;
@@ -75,8 +72,8 @@ export type CoachData = {
 };
 
 export function loadCoachData(now = Date.now()): CoachData {
-	const states = liftStates();
-	const programme = activeProgramme(now);
+	const states = liftStates(now);
+	const programme = activeProgramme(now, now);
 	const infos = exerciseInfos();
 	const engine = engineState({
 		now,
@@ -87,6 +84,7 @@ export function loadCoachData(now = Date.now()): CoachData {
 	});
 	return {
 		now,
+		tz: userTz(),
 		states,
 		programme,
 		engine,
@@ -130,7 +128,7 @@ function overview({ data }: ToolCtx) {
 	// This calendar week's lifting days and the plan's workouts, not the programme week's sessions (the
 	// two drift apart as soon as a session shifts).
 	const cal = p
-		? calendarWeek(p, weekOf(localDay(data.now, userTz())), data.now)
+		? calendarWeek(p, weekOf(localDay(data.now, data.tz)), data.now)
 		: null;
 	const last = data.engine.checkins.at(-1);
 	return {
@@ -179,7 +177,8 @@ function overview({ data }: ToolCtx) {
 
 function history(args: { weeks?: number }, { data }: ToolCtx) {
 	const weeks = Math.min(12, Math.max(1, Math.round(args.weeks ?? 4)));
-	const from = weekStartUtc(data.now) - (weeks - 1) * WEEK;
+	const first = weekOf(localDay(data.now, data.tz)) - (weeks - 1) * 7;
+	const from = startOfDay(first, data.tz);
 	const rows = countedSets().filter(
 		(r) => r.startedAt >= from && r.setType !== "warmup",
 	);
@@ -201,15 +200,17 @@ function history(args: { weeks?: number }, { data }: ToolCtx) {
 	);
 	const out = [];
 	for (let w = 0; w < weeks; w++) {
-		const start = from + w * WEEK;
+		const monday = first + w * 7;
+		const start = startOfDay(monday, data.tz);
+		const end = startOfDay(monday + 7, data.tz);
 		const inWeek = rows.filter(
-			(r) => r.startedAt >= start && r.startedAt < start + WEEK,
+			(r) => r.startedAt >= start && r.startedAt < end,
 		);
 		const byEx = new Map<string, typeof inWeek>();
 		for (const r of inWeek)
 			byEx.set(r.exerciseId, [...(byEx.get(r.exerciseId) ?? []), r]);
 		out.push({
-			weekStarting: new Date(start).toISOString().slice(0, 10),
+			weekStarting: isoOf(monday),
 			sessions: [...new Set(inWeek.map((r) => r.sessionId))].map(
 				(id) => titles.get(id) ?? "Session",
 			),
@@ -339,42 +340,50 @@ function trends(args: { exerciseIds?: string[] }, { data }: ToolCtx) {
 		data.programme?.sessions.find((s) => !s.doneSessionId)?.id ?? null,
 		data.now,
 	);
+	const lifts = ids.filter((id) => data.states[id]).slice(0, 12);
+	const changes = liftChanges(
+		// Added weight on bodyweight work is no estimate of a max.
+		lifts.filter((id) => !isBodyweightLoad(data.infos.get(id))),
+		TREND_PERIOD,
+		data.now,
+	);
 	return {
-		lifts: ids
-			.filter((id) => data.states[id])
-			.slice(0, 12)
-			.map((id) => {
-				const state = data.states[id];
-				const pts = e1rmPoints(state);
-				const t = liftTrend(pts, data.now);
-				const p = plateauCheck({
-					points: pts,
-					now: data.now,
-					deloadAts: state.exposures
-						.filter((e) => e.mode === "deload")
-						.map((e) => e.at),
-					adherence: null,
-				});
-				const next = data.programme?.sessions
-					.filter((s) => !s.doneSessionId)
-					.flatMap((s) => s.exercises)
-					.find((e) => e.exerciseId === id);
-				return {
-					exercise: data.name(id),
-					exerciseId: id,
-					currentE1rmKg: r1(t.current),
-					bestE1rmKg: r1(Math.max(0, ...pts.map((x) => x.e1rm))),
-					// Two stretches to compare, or no trend yet.
-					trendPctPerWeek: t.spanWeeks >= LEVEL_WEEKS ? r1(t.slopePctWk) : null,
-					sessionsIn6Weeks: t.n,
-					plateau: p.plateau,
-					notPlateauBecause: p.because,
-					lpStalls: state.stalls,
-					lastMode: state.exposures.at(-1)?.mode ?? null,
-					nextPrescription: next ? prescriptionFor(ctx, id, next).text : null,
-				};
-			}),
-		note: "currentE1rmKg is the best of the last three weeks with the lift. There is no forecast: if asked, say what the trend is and don't predict a number.",
+		lifts: lifts.map((id) => {
+			const state = data.states[id];
+			const pts = e1rmPoints(state);
+			const t = liftTrend(pts, data.now);
+			const change = changes.get(id);
+			const p = plateauCheck({
+				points: pts,
+				now: data.now,
+				deloadAts: state.exposures
+					.filter((e) => e.mode === "deload")
+					.map((e) => e.at),
+				adherence: null,
+			});
+			const next = data.programme?.sessions
+				.filter((s) => !s.doneSessionId)
+				.flatMap((s) => s.exercises)
+				.find((e) => e.exerciseId === id);
+			return {
+				exercise: data.name(id),
+				exerciseId: id,
+				currentE1rmKg: r1(t.current),
+				bestE1rmKg: r1(Math.max(0, ...pts.map((x) => x.e1rm))),
+				trendPctPerWeek:
+					change?.status === "ok" ? r1(change.pct / change.weeks) : null,
+				trendOverWeeks: change?.status === "ok" ? change.weeks : null,
+				ordinaryWeeksNeededForTrend:
+					change?.status === "weeks" ? change.more : null,
+				sessionsIn6Weeks: t.n,
+				plateau: p.plateau,
+				notPlateauBecause: p.because,
+				lpStalls: state.stalls,
+				lastMode: state.exposures.at(-1)?.mode ?? null,
+				nextPrescription: next ? prescriptionFor(ctx, id, next).text : null,
+			};
+		}),
+		note: "currentE1rmKg is the best of the last three weeks with the lift. trendPctPerWeek leaves out ramp-in and deload weeks, where loads are held back on purpose; when it is null there is no trend yet, so don't call the lift rising or falling. There is no forecast: if asked, say what the trend is and don't predict a number.",
 	};
 }
 
@@ -425,16 +434,19 @@ function plan(args: { weeks?: number }, { data }: ToolCtx) {
 
 function volume(args: { weeksAgo?: number }, { data }: ToolCtx) {
 	const ago = Math.min(8, Math.max(0, Math.round(args.weeksAgo ?? 0)));
-	const start = weekStartUtc(data.now) - ago * WEEK;
+	const monday = weekOf(localDay(data.now, data.tz)) - ago * 7;
 	const rows = weeklyVolume(
-		start,
-		start + WEEK,
-		ago === 0 ? (data.programme?.targets ?? null) : null,
+		startOfDay(monday, data.tz),
+		startOfDay(monday + 7, data.tz),
+		// Past weeks show sets only.
+		ago === 0 && data.programme
+			? calendarWeek(data.programme, monday, data.now).targets
+			: null,
 		data.infos,
 	);
 	return {
-		weekStarting: new Date(start).toISOString().slice(0, 10),
-		note: "Hard sets (RIR ≤ 4): direct sets count 1, synergist sets ½. Targets are weekly direct sets.",
+		weekStarting: isoOf(monday),
+		note: "Hard sets (RIR ≤ 4) of exercises that train the group directly, the same sets the weekly targets count. Work where a muscle only helps isn't included: triceps in a bench press, for example.",
 		groups: rows
 			.filter((r) => r.done > 0 || r.target > 0)
 			.map((r) => ({
@@ -471,7 +483,7 @@ function checkins(args: { days?: number }, { data }: ToolCtx) {
 		checkins: all
 			.filter((c) => c.at >= data.now - days * DAY)
 			.map((c) => ({
-				date: new Date(c.at).toISOString().slice(0, 10),
+				date: isoOf(localDay(c.at, data.tz)),
 				sleep: c.sleep,
 				soreness: c.soreness,
 				stress: c.stress,
@@ -481,7 +493,7 @@ function checkins(args: { days?: number }, { data }: ToolCtx) {
 				).level,
 			})),
 		muscleFeedback: fb.map((s) => ({
-			date: new Date(s.at).toISOString().slice(0, 10),
+			date: isoOf(localDay(s.at, data.tz)),
 			session: s.title,
 			groups: s.f,
 		})),
@@ -646,7 +658,7 @@ export const TOOLS: Record<string, Tool> = {
 		write: true,
 		spec: fn(
 			"propose_exercise_change",
-			"Draft a change to one exercise everywhere in the remaining programme: sets per session, rep range, target RIR, or a fixed load (null clears it). Deload weeks keep their reduced plan.",
+			"Draft a change to one exercise everywhere in the remaining programme: sets per session, rep range, target RIR, or a fixed load (null clears it). Deload weeks keep their reduced plan; nothing can get harder (more sets, more load or fewer reps in reserve) while ramp-in weeks remain.",
 			{
 				exerciseId: { type: "string" },
 				changes: {

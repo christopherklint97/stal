@@ -1256,8 +1256,8 @@ describe("coach scenarios: Health & energy", () => {
 			(env as { OPENROUTER_API_KEY?: string }).OPENROUTER_API_KEY = "test-key";
 			try {
 				saveCoachSettings({ monthlyCapUsd: 100, weeklyReviewAuto: true });
-				const sunday = Date.UTC(2026, 11, 6, 19);
-				expect(await maybeScheduledReview(sunday)).toBe(false);
+				const monday = Date.UTC(2026, 11, 7, 9);
+				expect(await maybeScheduledReview(monday)).toBe(false);
 			} finally {
 				(env as { OPENROUTER_API_KEY?: string }).OPENROUTER_API_KEY = prev;
 			}

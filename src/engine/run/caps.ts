@@ -17,12 +17,19 @@
 //   so the run gets the first-run allowance instead: the shape of the first walk-run session
 //   (5 min walk, 6 × (1 min run + 2 min walk), 5 min walk = 28 min, under 3 km). Design choice:
 //   02 §4.6 starts every return with the walk-run ladder.
+// - An activity under SHORTEST_RUN_MIN is no run (a watch started by mistake), and no run is
+//   planned shorter than that. A distance of 0 (treadmill) or slower than any walk is unknown.
 
 export const SPIKE_CAP = 1.08;
 export const HARD_CAP = 1.1;
 export const CAP_WINDOW_DAYS = 30;
 /** No reference in the window: the first walk-run session fits inside this (design choice). */
 export const FIRST_RUN_ALLOWANCE = { minutes: 30, km: 3 } as const;
+
+/** Shorter than this isn't a run: not planned, and no reference for the next (design choice). */
+export const SHORTEST_RUN_MIN = 10;
+/** Minutes per km slower than any walk: the distance wasn't measured. */
+const NO_DISTANCE_PACE = 30;
 
 export type CapRun = {
 	/** Local day number of the run. */
@@ -56,7 +63,9 @@ export function capFor(
 	factor: number = SPIKE_CAP,
 ): Cap {
 	if (factor > HARD_CAP) throw new Error("cap factor over the hard limit");
-	const inWindow = windowRuns(runs, day);
+	const inWindow = windowRuns(runs, day).filter(
+		(r) => r.minutes >= SHORTEST_RUN_MIN,
+	);
 	if (inWindow.length === 0)
 		return {
 			reference: null,
@@ -66,7 +75,9 @@ export function capFor(
 			factor,
 		};
 	const minutes = Math.max(...inWindow.map((r) => r.minutes));
-	const kms = inWindow.map((r) => r.km).filter((k): k is number => k != null);
+	const kms = inWindow.flatMap((r) =>
+		r.km != null && r.km * NO_DISTANCE_PACE >= r.minutes ? [r.km] : [],
+	);
 	const km = kms.length ? Math.max(...kms) : null;
 	return {
 		reference: { minutes, km },
@@ -79,6 +90,13 @@ export function capFor(
 		allowance: false,
 		factor,
 	};
+}
+
+/** The most a run may be in minutes: the time cap, and the distance cap at the recent pace. */
+export function capMinutes(cap: Cap, pace: number | null): number {
+	return pace != null && Number.isFinite(cap.maxKm)
+		? Math.max(SHORTEST_RUN_MIN, Math.min(cap.maxMinutes, cap.maxKm * pace))
+		: cap.maxMinutes;
 }
 
 /** How far a logged run went over its 30-day reference (0.12 = 12 % over); null = within. */

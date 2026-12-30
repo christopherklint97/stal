@@ -1,6 +1,16 @@
 // Server side of the adaptive engine: replays logged history into lift states and evaluates the
 // deload, plateau and volume rules (src/engine/*) for the bootstrap, the screens and the coach.
-import { asc, desc, eq, gt, gte, isNotNull, isNull, lt } from "drizzle-orm";
+import {
+	asc,
+	desc,
+	eq,
+	gt,
+	gte,
+	isNotNull,
+	isNull,
+	lt,
+	lte,
+} from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import {
 	coachDrafts,
@@ -20,10 +30,13 @@ import { isTimedSet } from "#/engine/timed.ts";
 import { isFalling, isFlat, liftTrend, plateauCheck } from "#/engine/trend.ts";
 import type { ExerciseInfo } from "#/engine/validate.ts";
 import {
+	type CountedSet,
+	directSetsByGroup,
 	type GroupSignals,
 	type HeatLevel,
 	hardSetsByGroup,
 	heatLevel,
+	isHardSet,
 	type MuscleMap,
 } from "#/engine/volume.ts";
 import type {
@@ -43,9 +56,9 @@ import type { Config } from "./programme.ts";
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
 
-/** Every finished session's exposures, folded per exercise (oldest first). */
+/** Every finished session's exposures (up to `until`), folded per exercise (oldest first). */
 export function liftStates(
-	excludeSessionId?: string,
+	until = Number.MAX_SAFE_INTEGER,
 ): Record<string, LiftState> {
 	const rows = db
 		.select({
@@ -83,6 +96,8 @@ export function liftStates(
 				isNull(setLogs.deletedAt),
 				isNull(sessionExercises.deletedAt),
 				isNull(sessions.deletedAt),
+				isNotNull(sessions.endedAt),
+				lte(sessions.startedAt, until),
 			),
 		)
 		.orderBy(
@@ -90,8 +105,7 @@ export function liftStates(
 			asc(sessionExercises.position),
 			asc(setLogs.position),
 		)
-		.all()
-		.filter((r) => r.sessionId !== excludeSessionId);
+		.all();
 	const byEntry = new Map<string, typeof rows>();
 	for (const r of rows)
 		byEntry.set(r.entryId, [...(byEntry.get(r.entryId) ?? []), r]);
@@ -242,7 +256,10 @@ export function engineState(input: {
 	const now = input.now ?? Date.now();
 	const { states, programme, config } = input;
 	const infos = input.infos ?? exerciseInfos();
-	const checkins = recentCheckins(now);
+	// Asked about an earlier moment, later check-ins don't count.
+	const checkins = recentCheckins(now).filter(
+		(c) => input.now == null || c.at <= input.now,
+	);
 	const week = programme?.weeks.find((w) => w.week === programme.currentWeek);
 	const since = weeksSinceDeload(states, config, now);
 	const check = deloadCheck({
@@ -327,21 +344,28 @@ export const volumeRir = (s: {
 
 export type VolumeRow = {
 	group: Group;
+	/** Hard sets that train the group directly, the unit the target is in. */
 	done: number;
 	target: number;
 	level: HeatLevel;
-	/** Muscles with hard sets, for the body map. */
-	muscles: Record<string, number>;
 };
 
-/** Hard sets per group (and per dataset muscle) between `from` and `to`, against targets. */
-export function weeklyVolume(
-	from: number,
-	to: number,
-	targets: Record<string, number> | null,
-	infos = exerciseInfos(),
-): VolumeRow[] {
-	const sets = db
+const VOLUME_GROUPS: readonly Group[] = [
+	"chest",
+	"back",
+	"shoulders",
+	"quads",
+	"hamstrings",
+	"glutes",
+	"biceps",
+	"triceps",
+	"calves",
+	"abs",
+];
+
+/** Working sets done between `from` and `to`, with their effort. */
+function setsBetween(from: number, to: number): CountedSet[] {
+	return db
 		.select({
 			exerciseId: setLogs.exerciseId,
 			setType: setLogs.setType,
@@ -375,42 +399,31 @@ export function weeklyVolume(
 			setType: s.setType,
 			rir: volumeRir(s),
 		}));
-	const inRange = sets;
-	const groups = hardSetsByGroup(inRange, muscleMap(infos));
-	const muscles: Record<string, number> = {};
-	for (const s of inRange) {
-		const e = infos.get(s.exerciseId);
-		if (!e || (s.rir != null && s.rir > 4)) continue;
-		for (const m of e.primary) muscles[m] = (muscles[m] ?? 0) + 1;
-		for (const m of e.secondary) muscles[m] = (muscles[m] ?? 0) + 0.5;
-	}
-	const all: Group[] = [
-		"chest",
-		"back",
-		"shoulders",
-		"quads",
-		"hamstrings",
-		"glutes",
-		"biceps",
-		"triceps",
-		"calves",
-		"abs",
-	];
-	return all.map((g) => {
-		const done = Math.round((groups[g] ?? 0) * 10) / 10;
-		const target = targets?.[g] ?? 0;
-		const ms = Object.fromEntries(
-			Object.entries(muscles).filter(([m]) => groupOf([m]) === g),
-		);
-		return {
-			group: g,
-			done,
-			target,
-			level: heatLevel(done, target),
-			muscles: ms,
-		};
+}
+
+/** Hard sets per group between `from` and `to` against the week's targets, both direct sets. */
+export function weeklyVolume(
+	from: number,
+	to: number,
+	targets: Record<string, number> | null,
+	infos = exerciseInfos(),
+): VolumeRow[] {
+	const groups = directSetsByGroup(
+		setsBetween(from, to)
+			.filter(isHardSet)
+			.map((s) => ({ exerciseId: s.exerciseId, sets: 1 })),
+		muscleMap(infos),
+	);
+	return VOLUME_GROUPS.map((group) => {
+		const done = groups[group] ?? 0;
+		const target = targets?.[group] ?? 0;
+		return { group, done, target, level: heatLevel(done, target) };
 	});
 }
+
+/** Lifting load per group between `from` and `to`: hard sets, helping muscles counted half. */
+export const volumeLoad = (from: number, to: number, infos = exerciseInfos()) =>
+	hardSetsByGroup(setsBetween(from, to), muscleMap(infos));
 
 /** Per-group signals over a block, for the next block's volume targets (§8.2). */
 export function groupSignals(

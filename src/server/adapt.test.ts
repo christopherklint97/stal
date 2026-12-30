@@ -7,8 +7,8 @@ import { db } from "#/db/index.ts";
 import { aiCalls, engineDecisions } from "#/db/schema/index.ts";
 import type { AdaptDto, SessionDetail } from "#/lib/api-types.ts";
 import { asUser, createTestUser, headersFor, ORIGIN } from "#/test/users.ts";
-import { nextWeeklyReview } from "./adapt.ts";
 import { handleApi } from "./api.ts";
+import { nextWeeklyReview } from "./coach/review.ts";
 import type { RequestUser } from "./context.ts";
 import { ensureExercises } from "./exercise-seed.ts";
 
@@ -377,48 +377,48 @@ describe("next weekly review", () => {
 	const at = (iso: string) => Date.parse(iso);
 	const sthlm = "Europe/Stockholm";
 
-	test("midweek: the coming Sunday at 18:00 local", () => {
-		// Wed 2 Dec 2026 → Sun 6 Dec, 18:00 CET = 17:00 UTC.
-		expect(nextWeeklyReview(at("2026-12-02T12:00:00Z"), sthlm, false)).toEqual({
-			at: at("2026-12-06T17:00:00Z"),
+	test("before Monday 06:00 local: that morning, whatever the week had", () => {
+		// Mon 7 Dec 2026, 05:59 CET = 04:59 UTC.
+		expect(nextWeeklyReview(at("2026-12-07T04:59:00Z"), sthlm, false)).toEqual({
+			at: at("2026-12-07T05:00:00Z"),
 			due: false,
 		});
 	});
 
-	test("Sunday before 18:00: today at 18:00", () => {
-		expect(nextWeeklyReview(at("2026-12-06T15:59:00Z"), sthlm, false)).toEqual({
-			at: at("2026-12-06T17:00:00Z"),
-			due: false,
-		});
+	test("from Monday 06:00: due until last week's review exists, then the next Monday", () => {
+		for (const now of [
+			at("2026-12-07T05:00:00Z"),
+			// The server was down on Monday: still due later in the week.
+			at("2026-12-10T12:00:00Z"),
+			at("2026-12-13T22:59:00Z"),
+		]) {
+			expect(nextWeeklyReview(now, sthlm, false)).toEqual({
+				at: now,
+				due: true,
+			});
+			expect(nextWeeklyReview(now, sthlm, true)).toEqual({
+				at: at("2026-12-14T05:00:00Z"),
+				due: false,
+			});
+		}
 	});
 
-	test("Sunday evening: due now until this week's review exists, then next Sunday", () => {
-		const now = at("2026-12-06T18:30:00Z");
-		expect(nextWeeklyReview(now, sthlm, false)).toEqual({ at: now, due: true });
-		expect(nextWeeklyReview(now, sthlm, true)).toEqual({
-			at: at("2026-12-13T17:00:00Z"),
-			due: false,
-		});
-	});
-
-	test("across daylight-saving changes the local hour stays 18:00", () => {
-		// Summer time starts Sun 29 Mar 2026: 18:00 CEST = 16:00 UTC.
-		expect(nextWeeklyReview(at("2026-03-27T10:00:00Z"), sthlm, false).at).toBe(
-			at("2026-03-29T16:00:00Z"),
+	test("across daylight-saving changes the local hour stays 06:00", () => {
+		// Summer time starts Sun 29 Mar 2026: Monday 06:00 CEST = 04:00 UTC.
+		expect(nextWeeklyReview(at("2026-03-27T10:00:00Z"), sthlm, true).at).toBe(
+			at("2026-03-30T04:00:00Z"),
 		);
-		// It ends Sun 25 Oct 2026: 18:00 CET = 17:00 UTC.
-		expect(nextWeeklyReview(at("2026-10-24T10:00:00Z"), sthlm, false).at).toBe(
-			at("2026-10-25T17:00:00Z"),
+		// It ends Sun 25 Oct 2026: Monday 06:00 CET = 05:00 UTC.
+		expect(nextWeeklyReview(at("2026-10-24T10:00:00Z"), sthlm, true).at).toBe(
+			at("2026-10-26T05:00:00Z"),
 		);
 	});
 
 	test("UTC and an unknown time zone fall back to UTC", () => {
-		expect(nextWeeklyReview(at("2026-12-02T12:00:00Z"), "UTC", false).at).toBe(
-			at("2026-12-06T18:00:00Z"),
-		);
-		expect(
-			nextWeeklyReview(at("2026-12-02T12:00:00Z"), "Not/AZone", false).at,
-		).toBe(at("2026-12-06T18:00:00Z"));
+		for (const tz of ["UTC", "Not/AZone"])
+			expect(nextWeeklyReview(at("2026-12-02T12:00:00Z"), tz, true).at).toBe(
+				at("2026-12-07T06:00:00Z"),
+			);
 	});
 });
 

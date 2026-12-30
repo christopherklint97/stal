@@ -6,6 +6,7 @@
 // user (language, date, programme, pain flags) is in the second part, after the breakpoint.
 import { modeNotes } from "#/engine/health/profile.ts";
 import type { RedFlagResult } from "#/engine/red-flags.ts";
+import { isoOf, localDay } from "#/engine/run/days.ts";
 import type { Locale } from "#/i18n/locale.ts";
 import { currentUser } from "../context.ts";
 import type { TextPart } from "./client.ts";
@@ -144,7 +145,7 @@ export function systemPrompt(
 	const week = p?.weeks.find((w) => w.week === p.currentWeek);
 	const lines = [
 		languageRule(locale),
-		`Today: ${new Date(data.now).toISOString().slice(0, 10)}.`,
+		`Today: ${isoOf(localDay(data.now, data.tz))}.`,
 		p
 			? `Programme: ${p.name}, ${p.daysPerWeek} days a week, week ${p.currentWeek ?? "done"} of ${p.weeks.at(-1)?.week ?? "?"}${week ? ` (${week.reactiveDeload ? "reactive deload" : week.phase.replace("_", "-")})` : ""}.`
 			: "No active programme.",

@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { capFor } from "./caps.ts";
+import {
+	capFor,
+	FIRST_RUN_ALLOWANCE,
+	HARD_CAP,
+	SHORTEST_RUN_MIN,
+} from "./caps.ts";
 import { weekOf } from "./days.ts";
 import {
+	GOAL_ORDER,
 	GOALS,
 	HALF_DONE_MIN,
 	LONG_SHARE_MAX,
@@ -17,6 +23,7 @@ import {
 	weekTarget,
 } from "./plan.ts";
 import { scheduleWeek } from "./schedule.ts";
+import { workoutName } from "./workout.ts";
 
 // A Monday.
 const START = weekOf(20_400);
@@ -438,5 +445,148 @@ describe("timeline (02 §5)", () => {
 		expect(timeline(p, s, START).raceOk).toBe(false);
 		const later = plan({ goal: "half", raceDay: START + 60 * 7 });
 		expect(timeline(later, s, START).raceOk).toBe(true);
+	});
+});
+
+describe("the single-run limit (02 §4.3)", () => {
+	const week = (startStep: number, runs: RunEvent[], today: number) => {
+		const p = plan({ startStep });
+		return weekRuns({
+			plan: p,
+			state: replay({ plan: p, runs, today }),
+			week: weekOf(today),
+			today,
+			runs,
+			done: [],
+		}).runs;
+	};
+
+	test("a first run at the last ladder step goes down to the step that fits", () => {
+		const [first] = week(WALK_RUN.length - 1, [], START);
+		// 30 min of running (40 in all) → 20 min (30 in all), the first-run allowance.
+		expect(first.minutes).toBe(30);
+		expect(stepMinutes(first.steps)).toBe(30);
+		expect(first.steps).toContainEqual({ kind: "run", seconds: 20 * 60 });
+		expect(first.reasons.map((r) => r.code)).toContain("first_run");
+	});
+
+	test("under one repeat of the first step, the session is just shorter", () => {
+		const [next] = week(0, [run(START - 2, { minutes: 10 })], START);
+		expect(next.minutes).toBe(10);
+		expect(stepMinutes(next.steps)).toBeCloseTo(10, 6);
+	});
+
+	test("an unmeasured distance and an activity too short to be a run set no limit", () => {
+		const left = (runs: RunEvent[]) =>
+			weekRuns({
+				plan: plan(),
+				state: replay({ plan: plan(), runs: [], today: START + 2 }),
+				week: START,
+				today: START + 2,
+				runs,
+				done: runs.filter((r) => r.day >= START),
+				pace: 8,
+			})
+				.runs.filter((r) => r.status === "planned")
+				.map((r) => r.minutes);
+		// A treadmill run without distance last week, a run outside today.
+		const full = ladderMinutes(0);
+		for (const km of [0, 0.05, null])
+			expect(
+				left([
+					run(START - 3, { minutes: 28, km }),
+					run(START + 2, { minutes: 28, km: 3.5 }),
+				]),
+			).toEqual([full, full]);
+		// A watch started by mistake: like no run at all.
+		expect(left([run(START - 3, { minutes: 0.67 })])).toEqual(left([]));
+	});
+
+	test("the watch workout is named by the step it was cut to", () => {
+		const [first] = week(WALK_RUN.length - 1, [], START);
+		expect(workoutName(first)).toBe(`Walk-run ${WALK_RUN.length - 1}`);
+		expect(workoutName(week(3, [], START)[0])).toBe("Walk-run 4");
+	});
+
+	test("every planned run is a real session of at most 110 % of the longest in 30 days", () => {
+		let seed = 11;
+		const rnd = () => {
+			seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+			return seed / 2_147_483_648;
+		};
+		let checked = 0;
+		const over: string[] = [];
+		const empty: string[] = [];
+		for (let sim = 0; sim < 180; sim++) {
+			const p = plan({
+				goal: GOAL_ORDER[sim % GOAL_ORDER.length],
+				startPhase: sim % 4 === 3 ? "continuous" : "walk_run",
+				startStep: sim % WALK_RUN.length,
+			});
+			const pace = sim % 2 ? 7 : null;
+			const runs: RunEvent[] = [];
+			for (let w = 0; w < (sim % 3 ? 14 : 34); w++) {
+				if (rnd() < 0.12) continue;
+				// Now and then a break of more than 30 days.
+				if (rnd() < 0.03) w += 5;
+				for (const offset of [0, 2, 4, 6]) {
+					const today = START + w * 7 + offset;
+					const planned = weekRuns({
+						plan: p,
+						state: replay({ plan: p, runs, today }),
+						week: START + w * 7,
+						today,
+						runs,
+						done: runs.filter((r) => r.day >= START + w * 7),
+						pace,
+						painFlag: rnd() < 0.05 ? "amber" : null,
+						readinessLow: rnd() < 0.1,
+						liftDeload: rnd() < 0.1,
+						overrides:
+							rnd() < 0.1
+								? { [`${START + w * 7}:2`]: { minutes: 5 + rnd() * 30 } }
+								: undefined,
+					}).runs.filter((r) => r.status === "planned");
+					const longest = capFor(runs, today).reference?.minutes;
+					const limit =
+						longest == null ? FIRST_RUN_ALLOWANCE.minutes : longest * HARD_CAP;
+					for (const r of planned) {
+						checked++;
+						if (
+							r.minutes < SHORTEST_RUN_MIN ||
+							r.steps.length === 0 ||
+							r.steps.some((st) =>
+								st.kind === "repeat" ? st.times < 1 : st.seconds <= 0,
+							)
+						)
+							empty.push(`sim ${sim} day ${today - START}: ${r.minutes} min`);
+						if (Math.max(r.minutes, stepMinutes(r.steps)) > limit + 0.02)
+							over.push(
+								`sim ${sim} day ${today - START}: ${r.type} ${r.minutes} (${stepMinutes(r.steps)}) > ${limit}`,
+							);
+					}
+					// Now and then the watch is started by mistake.
+					if (rnd() < 0.05)
+						runs.push(run(today, { minutes: rnd() * 9, gate: null }));
+					const next = planned[0];
+					if (!next || rnd() < 0.1) continue;
+					const g = rnd();
+					// Sometimes cut short on the day.
+					const minutes = next.minutes * (rnd() < 0.1 ? 0.6 : 1);
+					runs.push(
+						run(today, {
+							minutes,
+							// Now and then on a treadmill, with no distance.
+							km: rnd() < 0.15 ? 0 : pace && minutes / pace,
+							gate: g < 0.85 ? "green" : g < 0.95 ? "amber" : "red",
+							area: "knee",
+						}),
+					);
+				}
+			}
+		}
+		expect(checked).toBeGreaterThan(10_000);
+		expect(over).toEqual([]);
+		expect(empty).toEqual([]);
 	});
 });

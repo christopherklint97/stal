@@ -806,7 +806,7 @@ export type AdaptDto = {
 		/** The weekly review reads lifting numbers: not part of the Health & energy goal. */
 		reviewAvailable: boolean;
 		weeklyReviewAuto: boolean;
-		/** The next automatic review (Sunday 18:00 in her time zone); due = runs within the hour. */
+		/** The next automatic review (Monday 06:00 in her time zone, for the week before); due = runs within the hour. */
 		nextReview: { at: number; due: boolean } | null;
 		tz: string;
 		/** The latest model call (any task); null = the AI has never run for this account. */

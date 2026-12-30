@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { checkRedFlags } from "./red-flags.ts";
 import {
 	type DraftPayload,
+	type ExerciseChanges,
 	type ExerciseInfo,
 	type PlanSnapshot,
 	type ValidateCtx,
@@ -379,6 +380,80 @@ describe("draft validation", () => {
 				ctx({ plan: p }),
 			).ok,
 		).toBe(true);
+	});
+
+	test("ramp-in weeks never get harder than planned", () => {
+		const p = plan();
+		p.weeks[0].phase = "ramp_in";
+		p.weeks[0].sessions[0].exercises[0].targetRir = 3;
+		const squat = (changes: ExerciseChanges, over = p) => {
+			const v = validateDraft(
+				{ kind: "tweak_exercise", exerciseId: "Barbell_Squat", changes },
+				ctx({ plan: over }),
+			);
+			return v.violations.map((x) => x.code);
+		};
+		// RIR 2 is what the build plans, but harder than the 3 of the ramp-in session.
+		expect(squat({ targetRir: 2 })).toEqual(["increase_ramp_in"]);
+		// The last top set was 100 kg.
+		expect(squat({ targetLoadKg: 105 })).toEqual(["increase_ramp_in"]);
+		expect(squat({ targetLoadKg: 100 })).toEqual([]);
+		expect(squat({ targetLoadKg: 40 })).toEqual([]);
+		expect(squat({ repMin: 3, repMax: 5 })).toEqual(["increase_ramp_in"]);
+		// Easier and lighter-load rep ranges are fine, and all of it once the ramp-in is over.
+		expect(squat({ targetRir: 4 })).toEqual([]);
+		expect(squat({ repMin: 8, repMax: 12 })).toEqual([]);
+		for (const c of [
+			{ targetRir: 2 },
+			{ targetLoadKg: 105 },
+			{ repMin: 3, repMax: 5 },
+		])
+			expect(squat(c, plan())).toEqual([]);
+	});
+
+	test("a fixed load is compared with the planned one before the last top set", () => {
+		const p = plan({ deloadRecommended: true });
+		for (const w of p.weeks)
+			for (const s of w.sessions) s.exercises[0].targetLoadKg = 80;
+		const codes = (targetLoadKg: number) =>
+			validateDraft(
+				{
+					kind: "tweak_exercise",
+					exerciseId: "Barbell_Squat",
+					changes: { targetLoadKg },
+				},
+				ctx({ plan: p }),
+			).violations.map((x) => x.code);
+		expect(codes(90)).toEqual(["deload_pending"]);
+		expect(codes(75)).toEqual([]);
+	});
+
+	test("more reps count as an increase for pain flags and a pending deload", () => {
+		const codes = (over: Partial<ValidateCtx>, changes: ExerciseChanges) =>
+			validateDraft(
+				{ kind: "tweak_exercise", exerciseId: "Barbell_Squat", changes },
+				ctx(over),
+			).violations.map((x) => x.code);
+		const amber = { painFlags: [{ region: "knee", level: "amber" }] as const };
+		expect(codes(amber, { repMax: 15 })).toEqual(["pain_amber"]);
+		expect(codes(amber, { repMin: 5, repMax: 8 })).toEqual([]);
+		expect(
+			codes({ plan: plan({ deloadRecommended: true }) }, { repMax: 15 }),
+		).toEqual(["deload_pending"]);
+	});
+
+	test("reps in reserve have a ceiling", () => {
+		const codes = (targetRir: number) =>
+			validateDraft(
+				{
+					kind: "tweak_exercise",
+					exerciseId: "Curl",
+					changes: { targetRir },
+				},
+				ctx(),
+			).violations.map((x) => x.code);
+		expect(codes(5)).toEqual([]);
+		expect(codes(6)).toEqual(["rir_ceiling"]);
 	});
 
 	test("an empty RIR counts as the engine default: lowering it is an increase", () => {

@@ -11,6 +11,7 @@ import {
 	test,
 } from "bun:test";
 import { db } from "#/db/index.ts";
+import { dayOf } from "#/engine/run/days.ts";
 import { asUser, createTestUser } from "#/test/users.ts";
 import { addWorkouts } from "#/test/workouts.ts";
 import { weekFacts } from "./coach/review.ts";
@@ -64,7 +65,7 @@ describe("sessions per week follow the calendar, not the programme week", () => 
 		// Sunday 13 December, 18:13 in Stockholm: the scheduled review.
 		const now = Date.parse("2026-12-13T17:13:00Z");
 		setSystemTime(new Date(now));
-		const facts = asUser(u, () => weekFacts(Date.UTC(2026, 11, 7), now));
+		const facts = asUser(u, () => weekFacts(dayOf("2026-12-07"), now));
 		// The programme week (week 2) still has one session to go: it is not the count.
 		const p = asUser(u, () => activeProgramme(now));
 		expect(p?.currentWeek).toBe(2);
@@ -85,10 +86,16 @@ describe("sessions per week follow the calendar, not the programme week", () => 
 		]);
 		const now = Date.parse("2026-12-13T17:13:00Z");
 		setSystemTime(new Date(now));
-		const facts = asUser(u, () => weekFacts(Date.UTC(2026, 11, 7), now));
+		const facts = asUser(u, () => weekFacts(dayOf("2026-12-07"), now));
 		expect(facts.sessionsDone).toBe(2);
 		expect(facts.sessionsPlanned).toBe(4);
 		expect(facts.stalled).toContain("2 of 4 planned sessions done.");
+		// The sets of the two missed ones are planned too, not only those of the two done.
+		const sessions = asUser(u, () => activeProgramme(now))?.sessions ?? [];
+		const sets = (list: typeof sessions) =>
+			list.flatMap((x) => x.exercises).reduce((n, e) => n + e.sets, 0);
+		expect(facts.setsDone).toBe(2);
+		expect(facts.setsPlanned).toBe(sets(sessions.slice(3, 7)));
 	});
 
 	test("the first week plans only the lifting days from the start on", () => {

@@ -343,7 +343,7 @@ export const sv: Messages = {
 	},
 	volume: {
 		title: "Veckovolym",
-		help: "Tunga set per muskelgrupp den här veckan (set på RIR 4 eller tyngre; sekundära muskler räknas till hälften) mot målet.",
+		help: "Tunga set per muskelgrupp den här veckan (set på RIR 4 eller tyngre som tränar muskeln direkt) mot målet.",
 		week: "Veckan från {date}",
 		prev: "Föregående vecka",
 		next: "Nästa vecka",
@@ -629,13 +629,13 @@ export const sv: Messages = {
 		regenerate: "Skriv om den",
 		improved: "Förbättrat",
 		stalled: "Stannat av",
-		focus: "Nästa vecka",
+		focus: "Kommande vecka",
 		sessions: "Pass",
 		sets: "Set",
 		readiness: "Dagsform",
 		none: "Ingen avstämning än.",
 		noneBody:
-			"Vad som gick bra, vad som stannat av och vad du ska fokusera på nästa vecka.",
+			"Vad som gick bra, vad som stannat av och vad du ska fokusera på den kommande veckan.",
 		factsOnly:
 			"Bara motorns fakta (coachen är avstängd eller inte tillgänglig).",
 		unverified: "Kunde inte verifiera: {nums}.",
@@ -700,9 +700,9 @@ export const sv: Messages = {
 		coachCapHelp: "Coachen pausar resten av månaden när den är förbrukad.",
 		coachSpend:
 			"Den här månaden: {cost} av {cap} · {calls} anrop · {tokens} tokens",
-		coachWeekly: "Veckoavstämning söndag kväll",
+		coachWeekly: "Veckoavstämning måndag morgon",
 		coachWeeklyHelp:
-			"Skriver avstämningen automatiskt efter 18:00 på söndagar.",
+			"Går igenom veckan som var, automatiskt från 06:00 på måndagar.",
 		painFlags: "Smärtanteckningar",
 		painFlagsHelp:
 			"Från coachchatten. Så länge de är aktiva hålls ändringar som belastar de här områdena tillbaka.",

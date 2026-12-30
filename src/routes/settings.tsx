@@ -81,6 +81,8 @@ function SettingsPage() {
 				body: gym,
 			});
 			await updateBoot((b) => ({ ...b, settings: saved }));
+			// The programme's rests follow the settings: a workout started now needs the new ones.
+			await refresh();
 			toast.success(t.settings.saved);
 		} catch {
 			toast.error(t.common.needsConnection);

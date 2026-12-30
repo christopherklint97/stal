@@ -31,7 +31,6 @@ import {
 	type Group,
 	MAIN_LIFT_EXERCISE,
 	MAIN_LIFTS,
-	type Phase,
 } from "#/engine/comeback.ts";
 import { lastSetAt, workoutMs } from "#/engine/duration.ts";
 import { e1rmOfSet, rirOf, round1 } from "#/engine/e1rm.ts";
@@ -44,6 +43,7 @@ import {
 	COMPARE_MIN_WEEKS,
 	type DayRange,
 	insights,
+	type LiftChange,
 	type LiftPoint,
 	liftTrend,
 	type Period,
@@ -53,7 +53,7 @@ import {
 	weekStreak,
 } from "#/engine/stats.ts";
 import { isTimedSet, tonnageOf } from "#/engine/timed.ts";
-import { boundsOf, isHardSet, plannedSetsByGroup } from "#/engine/volume.ts";
+import { boundsOf, directSetsByGroup, isHardSet } from "#/engine/volume.ts";
 import type {
 	ExerciseSummary,
 	HealthStats,
@@ -70,9 +70,9 @@ import { activePainFlags, volumeRir } from "./engine.ts";
 import { listExercises } from "./exercises.ts";
 import { goalOf } from "./goal.ts";
 import {
-	type PlannedWeekInfo,
 	type ProgrammeHistory,
 	programmeHistory,
+	weekPlan,
 } from "./programme.ts";
 import { recordCounts, setCounts } from "./records.ts";
 import { userTz } from "./run/runs.ts";
@@ -279,37 +279,6 @@ export function stats(period: Period, now = Date.now()): StatsDto {
 
 // --- strength ---------------------------------------------------------------------------------
 
-/**
- * The programme week most of these workouts came from, for the targets of a calendar week (the
- * two don't line up once a session shifts), and whether the week was planned light: at least
- * half its workouts in the ramp-in or a deload.
- */
-function weekPlan(
-	list: readonly Workout[],
-	plan: ProgrammeHistory,
-): { info: PlannedWeekInfo | null; light: Exclude<Phase, "build"> | null } {
-	const infos = list.flatMap((w) => plan.planOf(w) ?? []);
-	const key = (i: PlannedWeekInfo) => `${i.programmeId}:${i.week}`;
-	const votes = new Map<string, number>();
-	for (const i of infos) addTo(votes, key(i), 1);
-	let info: PlannedWeekInfo | null = null;
-	// The later programme week wins a tie.
-	for (const i of infos)
-		if (!info || (votes.get(key(i)) ?? 0) >= (votes.get(key(info)) ?? 0))
-			info = i;
-	const light = infos.filter((i) => i.phase !== "build");
-	const deloads = light.filter((i) => i.phase === "deload").length;
-	return {
-		info,
-		light:
-			light.length > 0 && light.length * 2 >= list.length
-				? deloads * 2 > light.length
-					? "deload"
-					: "ramp_in"
-				: null,
-	};
-}
-
 function strengthStats(period: Period, now: number): StrengthStats {
 	const tz = userTz();
 	const today = localDay(now, tz);
@@ -370,7 +339,7 @@ function strengthStats(period: Period, now: number): StrengthStats {
 				for (const s of setsOf(w.id))
 					if (isHardSet({ setType: s.setType, rir: volumeRir(s) }))
 						addTo(hard, s.exerciseId, 1);
-			const groups = plannedSetsByGroup(
+			const groups = directSetsByGroup(
 				[...hard].map(([exerciseId, n]) => ({ exerciseId, sets: n })),
 				(id) => infos.get(id),
 			);
@@ -378,13 +347,15 @@ function strengthStats(period: Period, now: number): StrengthStats {
 				addTo(hardTotals, id, n);
 				const e = infos.get(id);
 				if (!e) continue;
+				// The same direct sets as the week's, so they add up to them.
 				for (const [g, share] of groupWeights(e.primary, e.secondary)) {
+					if (share < 1) continue;
 					let m = groupExercises.get(g);
 					if (!m) {
 						m = new Map();
 						groupExercises.set(g, m);
 					}
-					addTo(m, id, share * n);
+					addTo(m, id, n);
 				}
 			}
 			const t = totals(list);
@@ -506,7 +477,6 @@ function daysOf(
 function liftsOf(
 	all: readonly Workout[],
 	current: readonly Workout[],
-	/** The sets read already; a workout without an entry is looked up here. */
 	bySession: ReadonlyMap<string, readonly WorkingSet[]>,
 	infos: ReadonlyMap<string, ExerciseSummary>,
 	plan: ProgrammeHistory,
@@ -537,6 +507,22 @@ function liftsOf(
 		.slice(0, LIFTS_MAX)
 		.map(([id]) => id);
 	if (chosen.length === 0) return [];
+	const points = liftPoints(all, chosen, bySession, plan);
+	return chosen.map((id) => ({
+		exerciseId: id,
+		name: infos.get(id)?.name ?? id,
+		...liftTrend(points.get(id) ?? [], from),
+	}));
+}
+
+/** Every workout's best estimated 1RM in these lifts, and whether it was planned light. */
+function liftPoints(
+	all: readonly Workout[],
+	lifts: readonly string[],
+	/** The sets read already; a workout without an entry is looked up here. */
+	bySession: ReadonlyMap<string, readonly WorkingSet[]>,
+	plan: ProgrammeHistory,
+): Map<string, LiftPoint[]> {
 	/** Per workout and lift: the best estimate, and whether effort was rated. */
 	const bests = new Map<
 		string,
@@ -553,7 +539,7 @@ function liftsOf(
 	};
 	for (const [id, sets] of bySession)
 		for (const x of sets)
-			if (x.e1rmKg != null && chosen.includes(x.exerciseId))
+			if (x.e1rmKg != null && lifts.includes(x.exerciseId))
 				add(id, x.exerciseId, x.e1rmKg, rirOf(x) != null);
 	const older = all.filter((w) => !bySession.has(w.id));
 	if (older.length)
@@ -574,7 +560,7 @@ function liftsOf(
 				and(
 					setCounts(undefined, true),
 					lte(sessions.startedAt, older[older.length - 1].startedAt),
-					inArray(setLogs.exerciseId, chosen),
+					inArray(setLogs.exerciseId, lifts),
 					ne(setLogs.setType, "warmup"),
 					isNotNull(setLogs.e1rmKg),
 				),
@@ -592,11 +578,27 @@ function liftsOf(
 				light: (plan.planOf(w)?.phase ?? "build") !== "build",
 				rated: b.rated,
 			});
-	return chosen.map((id) => ({
-		exerciseId: id,
-		name: infos.get(id)?.name ?? id,
-		...liftTrend(points.get(id) ?? [], from),
-	}));
+	return points;
+}
+
+/**
+ * How these lifts changed over a period, read as in the statistics: light weeks are planned
+ * light, so what follows them is no progress yet. For the coach.
+ */
+export function liftChanges(
+	lifts: readonly string[],
+	period: Period,
+	now = Date.now(),
+): Map<string, LiftChange> {
+	const tz = userTz();
+	const today = localDay(now, tz);
+	const all = workouts(tz, today);
+	if (all.length === 0 || lifts.length === 0) return new Map();
+	const { from } = periodRange(period, today, all[0].day);
+	const points = liftPoints(all, lifts, new Map(), programmeHistory(tz));
+	return new Map(
+		[...points].map(([id, list]) => [id, liftTrend(list, from).change]),
+	);
 }
 
 /** The latest sets that beat something in these workouts, with everything each one beat. */

@@ -3,7 +3,7 @@
 // strides and quality work (plan.ts) and the scheduling rules (schedule.ts). Pure: the server
 // builds the context, this module answers, with the same Validation shape as lifting drafts.
 import { tr } from "../text.ts";
-import { type Cap, type CapRun, capFor } from "./caps.ts";
+import { type CapRun, capFor, capMinutes, SHORTEST_RUN_MIN } from "./caps.ts";
 import { isoOf } from "./days.ts";
 import {
 	GOAL_ORDER,
@@ -87,13 +87,6 @@ const RACE_SV: Record<Goal, string> = {
 	half: "halvmaraton",
 	marathon: "maraton",
 };
-
-/** The most a run may be on `day`, in minutes (time cap, and the distance cap via pace). */
-export function capMinutes(cap: Cap, pace: number | null): number {
-	return pace != null && Number.isFinite(cap.maxKm)
-		? Math.min(cap.maxMinutes, cap.maxKm * pace)
-		: cap.maxMinutes;
-}
 
 export function validateRunDraft(
 	payload: RunDraftPayload,
@@ -386,7 +379,7 @@ export function validateRunDraft(
 	const planned = ctx.plannedMinutes(type);
 	const minutes = payload.minutes ?? Math.min(planned, run.minutes);
 	if (payload.minutes != null) {
-		if (!Number.isFinite(minutes) || minutes < 10)
+		if (!Number.isFinite(minutes) || minutes < SHORTEST_RUN_MIN)
 			v(
 				"minutes_range",
 				tr({

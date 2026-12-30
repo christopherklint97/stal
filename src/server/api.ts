@@ -7,6 +7,7 @@ import { z } from "zod";
 import { db, sqlite } from "#/db/index.ts";
 import { painFlags, users } from "#/db/schema/index.ts";
 import { REMINDER_KINDS } from "#/engine/health/reminders.ts";
+import { localDay, weekOf } from "#/engine/run/days.ts";
 import { workoutName } from "#/engine/run/workout.ts";
 import { PERIODS } from "#/engine/stats.ts";
 import { LOCALES } from "#/i18n/locale.ts";
@@ -94,6 +95,7 @@ import {
 	addExtra,
 	applyReactiveDeload,
 	archiveProgramme,
+	calendarWeek,
 	comebackInput,
 	createProgramme,
 	dismissDeload,
@@ -146,6 +148,7 @@ import {
 	saveCheckin,
 	updateRun,
 	uploadFiles,
+	userTz,
 } from "./run/runs.ts";
 import {
 	getUiPrefs,
@@ -446,9 +449,12 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 				throw new HttpError(400, "from/to must span at most 31 days");
 			const now = Date.now();
 			const programme = activeProgramme();
-			// Targets are the current programme week's; past weeks show sets only.
+			// Targets are the current week's; past weeks show sets only.
 			const targets =
-				now >= from && now < to ? (programme?.targets ?? null) : null;
+				programme && now >= from && now < to
+					? calendarWeek(programme, weekOf(localDay(now, userTz())), now)
+							.targets
+					: null;
 			return { from, to, groups: weeklyVolume(from, to, targets) };
 		},
 	],
@@ -725,8 +731,8 @@ const routes: [method: string, pattern: string, handler: Handler][] = [
 		"GET",
 		"/api/running/planned/:key/workout.fit",
 		({ params }) => {
-			const { run, easyHr, step } = plannedRun(params.key);
-			const name = workoutName(run, step);
+			const { run, easyHr } = plannedRun(params.key);
+			const name = workoutName(run);
 			const bytes = encodeWorkout({
 				name,
 				steps: run.steps,

@@ -4,12 +4,13 @@ import { tr } from "../text.ts";
 import type { PlannedRun } from "./plan.ts";
 
 export function workoutName(
-	run: Pick<PlannedRun, "type" | "minutes" | "steps">,
-	step: number,
+	run: Pick<PlannedRun, "type" | "minutes" | "steps" | "ladderStep">,
 ): string {
 	switch (run.type) {
-		case "walk_run":
-			return tr({ en: `Walk-run ${step + 1}`, sv: `Gå-spring ${step + 1}` });
+		case "walk_run": {
+			const n = (run.ladderStep ?? 0) + 1;
+			return tr({ en: `Walk-run ${n}`, sv: `Gå-spring ${n}` });
+		}
 		case "strides":
 			return tr({
 				en: `Strides ${run.minutes}m`,
