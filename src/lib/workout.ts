@@ -267,6 +267,7 @@ export function prescriptionFor(
 		readiness: ctx.readiness,
 		settings: ctx.settings,
 		estimate: startEstimate(ctx, exerciseId),
+		healthGoal: ctx.healthGoal,
 		now: ctx.now,
 		rampStartAt: ctx.rampStartAt ?? null,
 	});
