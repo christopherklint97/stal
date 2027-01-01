@@ -211,7 +211,10 @@ export const LADDERS: Record<Pattern, Ladder> = {
 			// Past her heaviest dumbbell, one leg at a time is the harder step.
 			{ ex: "stal-single-leg-hip-thrust", uni: true, floor: true },
 		],
-		gym: [{ ex: "Barbell_Hip_Thrust", floor: true }],
+		gym: [
+			{ ex: "Butt_Lift_Bridge", floor: true, supine: true },
+			{ ex: "Barbell_Hip_Thrust", floor: true },
+		],
 	},
 };
 
@@ -403,12 +406,7 @@ const TESTED: Record<
 	push: { db: "Dumbbell_Floor_Press", home: [{ ex: "stal-knee-push-up" }] },
 	hinge: {
 		db: "Stiff-Legged_Dumbbell_Deadlift",
-		// With bridges in the glute slot: the easiest loaded or one-leg hinge she has.
-		home: [
-			{ ex: "Single_Leg_Glute_Bridge" },
-			{ ex: "Band_Good_Morning" },
-			{ ex: "stal-single-leg-rdl" },
-		],
+		home: [{ ex: "Single_Leg_Glute_Bridge" }],
 	},
 	glute: {
 		db: "stal-dumbbell-hip-thrust",
@@ -456,6 +454,40 @@ export function testedRank(
 		if (at < 0)
 			at = ladder.findIndex((r) => r.ex === h.ex && r.tempo === h.tempo);
 	return at > 0 && older && isLower(pattern) ? prevStep(ladder, at) : at;
+}
+
+/**
+ * Where a pattern starts: the rung her answers give (`from`), or the one her tick gives if that
+ * is higher. "Legs and glutes first" splits the hinge ladder in two, and the split may not move
+ * anybody up: the start is found on the whole ladder, then on hers it is that step or the
+ * nearest one below it that is left.
+ */
+export function startOn(
+	pattern: Pattern,
+	level: EquipLevel,
+	f: LadderFilter,
+	from: number,
+	test: { older: boolean } | null,
+): number {
+	const ladder = ladderFor(pattern, level, f);
+	const split = f.glutes && (pattern === "hinge" || pattern === "glute");
+	const whole = split
+		? ladderFor("hinge", level, { ...f, glutes: false })
+		: ladder;
+	const down = (ref: readonly Rung[], rank: number) => {
+		for (let i = Math.min(rank, ref.length - 1); i >= 0; i--) {
+			const at = ladder.findIndex(
+				(r) => r.ex === ref[i]?.ex && r.tempo === ref[i]?.tempo,
+			);
+			if (at >= 0) return at;
+		}
+		return 0;
+	};
+	const own = pattern === "glute" ? ladder : whole;
+	const tested = test
+		? testedRank(pattern, level, own, f.kg ?? [], test.older)
+		: -1;
+	return Math.max(down(whole, from), tested < 0 ? 0 : down(own, tested));
 }
 
 /** Every exercise id the ladders, balance and mobility lists use (for the seed test). */

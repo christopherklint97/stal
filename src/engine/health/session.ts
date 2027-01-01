@@ -66,10 +66,12 @@ function seconds(e: PlannedExercise): number {
 const total = (es: PlannedExercise[]) =>
 	WARMUP_S + es.reduce((n, e) => n + seconds(e), 0);
 
+const estimate = (es: PlannedExercise[]) => Math.round(total(es) / 60);
+
 /** The minutes to show: her own, or what the work really takes when that is far from it. */
 const SHOW_ESTIMATE_MIN = 5;
 function shownMinutes(es: PlannedExercise[], chosen: number): number {
-	const est = Math.round(total(es) / 60);
+	const est = estimate(es);
 	return Math.abs(est - chosen) >= SHOW_ESTIMATE_MIN ? est : chosen;
 }
 
@@ -112,8 +114,11 @@ export function strengthSession(input: {
 	states: ReadonlyMap<Pattern, PatternState>;
 	easy: boolean;
 	glutes?: boolean;
+	/** The focus is chosen but rests (pain): nothing gets more sets than it had with it. */
+	glutesRest?: boolean;
 }): SessionPlan {
 	if (input.glutes) return legsFirstSession(input);
+	const had = input.glutesRest ? legsFirstSession(input) : null;
 	const order = ORDERS[input.label].filter((p) => input.states.has(p));
 	const st = (p: Pattern) => input.states.get(p) as PatternState;
 	const cut = (n: number) => (input.easy ? Math.max(1, n - 1) : n);
@@ -129,7 +134,7 @@ export function strengthSession(input: {
 			.map((p) => planned(st(p), 2, 15, input.easy));
 	} else if (input.minutes <= 20) {
 		format = "circuit";
-		rounds = input.easy ? 2 : input.minutes >= 20 ? 3 : 2;
+		rounds = input.easy || input.minutes < 20 ? 2 : (had?.rounds ?? 3);
 		ex = order
 			.filter((p) => p !== "carry")
 			.slice(0, 5)
@@ -156,6 +161,12 @@ export function strengthSession(input: {
 			),
 		);
 	}
+	if (had && format !== "circuit")
+		for (const e of ex)
+			e.sets = Math.min(
+				e.sets,
+				had.exercises.find((h) => h.slot === e.slot)?.sets ?? e.sets,
+			);
 	const budget = (input.version === "short" ? 10 : input.minutes) * 60;
 	if (format !== "circuit") {
 		// Drop sets first, then the carry and core, never below the four main patterns.
@@ -169,7 +180,10 @@ export function strengthSession(input: {
 	}
 	return {
 		format,
-		minutes: shownMinutes(ex, input.version === "short" ? 10 : input.minutes),
+		minutes:
+			input.version === "short"
+				? estimate(ex)
+				: shownMinutes(ex, input.minutes),
 		rounds,
 		exercises: ex,
 	};
@@ -214,7 +228,7 @@ function legsFirstSession(input: {
 		const exercises = four.map((p) => planned(st(p), 2, 15, input.easy));
 		return {
 			format: "circuit",
-			minutes: shownMinutes(exercises, 10),
+			minutes: estimate(exercises),
 			rounds: 2,
 			exercises,
 		};

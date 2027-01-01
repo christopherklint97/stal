@@ -74,6 +74,8 @@ export type PatternState = {
 	misses: number;
 	justAdvanced: boolean;
 	lastAt: number | null;
+	/** A long break never ends above this: the last rung she did, or passed by on an easy start. */
+	backRank: number | null;
 	exposures: number;
 };
 
@@ -95,6 +97,8 @@ export type ProgressCtx = {
 	fastStart?: boolean;
 	/** She passed the pattern's start test: a first dumbbell weight may be the heavier one. */
 	tested?: boolean;
+	/** Pain somewhere: every first weight is her lightest pair. */
+	lightest?: boolean;
 	/** Her bands, light → heavy. */
 	bands: readonly string[];
 	/** Dumbbells she owns, kg (home levels); empty = any step. */
@@ -121,11 +125,12 @@ const ownKg = (ctx: ProgressCtx) =>
 
 /**
  * A new rung starts on her lightest band, or on a first weight from her dumbbells (calibration
- * moves it from there); kept conservative, on the lightest.
+ * moves it from there); kept conservative, with pain or after a break, on the lightest.
  */
 function startLoad(
 	ctx: ProgressCtx,
 	rung: Rung,
+	lightest = ctx.conservative || ctx.lightest === true,
 ): Pick<PatternState, "band" | "loadKg"> {
 	const kind = ctx.loadOf(rung.ex).kind;
 	const kg = ownKg(ctx);
@@ -133,7 +138,7 @@ function startLoad(
 		band: kind === "band" ? (ctx.bands[0] ?? null) : null,
 		loadKg:
 			kind === "kg" && kg.length > 0
-				? ctx.conservative
+				? lightest
 					? (kg[0] as number)
 					: startKg(ctx.pattern, kg, ctx.tested === true)
 				: null,
@@ -159,6 +164,7 @@ function initial(ctx: ProgressCtx): PatternState {
 		misses: 0,
 		justAdvanced: false,
 		lastAt: null,
+		backRank: null,
 		exposures: 0,
 	};
 }
@@ -190,19 +196,12 @@ export function swapTo(
 	return { ...toRung(ctx, s, rank), justAdvanced: false, reason: "SWAPPED" };
 }
 
-/**
- * One step down: a lighter pair of her own on the same exercise (at most `maxKg`), else the step
- * below.
- */
-function stepDown(
-	ctx: ProgressCtx,
-	s: PatternState,
-	maxKg = Number.POSITIVE_INFINITY,
-): PatternState {
+/** One step down: a lighter pair of her own on the same exercise, else the step below. */
+function stepDown(ctx: ProgressCtx, s: PatternState): PatternState {
 	const now = s.loadKg;
 	const lighter =
 		now != null && ctx.loadOf(s.rung.ex).kind === "kg"
-			? ownKg(ctx).filter((k) => k < now && k <= maxKg)
+			? ownKg(ctx).filter((k) => k < now)
 			: [];
 	const down = toRung(
 		ctx,
@@ -212,12 +211,30 @@ function stepDown(
 	return lighter.length > 0 ? { ...down, loadKg: Math.max(...lighter) } : down;
 }
 
-/** After a long break: a step down, and never above a first weight. */
-const reenter = (ctx: ProgressCtx, s: PatternState): PatternState => ({
-	...stepDown(ctx, s, startLoad(ctx, s.rung).loadKg ?? undefined),
-	sets: ctx.startSets,
-	reason: "REENTRY",
-});
+/**
+ * After a long break: the rung just below, the in-between variations too, but not above
+ * where she came from, on the lightest band or pair, with starting sets (§6.3).
+ */
+function reenter(ctx: ProgressCtx, s: PatternState): PatternState {
+	const down = toRung(ctx, s, Math.min(s.rank - 1, s.backRank ?? s.rank));
+	return {
+		...down,
+		...startLoad(ctx, down.rung, true),
+		sets: ctx.startSets,
+		reason: "REENTRY",
+	};
+}
+
+/**
+ * The rung of a logged exercise. Some are on the ladder more than once (plain, slow, paused) and
+ * the log doesn't say which: the one nearest where she was, at or below it.
+ */
+function rungOf(ctx: ProgressCtx, from: number, exerciseId: string): number {
+	const at = ctx.ladder.findLastIndex(
+		(r, i) => i <= from && r.ex === exerciseId,
+	);
+	return at >= 0 ? at : ctx.ladder.findIndex((r) => r.ex === exerciseId);
+}
 
 /** The next weight up, and whether it is a small step for this movement. */
 function nextLoad(
@@ -306,16 +323,13 @@ export function step(
 		exposures: prev.exposures + 1,
 		lastAt: e.at,
 	};
-	// Re-entry after a long break: one rung down, starting sets (§6.3).
 	if (prev.lastAt != null && e.at - prev.lastAt >= HEALTH.reentryDays * DAY)
 		s = reenter(ctx, s);
 	// The exercise she did decides the rung (a swap or a custom exercise keeps the slot's rung).
-	const done =
-		ctx.ladder[s.rank]?.ex === e.exerciseId
-			? s.rank
-			: ctx.ladder.findIndex((r) => r.ex === e.exerciseId);
+	const done = rungOf(ctx, s.rank, e.exerciseId);
 	if (done >= 0 && done !== s.rank)
 		s = { ...toRung(ctx, s, done), justAdvanced: false };
+	s.backRank = s.rank;
 	const load = ctx.loadOf(s.rung.ex);
 	if (e.band && load.kind === "band") s.band = e.band;
 	if (e.kg != null && load.kind === "kg") s.loadKg = e.kg;
@@ -346,6 +360,7 @@ export function step(
 				ctx.loadOf(loaded.ex).kind !== "kg";
 			return {
 				...toRung(ctx, s, fast ? two : one),
+				backRank: fast ? one : s.rank,
 				justAdvanced: true,
 				reason: "CALIBRATE_UP",
 			};

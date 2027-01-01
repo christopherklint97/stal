@@ -44,7 +44,7 @@ import {
 	PATTERNS,
 	type Pattern,
 	passedTest,
-	testedRank,
+	startOn,
 } from "#/engine/health/ladders.ts";
 import {
 	AGE_BANDS,
@@ -646,6 +646,27 @@ function weekPlan(
 }
 
 /**
+ * The third strength session belongs to "Legs and glutes first": when that rests in the middle
+ * of a week, the last session she hasn't done leaves the week.
+ */
+function withoutThird(
+	row: typeof planWeeks.$inferSelect,
+	done: ReadonlySet<string>,
+	now: number,
+): typeof planWeeks.$inferSelect {
+	const strength = row.queue.filter((q) => q.kind === "strength" && !q.extra);
+	const third = strength.findLast((q) => !done.has(q.id));
+	if (strength.length <= HEALTH.strengthN || !third) return row;
+	const next = {
+		targets: { ...row.targets, strengthN: strength.length - 1 },
+		queue: row.queue.filter((q) => q.id !== third.id),
+		updatedAt: now,
+	};
+	db.update(planWeeks).set(next).where(owned(planWeeks, row.id)).run();
+	return { ...row, ...next };
+}
+
+/**
  * Runs came into this week or left it (Show running on or off): refit the walks to the runs
  * now in it and keep the rest of her week (moves, skips, changes and done sessions) as it is.
  * No stored week yet: the next read plans it from scratch.
@@ -1052,6 +1073,7 @@ export function patternStates(
 	const kept = conservativePatterns(c, flags);
 	const filter = ladderFilter(c, flags);
 	const kg = filter.kg ?? [];
+	const sore = flags.length > 0 || c.p.screen.regions.length > 0;
 	const tier = activityTier(c.p);
 	const older = c.p.ageBand === "65+";
 	const easiest = c.mode === "light" || c.mode === "postpartum";
@@ -1068,35 +1090,37 @@ export function patternStates(
 		const slot = `${pattern}@${level}`;
 		const lower = isLower(pattern);
 		const conservative = kept.has(pattern);
-		// The start test places her higher, never lower, and not where the plan is kept easy.
-		const tested = !conservative && passedTest(pattern, c.p.canDo);
-		const from = startRank(tier, pattern, older);
-		const rank = easiest
-			? 0
-			: tested
-				? Math.max(from, testedRank(pattern, level, ladder, kg, older))
-				: from;
+		// The start test places her higher, never lower. Ticks don't count where the plan is kept
+		// easy, nor with pain anywhere: the other exercises can load a sore back too.
+		const tested = !conservative && !sore && passedTest(pattern, c.p.canDo);
+		const from = easiest ? 0 : startRank(tier, pattern, older);
+		const untested = startOn(pattern, level, filter, from, null);
+		const placed = tested
+			? startOn(pattern, level, filter, from, { older })
+			: untested;
 		const own = loggedIn(pattern, level, logged, filter.glutes === true);
-		const sets = c.p.activity.strengthDays === 0 ? 1 : HEALTH.setsStart[tier];
-		// What she has shown she can do starts at two sets, like somebody who trains. A tick
-		// made after she began lower down doesn't add a set: there the logs decide.
+		// A tick made after she began lower down moves nothing: there the logs decide.
 		const first = own[0];
 		const began =
-			!first ||
-			first.reps.length + first.seconds.length >= HEALTH.setsTested ||
-			ladder.findIndex((r) => r.ex === first.exerciseId) >= rank;
+			!first || ladder.findIndex((r) => r.ex === first.exerciseId) >= placed;
+		const sets = c.p.activity.strengthDays === 0 ? 1 : HEALTH.setsStart[tier];
+		// What she has shown she can do starts at two sets, like somebody who trains.
+		const two =
+			tested &&
+			(began || first.reps.length + first.seconds.length >= HEALTH.setsTested);
 		const ctx: ProgressCtx = {
 			pattern,
 			level,
 			ladder,
-			startRank: rank,
-			startSets: tested && began ? Math.max(sets, HEALTH.setsTested) : sets,
+			startRank: began ? placed : untested,
+			startSets: two ? Math.max(sets, HEALTH.setsTested) : sets,
 			conservative,
 			hold: c.hold,
 			// Placed at the bottom by her answers: an easy first time moves two rungs. Not at
 			// 65+ on the legs and hips, which already start one easier for a reason.
 			fastStart: !easiest && tier === "inactive" && !(older && lower),
 			tested: tested && !(older && lower),
+			lightest: sore,
 			bands: c.p.equipment.bands,
 			dumbbellsKg: kg,
 			loadOf,
@@ -1124,9 +1148,11 @@ export function healthToday(now = Date.now()): HealthDto | null {
 	const checkins = checkinsSince(isoOf(todayN - 27));
 	const well = wellness(checkins, today);
 	const run = runPathOf(p, now);
-	const row = weekPlan(p, mode, todayN, well.flags, run, now);
-	if (!row) throw new HttpError(500, "week plan");
-	const done = weekDone(row.weekStart, p.tz);
+	const stored = weekPlan(p, mode, todayN, well.flags, run, now);
+	if (!stored) throw new HttpError(500, "week plan");
+	const done = weekDone(stored.weekStart, p.tz);
+	const glutes = legsFirst({ p, mode, now });
+	const row = glutes ? stored : withoutThird(stored, done.done, now);
 	const strengthToday = done.strengthDays.has(today);
 	const shuffled = reshuffle(row.queue, done.done, wd, p, strengthToday);
 	const runs = runItems(run, row.weekStart, wd, done.done);
@@ -1145,7 +1171,7 @@ export function healthToday(now = Date.now()): HealthDto | null {
 		(last != null && last.completion < 0.7);
 	const logged = exposures();
 	const easy = conservativeMode(mode);
-	const glutes = legsFirst({ p, mode, now });
+	const glutesRest = !glutes && mode === "normal" && p.focus === "glutes";
 	const sessionsOut: HealthDto["sessions"] = {};
 	const ovr = overrides();
 	let mobilityN = 0;
@@ -1163,6 +1189,7 @@ export function healthToday(now = Date.now()): HealthDto | null {
 					states,
 					easy: e,
 					glutes,
+					glutesRest,
 				});
 			sessionsOut[q.id] = {
 				full: build(

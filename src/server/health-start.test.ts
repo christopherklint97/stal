@@ -1,19 +1,23 @@
 // The start test and the "Legs and glutes first" choice end to end: answers saved, what Today
 // then plans, and who it must not touch (light, pregnancy, after a birth, pain, 65+).
 import { beforeAll, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import {
 	painFlags,
+	planWeeks,
 	sessionExercises,
 	sessions,
 	setLogs,
 } from "#/db/schema/index.ts";
+import { ladderFor } from "#/engine/health/ladders.ts";
 import {
 	CAN_DO,
 	defaultHealthProfile,
 	type HealthProfile,
 	packScreen,
 } from "#/engine/health/profile.ts";
+import type { Region } from "#/engine/red-flags.ts";
 import { asUser, createTestUser } from "#/test/users.ts";
 import type { RequestUser } from "./context.ts";
 import { ensureExercises } from "./exercise-seed.ts";
@@ -137,6 +141,20 @@ function log(
 				})
 				.run();
 	}
+}
+
+/** Pain somewhere, for a week. */
+function flag(u: RequestUser, region: Region) {
+	db.insert(painFlags)
+		.values({
+			id: crypto.randomUUID(),
+			userId: u.id,
+			region,
+			level: "amber",
+			rule: "test",
+			expiresAt: MON + 7 * DAY,
+		})
+		.run();
 }
 
 const EASY = {
@@ -336,38 +354,149 @@ describe("careful plans rule over the ticks and the focus", () => {
 		}
 	});
 
-	test("a named joint holds the exercises that load it, and the focus with it", () => {
-		const knee = { ...screen, regions: ["knee"] as typeof screen.regions };
-		const u = user({ ...all, screen: knee });
-		const ex = exercises(u);
-		expect(ex.glute).toBeUndefined();
-		expect(ex.squat).toBe(EASY.squat);
-		expect(ex.lunge).toBe(EASY.lunge);
-		expect(ex.push).toBe(DUMBBELLS.push);
+	test("a named joint or a pain flag anywhere: no tick counts, and the lightest pairs", () => {
+		const some = {
+			activity: {
+				days: 3,
+				minutes: 30,
+				strengthDays: 1 as const,
+				walk30: "yes" as const,
+			},
+		};
+		for (const over of [{}, some])
+			for (const region of ["back", "knee", "shoulder", "wrist"] as const) {
+				const named = {
+					...over,
+					screen: { ...screen, regions: [region] as typeof screen.regions },
+				};
+				const ticked = user({ ...named, canDo: [...CAN_DO] });
+				expect(plan(ticked)).toEqual(plan(user(named)));
+				const flagged = user({ ...over, canDo: [...CAN_DO] });
+				flag(flagged, region);
+				const none = user(over);
+				flag(none, region);
+				expect(plan(flagged)).toEqual(plan(none));
+				for (const u of [ticked, flagged])
+					for (const e of [...plan(u).a, ...plan(u).b])
+						expect(e.kg ?? 3).toBe(3);
+			}
+		const back = user({
+			...all,
+			screen: { ...screen, regions: ["back"] as typeof screen.regions },
+		});
+		expect(exercises(back)).toMatchObject(EASY);
+		expect(exercises(back).glute).toBeUndefined();
 	});
 
-	test("pain in the back: the focus rests until the flag is gone", () => {
+	test("pain in the back: the focus and the ticks rest until the flag is gone", () => {
 		const u = user(all);
 		expect(plan(u).a[0]?.p).toBe("glute");
-		db.insert(painFlags)
-			.values({
-				id: crypto.randomUUID(),
-				userId: u.id,
-				region: "back",
-				level: "amber",
-				rule: "test",
-				expiresAt: MON + 7 * DAY,
-			})
-			.run();
+		flag(u, "back");
 		const held = exercises(u);
 		expect(held.glute).toBeUndefined();
-		expect(held.hinge).toBe(EASY.hinge);
-		expect(held.push).toBe(DUMBBELLS.push);
+		expect(held).toMatchObject(EASY);
 		expect(plan(u, MON + 7 * DAY).a[0]?.p).toBe("glute");
+	});
+
+	test("a flag in the middle of a focus week: no third session and no more sets than before", () => {
+		for (const minutes of [20, 30, 45] as const) {
+			const u = user({ ...all, minutes });
+			const before = plan(u);
+			// A third session, as after two good weeks.
+			const week = db
+				.select()
+				.from(planWeeks)
+				.where(eq(planWeeks.userId, u.id))
+				.get();
+			const a = week?.queue.find((q) => q.id === "S-A");
+			if (!week || !a) throw new Error("no week");
+			db.update(planWeeks)
+				.set({
+					targets: { ...week.targets, strengthN: 3 },
+					queue: [...week.queue, { ...a, id: "S-C", label: "C", day: 4 }],
+				})
+				.where(eq(planWeeks.id, week.id))
+				.run();
+			expect(plan(u).c.length).toBeGreaterThan(0);
+			const rounds = () =>
+				asUser(u, () => healthToday(MON))?.sessions["S-A"]?.full.rounds ?? 0;
+			const roundsBefore = rounds();
+			flag(u, "knee");
+			const h = asUser(u, () => healthToday(MON));
+			expect(
+				h?.queue.filter((q) => q.kind === "strength").map((q) => q.id),
+			).toEqual(["S-A", "S-B"]);
+			expect(h?.targets.strengthN).toBe(2);
+			expect(rounds()).toBeLessThanOrEqual(roundsBefore);
+			const after = plan(u);
+			for (const key of ["a", "b"] as const)
+				for (const e of after[key]) {
+					const had = before[key].find((x) => x.p === e.p);
+					if (had) expect(e.sets).toBeLessThanOrEqual(had.sets);
+				}
+		}
 	});
 });
 
 describe("legs and glutes first", () => {
+	test("nothing ticked: the hips start no harder than without it", () => {
+		const eqp = answers().equipment;
+		const kits: HealthProfile["equipment"][] = [
+			{ ...eqp, items: ["mat"], bands: [], dumbbellsKg: [] },
+			{ ...eqp, items: ["bands", "mat"], dumbbellsKg: [] },
+			eqp,
+			{ ...eqp, dumbbellsKg: [20, 25] },
+			{ ...eqp, gym: "regularly" },
+		];
+		const active = { minutes: 30, walk30: "yes" as const };
+		const tiers: HealthProfile["activity"][] = [
+			{ ...active, days: 3, strengthDays: 1 },
+			{ ...active, days: 5, strengthDays: 2 },
+		];
+		for (const equipment of kits)
+			for (const activity of tiers)
+				for (const ageBand of [null, "65+"] as const) {
+					const gymDays = (
+						equipment.gym === "regularly" ? [0, 1, 2, 3, 4] : []
+					) as HealthProfile["gymDays"];
+					const over = { equipment, activity, ageBand, gymDays };
+					const level = gymDays.length
+						? "gym"
+						: equipment.dumbbellsKg.length
+							? "db"
+							: equipment.bands.length
+								? "bands"
+								: "none";
+					const filter = {
+						items: equipment.items,
+						floorOk: true,
+						jumpOk: false,
+						noSupine: false,
+						kg: equipment.dumbbellsKg,
+					};
+					const whole = ladderFor("hinge", level, filter).map((r) => r.ex);
+					const today = exercises(user(over));
+					const focus = exercises(user({ ...over, focus: "glutes" }));
+					const top = whole.indexOf(today.hinge ?? "");
+					expect(top).toBeGreaterThanOrEqual(0);
+					for (const p of ["glute", "hinge"] as const) {
+						const lowest = ladderFor(p, level, { ...filter, glutes: true })[0];
+						if (focus[p] && focus[p] !== lowest?.ex)
+							expect(whole.indexOf(focus[p])).toBeLessThanOrEqual(top);
+					}
+				}
+	});
+
+	test("the short version says how long it really takes", () => {
+		for (const focus of ["whole", "glutes"] as const)
+			for (const canDo of [[], [...CAN_DO]]) {
+				const u = user({ focus, canDo });
+				const s = asUser(u, () => healthToday(MON))?.sessions["S-A"]?.short;
+				expect(s?.minutes).toBeGreaterThanOrEqual(11);
+				expect(s?.minutes).toBeLessThanOrEqual(19);
+			}
+	});
+
 	test("glutes lead both sessions and get about ten sets, with a pull and a push in each", () => {
 		for (const canDo of [[], [...CAN_DO]])
 			for (const minutes of [20, 30, 45] as const) {

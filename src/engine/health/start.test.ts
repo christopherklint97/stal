@@ -11,6 +11,7 @@ import {
 	passedTest,
 	prevStep,
 	startKg,
+	startOn,
 	testedRank,
 } from "./ladders.ts";
 import {
@@ -256,6 +257,47 @@ describe("the start test", () => {
 	});
 });
 
+describe("the focus splits the hinge ladder and moves nobody up", () => {
+	const kits: [EquipLevel, Partial<LadderFilter>][] = [
+		["none", { items: ["mat"], kg: [] }],
+		["bands", { items: ["bands", "mat"], kg: [] }],
+		["db", {}],
+		["db", { items: ["dumbbells", "mat"] }],
+		["db", { kg: [20, 25] }],
+		["gym", {}],
+	];
+	test("no tick: at or below today's start; ticked: at or below the tested step", () => {
+		for (const [level, over] of kits)
+			for (const older of [false, true]) {
+				const f = filter(over);
+				const whole = ladderFor("hinge", level, f);
+				const at = (ex: string | undefined) =>
+					whole.findIndex((r) => r.ex === ex);
+				const focus = { ...f, glutes: true };
+				for (let from = 0; from < whole.length; from++) {
+					expect(startOn("hinge", level, f, from, null)).toBe(from);
+					for (const p of ["hinge", "glute"] as const) {
+						const ladder = ladderFor(p, level, focus);
+						const start = startOn(p, level, focus, from, null);
+						// At or below today's start, unless the slot's easiest is already above it.
+						if (start > 0)
+							expect(at(ladder[start]?.ex)).toBeLessThanOrEqual(from);
+						const own = p === "glute" ? ladder : whole;
+						const top = testedRank(p, level, own, f.kg ?? [], older);
+						const ticked = startOn(p, level, focus, 0, { older });
+						if (ticked > 0)
+							expect(
+								own.findIndex((r) => r.ex === ladder[ticked]?.ex),
+							).toBeLessThanOrEqual(top);
+						expect(
+							startOn(p, level, focus, from, { older }),
+						).toBeGreaterThanOrEqual(start);
+					}
+				}
+			}
+	});
+});
+
 describe("coarse pairs: 3, 5 and 10 kg", () => {
 	const at = (p: Pattern, ex: string, over: Partial<ProgressCtx> = {}) => {
 		const c = ctx(p, { tested: true, ...over });
@@ -341,17 +383,45 @@ describe("coarse pairs: 3, 5 and 10 kg", () => {
 		});
 	});
 
-	test("after a break: lighter and no more than a first weight", () => {
-		const c = at("squat", "Goblet_Squat", { dumbbellsKg: [5, 10, 16, 20] });
-		const old = logs(["Goblet_Squat", [12], "good", 20]).map((e) => ({
+	test("after a break: the step just below, the in-between ones too, on the lightest", () => {
+		const from = (ex: string, kg: number) =>
+			replay(
+				at("squat", "Goblet_Squat", { dumbbellsKg: [5, 10, 16, 20] }),
+				logs([ex, [12], "good", kg]).map((e) => ({
+					...e,
+					at: NOW - 20 * DAY,
+				})),
+			);
+		expect(from("Goblet_Squat", 10)).toMatchObject({
+			rung: { ex: "Squats_-_With_Bands" },
+			band: "light",
+			loadKg: null,
+			reason: "REENTRY",
+		});
+		// Easy before the break put her on the goblet squat: still nothing harder than she did.
+		const easy = logs(["Bodyweight_Squat", [15], "easy"]).map((e) => ({
 			...e,
 			at: NOW - 20 * DAY,
 		}));
-		expect(replay(c, old)).toMatchObject({ loadKg: 10, reason: "REENTRY" });
-		const ten = old.map((e) => ({ ...e, kg: 10 }));
-		const s = replay(c, ten);
-		expect(s).toMatchObject({ loadKg: 5, reason: "REENTRY" });
-		expect(s.rung.ex).toBe("Goblet_Squat");
+		const plain = at("squat", "Bodyweight_Squat");
+		expect(replay({ ...plain, now: NOW - 18 * DAY }, easy).rung.ex).toBe(
+			"Goblet_Squat",
+		);
+		expect(replay(plain, easy).rung).toEqual({ ex: "Bodyweight_Squat" });
+		expect(from("Dumbbell_Squat", 20)).toMatchObject({
+			rung: { ex: "Goblet_Squat" },
+			loadKg: 5,
+			reason: "REENTRY",
+		});
+	});
+
+	test("with pain somewhere every first weight is the lightest pair", () => {
+		for (const p of ["squat", "push", "hinge", "lunge", "pull"] as const)
+			for (const r of ladderFor(p, "db", filter()))
+				if (load(r.ex).kind === "kg")
+					expect(
+						replay(at(p, r.ex, { tested: true, lightest: true }), []).loadKg,
+					).toBe(3);
 	});
 
 	test("no tick: the movement first, then the dumbbells within a few easy sessions", () => {
@@ -395,6 +465,41 @@ describe("old logs on the changed ladders", () => {
 					}
 				}
 			}
+	});
+
+	test("the slow and paused squats are kept: the nearest step at or below where she was", () => {
+		const c = ctx("squat", { f: filter({ items: ["mat"] }), level: "none" });
+		const steps = c.ladder.flatMap((r, i) =>
+			r.ex === "Bodyweight_Squat" ? [i] : [],
+		);
+		expect(steps.length).toBeGreaterThan(1);
+		const fair = logs(["Bodyweight_Squat", [10], "good"]);
+		for (const startRank of steps) {
+			const s = replay({ ...c, startRank }, fair);
+			expect(s.rung).toEqual(c.ladder[startRank] as typeof s.rung);
+		}
+		// Easy all the way: through each of them and on, never back to the plain one.
+		let rank = 0;
+		const easy: Exposure[] = [];
+		for (let i = 0; i < 16; i++) {
+			const s = replay(
+				{ ...c, startRank: steps[0] as number, now: NOW + i * 2 * DAY },
+				easy,
+			);
+			expect(s.rank).toBeGreaterThanOrEqual(rank);
+			rank = s.rank;
+			const timed = s.rung.iso === true;
+			easy.push({
+				at: NOW + i * 2 * DAY,
+				exerciseId: s.rung.ex,
+				reps: timed ? [] : Array(s.sets).fill(s.repMax),
+				seconds: timed ? Array(s.sets).fill(60) : [],
+				kg: null,
+				band: null,
+				effort: "easy",
+			});
+		}
+		expect(rank).toBeGreaterThan(steps.at(-1) as number);
 	});
 
 	test("from a band squat the next step is the goblet squat", () => {
