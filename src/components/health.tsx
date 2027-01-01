@@ -404,13 +404,16 @@ function NextUp({
 			{item.run?.note && (
 				<p className="mt-2 text-muted-foreground text-sm">{item.run.note}</p>
 			)}
+			{plan && item.kind === "strength" && h.mode === "normal" && (
+				<p className="mt-2 text-sm">{t.health.today.keepSome}</p>
+			)}
 			{plan && (
 				<ul className="mt-2">
 					{plan.exercises.map((e) => {
 						const name = exercises.get(e.exerciseId)?.name ?? e.exerciseId;
 						const amount = e.timed
 							? format(t.health.logger.seconds, { n: e.target })
-							: `${e.sets} × ${e.target}`;
+							: `${e.sets} × ${e.target}${e.loadKg != null ? ` · ${fmt.kg(e.loadKg)} kg` : ""}`;
 						return (
 							<li key={e.slot} className="text-sm">
 								<HowToName

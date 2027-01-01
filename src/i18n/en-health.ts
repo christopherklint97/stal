@@ -128,6 +128,24 @@ export const health = {
 			heavy: "Heavy",
 			xheavy: "Extra heavy",
 		},
+		start: {
+			title: "What can you do today?",
+			intro:
+				"Tick what you can do with good form and still have 3–4 left. That starts you at the right level, with dumbbells if you have them. Not sure? Leave it blank and it starts easier.",
+			canDo: {
+				squat: "15 slow squats",
+				push: "10 push-ups on your knees",
+				hinge: "12 single-leg glute bridges per side",
+				lunge: "10 reverse lunges per leg",
+				core: "A plank on your knees for 30 seconds",
+				pull: "10 one-arm rows with 10 kg, per arm",
+			},
+			focusQ: "What should strength sessions spend most time on?",
+			focus: { whole: "Whole body", glutes: "Legs and glutes first" },
+			focusHint: "Back, chest and core are in every week either way.",
+			careful:
+				"In pregnancy, after a birth, with pain or on a light plan, everything still starts gently.",
+		},
 		schedule: {
 			title: "Your week",
 			daysQ: "Which days can you usually train?",
@@ -211,6 +229,8 @@ export const health = {
 		minutes: "{n} min",
 		exercises: "{n|# exercise|# exercises}",
 		circuit: "Circuit · {n|# round|# rounds}",
+		keepSome:
+			"Stop each set when you could do 2–3 more. You should have energy left afterwards.",
 		suggested: "Suggested {day}",
 		today: "Today",
 		why: "Why this",
@@ -398,19 +418,19 @@ export const health = {
 	} as Record<string, string>,
 	progress: {
 		CALIBRATE: "First time: find a level where a few more reps would be easy.",
-		CALIBRATE_DOWN: "An easier version to find your level.",
+		CALIBRATE_DOWN: "One step easier to find your level.",
 		CALIBRATE_UP: "A harder version to find your level.",
 		ADD_REP: "One more rep than last time.",
 		ADD_TIME: "Five seconds longer than last time.",
 		REPEAT: "Same as last time.",
-		ADD_LOAD: "A slightly heavier weight.",
+		ADD_LOAD: "A heavier weight.",
 		NEXT_BAND: "The next band up.",
 		NEXT_VARIATION: "A harder version: you've earned it.",
 		REP_CAP_20: "Up to 20 reps before moving on.",
 		SLOW_LOWERING: "Same reps, lowering slowly (3 seconds).",
 		ADD_SET: "One more set.",
 		TOP_OF_LADDER: "You're at the top of this one. Keep it up.",
-		RUNG_TOO_HARD: "An easier version after last time.",
+		RUNG_TOO_HARD: "One step easier after last time.",
 		CONSERVATIVE: "Kept easy: reps only, no harder versions for now.",
 		REENTRY: "Easing back in after a break.",
 		HOLD: "Holding steady this week.",
@@ -452,7 +472,7 @@ export const health = {
 		assessed: "I've been assessed by a doctor",
 		detailed: "Show training terms",
 		startHint:
-			"Your answers about how active you are decide where each exercise starts. After that the plan follows what you log, and during a workout each exercise's menu has a harder version.",
+			"Your answers about how active you are and what you can do decide where each exercise starts. After that the plan follows what you log, and during a workout each exercise's menu has a harder version.",
 	},
 	harder: {
 		button: "Harder version",

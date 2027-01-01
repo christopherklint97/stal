@@ -8,7 +8,7 @@ import {
 	isHealthSlot,
 	validateHealthDraft,
 } from "#/engine/health/drafts.ts";
-import { filterOf, ladderFor, type Pattern } from "#/engine/health/ladders.ts";
+import { ladderFor, nextStep, type Pattern } from "#/engine/health/ladders.ts";
 import {
 	conservativeMode,
 	type EquipLevel,
@@ -25,6 +25,7 @@ import {
 	conservativePatterns,
 	goalOf,
 	healthToday,
+	ladderFilter,
 	overrides,
 	patternStates,
 	saveGoal,
@@ -43,7 +44,7 @@ export function healthCtx(now = Date.now()): HealthCtx | null {
 	const h = healthToday(now);
 	if (!h) return null;
 	const p = h.profile;
-	const filter = filterOf(p);
+	const filter = ladderFilter({ p, mode: h.mode, now });
 	const ovr = overrides();
 	// The plan's rungs (what a swap is checked against) and the sessions' (swaps applied).
 	const states = new Map<string, ReturnType<typeof patternStates>>();
@@ -171,7 +172,8 @@ export function harderVersion(
 		rank != null && ladder[rank]?.ex === current
 			? rank
 			: ladder.findIndex((r) => r.ex === current);
-	const next = from >= 0 ? ladder[from + 1] : undefined;
+	const up = nextStep(ladder, from);
+	const next = from >= 0 ? ladder[up] : undefined;
 	if (rank != null && from >= 0 && !next)
 		return {
 			ok: false,
@@ -199,7 +201,7 @@ export function harderVersion(
 		toTempo: next.tempo ?? null,
 	};
 	if (!input.apply) return { ...out, planned: null };
-	if (from + 1 > rank) {
+	if (up > rank) {
 		// Above the plan's rung: the slot moves up from the start given (a workout in progress:
 		// its start, within the last day), else now.
 		const start =

@@ -144,15 +144,15 @@ describe("harder version on request", () => {
 		expect(now?.exerciseId).toBe("Bodyweight_Squat");
 		expect(now?.target).toBe(15);
 		expect(now?.reason).toBe("HARDER");
-		// Next step from there is the same squat, lowered slowly.
+		// Next step from there is the dumbbell version: slow and band squats don't stand between.
 		const next = await call<HarderDto>(u, "/api/week/harder", {
 			slot: "squat@db",
 		});
 		expect(next.data).toMatchObject({
 			ok: true,
 			from: "Bodyweight_Squat",
-			to: "Bodyweight_Squat",
-			toTempo: "3-1-1",
+			to: "Goblet_Squat",
+			toTempo: null,
 		});
 		// Logging the new exercise continues from the new rung.
 		logSession(u, Date.now() + 60_000, {
@@ -230,7 +230,7 @@ describe("harder version on request", () => {
 		expect(res.status).toBe(409);
 	});
 
-	test("fast start: an easy first chair squat at the top moves two rungs", () => {
+	test("fast start: an easy first time at the top moves two rungs, never past the movement itself", () => {
 		const u = createTestUser();
 		asUser(u, () => saveGoal({ goal: "health", health: answers() }, MON));
 		logSession(u, MON - 2 * DAY, {
@@ -239,9 +239,10 @@ describe("harder version on request", () => {
 			reps: [15, 15, 15],
 			effort: "easy",
 		});
+		// The second step would be a goblet squat; she hasn't done the squat itself yet.
 		const s = slotIn(u, "squat@db", MON);
 		expect(s?.exerciseId).toBe("Bodyweight_Squat");
-		expect(s?.tempo).toBe("3-1-1");
+		expect(s?.tempo).toBeNull();
 		expect(s?.reason).toBe("CALIBRATE_UP");
 		// At 65+ the legs keep the one-rung step (and start one easier already).
 		const older = createTestUser();

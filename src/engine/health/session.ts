@@ -17,6 +17,14 @@ export const ORDERS: Record<"A" | "B" | "C", Pattern[]> = {
 	C: ["squat", "pull", "lunge", "push", "core"],
 };
 
+/** "Legs and glutes first": three for the legs and hips, led by the glutes, then the rest. */
+const LEGS_FIRST: Record<"A" | "B" | "C", Pattern[]> = {
+	A: ["glute", "squat", "hinge"],
+	B: ["glute", "lunge", "hinge"],
+	C: ["glute", "squat", "hinge"],
+};
+const THEN: Pattern[] = ["pull", "push", "core"];
+
 export type PlannedExercise = {
 	exerciseId: string;
 	/** `pattern@level` for strength, "mobility" or "balance". */
@@ -87,6 +95,7 @@ export function planned(
  * `strength_session` + `fit_to_time`: full body every time; drops sets before exercises and
  * carry or core before the main patterns. `easy` (a low day or light mode) takes a set off and
  * sets the effort to easy; it never adds. Swaps she chose are already in `states`.
+ * `glutes`: the "Legs and glutes first" session instead of the whole-body one.
  */
 export function strengthSession(input: {
 	label: "A" | "B" | "C";
@@ -94,7 +103,9 @@ export function strengthSession(input: {
 	version: "full" | "short";
 	states: ReadonlyMap<Pattern, PatternState>;
 	easy: boolean;
+	glutes?: boolean;
 }): SessionPlan {
+	if (input.glutes) return legsFirstSession(input);
 	const order = ORDERS[input.label].filter((p) => input.states.has(p));
 	const st = (p: Pattern) => input.states.get(p) as PatternState;
 	const cut = (n: number) => (input.easy ? Math.max(1, n - 1) : n);
@@ -152,6 +163,97 @@ export function strengthSession(input: {
 		format,
 		minutes: input.version === "short" ? 10 : input.minutes,
 		rounds,
+		exercises: ex,
+	};
+}
+
+/**
+ * Every session: hip thrust or bridge, squat or lunge, deadlift, then one pull and one push, and
+ * core if there is time. Two sets each for the first two from the start makes about ten hard
+ * sets a week for the glutes over two sessions; more comes from progress. Short on time, sets go
+ * from the upper body and core first, but the pull and the push always stay.
+ */
+function legsFirstSession(input: {
+	label: "A" | "B" | "C";
+	minutes: number;
+	version: "full" | "short";
+	states: ReadonlyMap<Pattern, PatternState>;
+	easy: boolean;
+}): SessionPlan {
+	const has = (p: Pattern) => input.states.has(p);
+	const st = (p: Pattern) => input.states.get(p) as PatternState;
+	let legs = LEGS_FIRST[input.label].filter(has);
+	// No way to train on the floor leaves no hip thrust: the other leg exercise takes its place.
+	if (!has("glute")) legs = (["squat", "lunge", "hinge"] as const).filter(has);
+	const upper = THEN.filter(has);
+	// Legs and upper body take turns, so one rests while the other works.
+	const mixed = legs
+		.flatMap((p, i) => [p, upper[i]])
+		.filter((p): p is Pattern => p != null);
+	const cut = (n: number) => (input.easy ? Math.max(1, n - 1) : n);
+	const setsOf = (p: Pattern) =>
+		cut(
+			Math.max(
+				st(p).sets,
+				legs.indexOf(p) === 0 || legs.indexOf(p) === 1 ? 2 : 1,
+			),
+		);
+
+	if (input.version === "short") {
+		const four = [legs[0], "pull", legs[1], "push"].filter(
+			(p): p is Pattern => p != null && has(p as Pattern),
+		);
+		return {
+			format: "circuit",
+			minutes: 10,
+			rounds: 2,
+			exercises: four.map((p) => planned(st(p), 2, 15, input.easy)),
+		};
+	}
+	if (input.minutes <= 20) {
+		// Two rounds of six; a third round only once she has worked up to it, without the core.
+		const rounds = setsOf(legs[0] ?? "squat") >= 3 ? 3 : 2;
+		return {
+			format: "circuit",
+			minutes: input.minutes,
+			rounds,
+			exercises: mixed
+				.slice(0, rounds === 3 ? 5 : 6)
+				.map((p) => planned(st(p), rounds, 20, input.easy)),
+		};
+	}
+	const pairs = input.minutes <= 30;
+	let ex = (pairs ? mixed : [...legs, ...upper]).map((p, i) => ({
+		...planned(
+			st(p),
+			pairs ? Math.min(setsOf(p), 2) : setsOf(p),
+			pairs ? (i % 2 === 0 ? 15 : 60) : st(p).loadKg != null ? 90 : 60,
+			input.easy,
+		),
+		supersetGroup: pairs ? String.fromCharCode(97 + Math.floor(i / 2)) : null,
+	}));
+	const budget = input.minutes * 60;
+	const patternOf = (e: PlannedExercise) => e.slot.split("@")[0] as Pattern;
+	// Who gives up a set first: core, push and pull, then the deadlift, the squat, the glutes.
+	const giveWay = [...legs, ...upper].reverse();
+	while (total(ex) > budget) {
+		const from = (ps: Pattern[]) =>
+			ex
+				.filter((e) => ps.includes(patternOf(e)) && e.sets > 1)
+				.sort(
+					(a, b) =>
+						b.sets - a.sets ||
+						giveWay.indexOf(patternOf(a)) - giveWay.indexOf(patternOf(b)),
+				)[0];
+		const less = from(upper) ?? from(legs);
+		if (!less) break;
+		less.sets -= 1;
+	}
+	if (total(ex) > budget) ex = ex.filter((e) => patternOf(e) !== "core");
+	return {
+		format: pairs ? "pairs" : "full",
+		minutes: input.minutes,
+		rounds: 1,
 		exercises: ex,
 	};
 }
