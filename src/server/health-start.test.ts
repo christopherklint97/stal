@@ -285,6 +285,34 @@ describe("the start test", () => {
 		expect(after.a.slice(1)).toEqual(before.a.slice(1));
 	});
 
+	test("a slow squat she started on is still slow after her first workout", () => {
+		const u = user({
+			equipment: {
+				...answers().equipment,
+				items: [],
+				bands: [],
+				dumbbellsKg: [],
+			},
+			canDo: ["squat"],
+		});
+		const squat = (now?: number) =>
+			asUser(u, () => healthToday(now ?? MON))?.sessions[
+				"S-A"
+			]?.full.exercises.find((e) => e.slot.startsWith("squat@"));
+		expect(squat()).toMatchObject({
+			exerciseId: "Bodyweight_Squat",
+			tempo: "3-1-1",
+		});
+		log(u, MON, [
+			{ slot: "squat@none", ex: "Bodyweight_Squat", reps: 13, sets: 2 },
+		]);
+		expect(squat(MON + DAY)).toMatchObject({
+			exerciseId: "Bodyweight_Squat",
+			tempo: "3-1-1",
+			sets: 2,
+		});
+	});
+
 	test("65+ starts one easier on the legs and hips", () => {
 		const ex = exercises(user({ canDo: [...CAN_DO], ageBand: "65+" }));
 		expect(ex).toMatchObject({

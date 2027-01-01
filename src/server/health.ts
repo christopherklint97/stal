@@ -1102,7 +1102,8 @@ export function patternStates(
 		// A tick made after she began lower down moves nothing: there the logs decide.
 		const first = own[0];
 		const began =
-			!first || ladder.findIndex((r) => r.ex === first.exerciseId) >= placed;
+			!first ||
+			ladder.findLastIndex((r) => r.ex === first.exerciseId) >= placed;
 		const sets = c.p.activity.strengthDays === 0 ? 1 : HEALTH.setsStart[tier];
 		// What she has shown she can do starts at two sets, like somebody who trains.
 		const two =
