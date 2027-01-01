@@ -36,19 +36,26 @@ import {
 } from "#/engine/health/checkin.ts";
 import {
 	filterOf,
+	isGluteExercise,
+	isLower,
+	type LadderFilter,
 	ladderFor,
 	PATTERN_REGIONS,
 	PATTERNS,
 	type Pattern,
+	passedTest,
+	startOn,
 } from "#/engine/health/ladders.ts";
 import {
 	AGE_BANDS,
 	activityTier,
 	balanceTarget,
+	CAN_DO,
 	conservativeMode,
 	EFFORTS,
 	EQUIPMENT,
 	type EquipLevel,
+	FOCUSES,
 	HEALTH,
 	type HealthMode,
 	type HealthProfile,
@@ -148,6 +155,8 @@ export const healthProfileInput = z.object({
 		],
 	),
 	gymDays: z.array(weekdayZ).max(7),
+	canDo: z.array(z.enum(CAN_DO)).max(CAN_DO.length).optional(),
+	focus: z.enum(FOCUSES).optional(),
 	tenMinute: z.boolean(),
 	prefs: z.object({
 		likes: z.array(z.enum(MODALITIES)).max(MODALITIES.length),
@@ -232,6 +241,9 @@ export function saveGoal(input: z.infer<typeof goalInput>, now = Date.now()) {
 			...p,
 			days: [...new Set(p.days)].sort() as Weekday[],
 			gymDays: [...new Set(p.gymDays)].sort() as Weekday[],
+			// A form from before these questions doesn't send them: what she answered stays.
+			canDo: p.canDo ?? before?.canDo,
+			focus: p.focus ?? before?.focus,
 			prefs: {
 				...p.prefs,
 				dislikes: p.prefs.dislikes,
@@ -572,6 +584,7 @@ function planInputFor(
 	today: number,
 	flags: string[],
 	run: ReturnType<typeof runPathOf>,
+	now: number,
 ): PlanInput {
 	const last = historyOf(isoOf(weekOf(today) - 7), p.tz);
 	const before = historyOf(isoOf(weekOf(today) - 14), p.tz);
@@ -592,6 +605,7 @@ function planInputFor(
 						path: run.path,
 						runMinutes: run.week?.week === weekOf(today) ? run.week.minutes : 0,
 					},
+		glutes: legsFirst({ p, mode, now }),
 	};
 }
 
@@ -608,11 +622,12 @@ function weekPlan(
 	today: number,
 	flags: string[],
 	run: ReturnType<typeof runPathOf>,
+	now: number,
 ) {
 	const weekStart = isoOf(weekOf(today));
 	const row = storedWeek(weekStart);
 	if (row) return row;
-	const plan = planWeek(planInputFor(p, mode, today, flags, run));
+	const plan = planWeek(planInputFor(p, mode, today, flags, run, now));
 	return (
 		db
 			.insert(planWeeks)
@@ -631,6 +646,27 @@ function weekPlan(
 }
 
 /**
+ * The third strength session belongs to "Legs and glutes first": when that rests in the middle
+ * of a week, the last session she hasn't done leaves the week.
+ */
+function withoutThird(
+	row: typeof planWeeks.$inferSelect,
+	done: ReadonlySet<string>,
+	now: number,
+): typeof planWeeks.$inferSelect {
+	const strength = row.queue.filter((q) => q.kind === "strength" && !q.extra);
+	const third = strength.findLast((q) => !done.has(q.id));
+	if (strength.length <= HEALTH.strengthN || !third) return row;
+	const next = {
+		targets: { ...row.targets, strengthN: strength.length - 1 },
+		queue: row.queue.filter((q) => q.id !== third.id),
+		updatedAt: now,
+	};
+	db.update(planWeeks).set(next).where(owned(planWeeks, row.id)).run();
+	return { ...row, ...next };
+}
+
+/**
  * Runs came into this week or left it (Show running on or off): refit the walks to the runs
  * now in it and keep the rest of her week (moves, skips, changes and done sessions) as it is.
  * No stored week yet: the next read plans it from scratch.
@@ -644,7 +680,7 @@ export function refitHealthWeek(now = Date.now()): void {
 	const mode = healthMode(p, now);
 	const flags = wellness(checkinsSince(isoOf(today - 27)), isoOf(today)).flags;
 	const run = runPathOf(p, now);
-	const fresh = planWeek(planInputFor(p, mode, today, flags, run));
+	const fresh = planWeek(planInputFor(p, mode, today, flags, run, now));
 	const done = weekDone(row.weekStart, p.tz).done;
 	db.update(planWeeks)
 		.set({
@@ -971,6 +1007,53 @@ export function conservativePatterns(
 	);
 }
 
+type LimitsCtx = Pick<StatesCtx, "p" | "mode" | "now">;
+
+/**
+ * "Legs and glutes first" is on: her choice, in a normal plan, with no pain flag (or joint she
+ * named in the screen) anywhere the extra leg work would load.
+ */
+export function legsFirst(
+	c: LimitsCtx,
+	flags = activePainFlags(c.now),
+): boolean {
+	if (c.p.focus !== "glutes" || c.mode !== "normal") return false;
+	const held = new Set<string>([
+		...flags.map((f) => f.region as string),
+		...c.p.screen.regions,
+	]);
+	return !PATTERNS.some(
+		(p) => isLower(p) && PATTERN_REGIONS[p].some((r) => held.has(r)),
+	);
+}
+
+/** The ladder filter for her plan as it is now. */
+export const ladderFilter = (
+	c: LimitsCtx,
+	flags = activePainFlags(c.now),
+): LadderFilter => ({ ...filterOf(c.p), glutes: legsFirst(c, flags) });
+
+/**
+ * What counts in a slot. Bridges and hip thrusts move between the hinge and the glute slot with
+ * her focus: the glute slot goes on from what she did on them as a hinge, and the hinge slot
+ * leaves them out while the glute slot has them.
+ */
+function loggedIn(
+	pattern: Pattern,
+	level: EquipLevel,
+	logged: ReadonlyMap<string, Exposure[]>,
+	glutes: boolean,
+): Exposure[] {
+	const own = logged.get(`${pattern}@${level}`) ?? [];
+	if (pattern === "hinge" && glutes)
+		return own.filter((e) => !isGluteExercise(e.exerciseId));
+	if (pattern !== "glute") return own;
+	const asHinge = (logged.get(`hinge@${level}`) ?? []).filter((e) =>
+		isGluteExercise(e.exerciseId),
+	);
+	return [...asHinge, ...own].sort((a, b) => a.at - b.at);
+}
+
 /**
  * Every pattern's current rung at an equipment level; red-flagged regions are left out. With
  * `swaps`, a swap she chose replaces the rung while it is still on her filtered ladder at or
@@ -988,7 +1071,9 @@ export function patternStates(
 		flags.filter((f) => f.level === "red").map((f) => f.region as string),
 	);
 	const kept = conservativePatterns(c, flags);
-	const filter = filterOf(c.p);
+	const filter = ladderFilter(c, flags);
+	const kg = filter.kg ?? [];
+	const sore = flags.length > 0 || c.p.screen.regions.length > 0;
 	const tier = activityTier(c.p);
 	const older = c.p.ageBand === "65+";
 	const easiest = c.mode === "light" || c.mode === "postpartum";
@@ -1003,28 +1088,46 @@ export function patternStates(
 		const ladder = ladders.get(pattern) ?? [];
 		if (ladder.length === 0) continue;
 		const slot = `${pattern}@${level}`;
-		const lower =
-			pattern === "squat" || pattern === "lunge" || pattern === "hinge";
+		const lower = isLower(pattern);
+		const conservative = kept.has(pattern);
+		// The start test places her higher, never lower. Ticks don't count where the plan is kept
+		// easy, nor with pain anywhere: the other exercises can load a sore back too.
+		const tested = !conservative && !sore && passedTest(pattern, c.p.canDo);
+		const from = easiest ? 0 : startRank(tier, pattern, older);
+		const untested = startOn(pattern, level, filter, from, null);
+		const placed = tested
+			? startOn(pattern, level, filter, from, { older })
+			: untested;
+		const own = loggedIn(pattern, level, logged, filter.glutes === true);
+		// A tick made after she began lower down moves nothing: there the logs decide.
+		const first = own[0];
+		const began =
+			!first ||
+			ladder.findLastIndex((r) => r.ex === first.exerciseId) >= placed;
+		const sets = c.p.activity.strengthDays === 0 ? 1 : HEALTH.setsStart[tier];
+		// What she has shown she can do starts at two sets, like somebody who trains.
+		const two =
+			tested &&
+			(began || first.reps.length + first.seconds.length >= HEALTH.setsTested);
 		const ctx: ProgressCtx = {
 			pattern,
 			level,
 			ladder,
-			startRank: easiest ? 0 : startRank(tier, pattern, older),
-			startSets: c.p.activity.strengthDays === 0 ? 1 : HEALTH.setsStart[tier],
-			conservative: kept.has(pattern),
+			startRank: began ? placed : untested,
+			startSets: two ? Math.max(sets, HEALTH.setsTested) : sets,
+			conservative,
 			hold: c.hold,
 			// Placed at the bottom by her answers: an easy first time moves two rungs. Not at
 			// 65+ on the legs and hips, which already start one easier for a reason.
 			fastStart: !easiest && tier === "inactive" && !(older && lower),
+			tested: tested && !(older && lower),
+			lightest: sore,
 			bands: c.p.equipment.bands,
-			dumbbellsKg: [
-				...c.p.equipment.dumbbellsKg,
-				...c.p.equipment.kettlebellsKg,
-			],
+			dumbbellsKg: kg,
 			loadOf,
 			now: c.now,
 		};
-		let s = replay(ctx, logged.get(slot) ?? [], bumps[slot] ?? []);
+		let s = replay(ctx, own, bumps[slot] ?? []);
 		const swap = swaps?.[slot];
 		const at = swap ? ladder.findIndex((r) => r.ex === swap) : -1;
 		if (at >= 0 && at <= s.rank) s = swapTo(ctx, s, at);
@@ -1046,9 +1149,11 @@ export function healthToday(now = Date.now()): HealthDto | null {
 	const checkins = checkinsSince(isoOf(todayN - 27));
 	const well = wellness(checkins, today);
 	const run = runPathOf(p, now);
-	const row = weekPlan(p, mode, todayN, well.flags, run);
-	if (!row) throw new HttpError(500, "week plan");
-	const done = weekDone(row.weekStart, p.tz);
+	const stored = weekPlan(p, mode, todayN, well.flags, run, now);
+	if (!stored) throw new HttpError(500, "week plan");
+	const done = weekDone(stored.weekStart, p.tz);
+	const glutes = legsFirst({ p, mode, now });
+	const row = glutes ? stored : withoutThird(stored, done.done, now);
 	const strengthToday = done.strengthDays.has(today);
 	const shuffled = reshuffle(row.queue, done.done, wd, p, strengthToday);
 	const runs = runItems(run, row.weekStart, wd, done.done);
@@ -1067,6 +1172,7 @@ export function healthToday(now = Date.now()): HealthDto | null {
 		(last != null && last.completion < 0.7);
 	const logged = exposures();
 	const easy = conservativeMode(mode);
+	const glutesRest = !glutes && mode === "normal" && p.focus === "glutes";
 	const sessionsOut: HealthDto["sessions"] = {};
 	const ovr = overrides();
 	let mobilityN = 0;
@@ -1083,6 +1189,8 @@ export function healthToday(now = Date.now()): HealthDto | null {
 					version,
 					states,
 					easy: e,
+					glutes,
+					glutesRest,
 				});
 			sessionsOut[q.id] = {
 				full: build(

@@ -74,8 +74,17 @@ async function waitToday(m: Messages) {
 
 /** A Health & energy logger session from Today; returns once the first set is on screen. */
 async function openLogger(m: Messages, tenMinute: boolean) {
-	const name = tenMinute ? m.health.today.tenMinute : m.health.today.start;
-	await page.getByRole("button", { name, exact: true }).first().click();
+	// "Short version · {n} min"; not there when the whole session is as quick.
+	const short = page.getByRole("button", {
+		name: new RegExp(`^${m.health.today.shortVersion.split("{n}")[0]}`),
+	});
+	const start = page.getByRole("button", {
+		name: m.health.today.start,
+		exact: true,
+	});
+	await start.first().waitFor();
+	const button = tenMinute && (await short.count()) > 0 ? short : start;
+	await button.first().click();
 	await page.waitForURL(`${BASE}/workout`);
 	await page
 		.getByRole("button", { name: fill(m.workout.completeSet, { n: 1 }) })
@@ -198,6 +207,8 @@ await page.getByLabel(o.equipment.dumbbellsQ).fill("4, 6, 8");
 await page.getByRole("radio", { name: o.equipment.gym.occasionally }).click();
 await shot(page, "04-equipment", true);
 await page.getByRole("button", { name: o.next }).click();
+// What she can do today: nothing ticked (scripts/shots-health-start.ts covers it).
+await page.getByRole("button", { name: o.next }).click();
 await page
 	.getByRole("button", { name: m.health.weekday[5], exact: true })
 	.click();
@@ -245,12 +256,12 @@ await page.getByText(s.screen.urgentTitle).scrollIntoViewIfNeeded();
 await shot(page, "03-screen-urgent");
 for (const [step, name] of [
 	[5, "04-equipment"],
-	[6, "05-schedule"],
-	[9, "06-privacy"],
+	[7, "05-schedule"],
+	[10, "06-privacy"],
 ] as const) {
 	await page.goto(`/onboarding?step=${step}`);
-	await page.getByText(fill(s.step, { n: step, total: 9 })).waitFor();
-	await shot(page, name, step !== 9);
+	await page.getByText(fill(s.step, { n: step, total: 10 })).waitFor();
+	await shot(page, name, step !== 10);
 }
 await waitToday(m);
 await shot(page, "07-today-checkin");

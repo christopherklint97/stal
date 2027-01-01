@@ -52,6 +52,9 @@ export const sessionRow = z.object({
 	planItem: text(40).nullable().optional(),
 	updatedAt: ms,
 	deletedAt: ms.nullable(),
+	// With `deletedAt`: the app let go of an old workout nobody had begun. The server refuses it
+	// when somebody had, and undoes it when that arrives later.
+	autoDiscarded: z.boolean().nullable().optional(),
 });
 
 export const entryRow = z.object({
@@ -115,6 +118,36 @@ export const setRow = z
 export type SessionRow = z.infer<typeof sessionRow>;
 export type EntryRow = z.infer<typeof entryRow>;
 export type SetRow = z.infer<typeof setRow>;
+
+/** Something was logged or typed in this set, ticked as done or not. */
+export const begunSet = (
+	x: Pick<
+		SetRow,
+		"completedAt" | "reps" | "weightKg" | "seconds" | "rpe" | "rir" | "notes"
+	>,
+) =>
+	x.completedAt != null ||
+	x.reps != null ||
+	x.weightKg != null ||
+	x.seconds != null ||
+	x.rpe != null ||
+	x.rir != null ||
+	x.notes.trim() !== "";
+
+/** The exercise was rated or has a note. */
+export const begunEntry = (e: Pick<EntryRow, "notes" | "effort">) =>
+	e.notes.trim() !== "" || e.effort != null;
+
+/** A workout somebody did something in: finished it, logged or typed in a set, or wrote a note. */
+export const begunWorkout = (s: {
+	session: Pick<SessionRow, "endedAt" | "notes">;
+	entries: readonly Pick<EntryRow, "notes" | "effort">[];
+	sets: readonly Parameters<typeof begunSet>[0][];
+}) =>
+	s.session.endedAt != null ||
+	s.session.notes.trim() !== "" ||
+	s.entries.some(begunEntry) ||
+	s.sets.some(begunSet);
 
 export const syncOp = z.discriminatedUnion("kind", [
 	z.object({ opId: id, kind: z.literal("session"), row: sessionRow }),

@@ -128,6 +128,8 @@ export type PlanInput = {
 	 * run plan's minutes this week; walks fill the rest of the aerobic target.
 	 */
 	run?: { path: "setup" | "active" | "held"; runMinutes: number } | null;
+	/** "Legs and glutes first" applies (her choice, and nothing holds it back). */
+	glutes?: boolean;
 };
 
 const round5 = (n: number) => Math.round(n / 5) * 5;
@@ -200,6 +202,17 @@ export function planWeek(i: PlanInput): WeekPlan {
 
 	let base = aerobicBase(i, reasons);
 	let strengthN = days.length >= 2 ? HEALTH.strengthN : 1;
+	// With legs and glutes first, a third session: when she trains four days or more and has done
+	// most of both of the last two weeks, so never in her first two.
+	if (
+		i.glutes &&
+		days.length >= 4 &&
+		!i.energyLow &&
+		(i.last?.completion ?? 0) >= 0.7 &&
+		(i.before?.completion ?? 0) >= 0.7 &&
+		(i.daysOff ?? 0) < HEALTH.welcomeBackDays
+	)
+		strengthN = HEALTH.strengthNMax;
 	if (i.maintenance) strengthN = Math.min(strengthN, 2);
 	const mobilityN = i.maintenance ? 0 : HEALTH.mobilityN;
 	const balanceN = balanceTarget(p);

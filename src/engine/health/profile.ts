@@ -104,6 +104,28 @@ export const JOINT_REGIONS = [
 ] as const;
 export type JointRegion = (typeof JOINT_REGIONS)[number];
 
+/**
+ * "What can you do today?": the movements she can do with good form and a few reps to spare, by
+ * the pattern they place (ladders.ts `testedRank`). A tick only ever starts a pattern higher up.
+ */
+export const CAN_DO = [
+	"squat",
+	"push",
+	"hinge",
+	"lunge",
+	"core",
+	"pull",
+] as const;
+export type CanDo = (typeof CAN_DO)[number];
+
+/** What her strength sessions lead with: the whole body, or legs and glutes first. */
+export const FOCUSES = ["whole", "glutes"] as const;
+export type Focus = (typeof FOCUSES)[number];
+
+/** The row in the start test is done with 10 kg: only asked when she has about that weight. */
+export const canTestRow = (kg: readonly number[]) =>
+	kg.some((k) => k >= 8 && k <= 12);
+
 export type PregnancyStatus =
 	"none" | "pregnant" | "postpartum" | "undisclosed";
 
@@ -129,6 +151,10 @@ export type HealthProfile = {
 	days: Weekday[];
 	minutes: MinuteBucket;
 	gymDays: Weekday[];
+	/** Ticks in the start test; missing on profiles from before it (as none ticked). */
+	canDo?: CanDo[];
+	/** Missing: the whole body. */
+	focus?: Focus;
 	/** "On busy days, would a 10-minute version help?" */
 	tenMinute: boolean;
 	prefs: {
@@ -190,6 +216,8 @@ export const HEALTH = {
 	holdStep: 5,
 	carryS: [30, 60] as const,
 	setsStart: { inactive: 1, some: 2, active: 2 } as const,
+	/** Starting sets for a movement ticked in the start test. */
+	setsTested: 2,
 	setsMax: 3,
 	restS: [45, 90] as const,
 	mobilityN: 2,

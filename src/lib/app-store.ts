@@ -14,7 +14,14 @@ import { uuidv7 } from "./ids.ts";
 import { Outbox } from "./outbox.ts";
 import { LAST_USER_KEY, purgeUserCaches, syncCacheOwner } from "./pwa-cache.ts";
 import type { SyncOp, SyncResponse } from "./sync-ops.ts";
-import { type Ctx, ctxFor, foldSession, type Step } from "./workout.ts";
+import {
+	type Ctx,
+	ctxFor,
+	discardSession,
+	foldSession,
+	letGo,
+	type Step,
+} from "./workout.ts";
 
 export type RestTimer = {
 	id: string;
@@ -320,6 +327,43 @@ export async function refresh(): Promise<void> {
 	} catch {
 		// offline or server down: the cached copy stays
 	}
+}
+
+/**
+ * The workout the server has open, asked now and with this device's writes in; undefined when
+ * that can't be known. Offline, the service worker answers with the copy it kept: that one is
+ * no newer than ours.
+ */
+async function serverWorkout(): Promise<ActiveSession | null | undefined> {
+	try {
+		if (state.sync.pending > 0) await flush();
+		await refreshCounts();
+		if (state.sync.pending > 0) return undefined;
+		const boot = await api<Bootstrap>("/api/bootstrap");
+		if (boot.serverTime <= (state.boot?.serverTime ?? 0)) return undefined;
+		await kvSet(K.boot, boot);
+		set({ boot });
+		return boot.activeSession;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Before today's workout starts: let go of one from an earlier day that nobody began. */
+export async function letGoOfOld(): Promise<void> {
+	if (letGo(state.active, undefined, Date.now()) === "keep") return;
+	// A slow network counts as none: she is waiting to start.
+	const server = await Promise.race([
+		serverWorkout(),
+		new Promise<undefined>((ok) => setTimeout(() => ok(undefined), 5000)),
+	]);
+	const now = Date.now();
+	const what = letGo(state.active, server, now);
+	if (what === "keep" || !state.active) return;
+	if (what === "discard")
+		return commit(discardSession(state.active, now, true));
+	set({ active: what.open });
+	await kvSet(K.active, what.open);
 }
 
 export async function updateBoot(fn: (b: Bootstrap) => Bootstrap) {

@@ -128,6 +128,24 @@ export const health: Messages["health"] = {
 			heavy: "Tungt",
 			xheavy: "Extra tungt",
 		},
+		start: {
+			title: "Vad klarar du i dag?",
+			intro:
+				"Bocka i det du kan göra med bra teknik och ändå ha 3–4 kvar. Då börjar du på rätt nivå, med hantlar om du har några. Osäker? Lämna tomt, så börjar det lättare.",
+			canDo: {
+				squat: "15 långsamma knäböj",
+				push: "10 armhävningar på knä",
+				hinge: "12 bäckenlyft på ett ben, per sida",
+				lunge: "10 bakåtutfall per ben",
+				core: "Plankan på knä i 30 sekunder",
+				pull: "10 enarmsrodd med 10 kg, per arm",
+			},
+			focusQ: "Vad ska styrkepassen lägga mest tid på?",
+			focus: { whole: "Hela kroppen", glutes: "Ben och rumpa först" },
+			focusHint: "Rygg, bröst och mage är med varje vecka oavsett.",
+			careful:
+				"Vid graviditet, tiden efter en förlossning, smärta eller en lätt plan börjar allt försiktigt ändå.",
+		},
 		schedule: {
 			title: "Din vecka",
 			daysQ: "Vilka dagar kan du oftast träna?",
@@ -201,7 +219,7 @@ export const health: Messages["health"] = {
 	today: {
 		nextUp: "Nästa pass",
 		start: "Starta",
-		tenMinute: "10-minutersversion",
+		shortVersion: "Kort version · {n} min",
 		logIt: "Logga",
 		skip: "Hoppa över den här veckan",
 		unskip: "Lägg tillbaka",
@@ -211,6 +229,8 @@ export const health: Messages["health"] = {
 		minutes: "{n} min",
 		exercises: "{n|# övning|# övningar}",
 		circuit: "Cirkel · {n|# varv|# varv}",
+		keepSome:
+			"Sluta varje set när du orkar 2–3 till. Du ska ha krafter kvar efter passet.",
 		suggested: "Förslag: {day}",
 		today: "I dag",
 		why: "Varför",
@@ -400,19 +420,19 @@ export const health: Messages["health"] = {
 	},
 	progress: {
 		CALIBRATE: "Första gången: hitta en nivå där några reps till vore lätta.",
-		CALIBRATE_DOWN: "En lättare variant för att hitta din nivå.",
+		CALIBRATE_DOWN: "Ett steg lättare för att hitta din nivå.",
 		CALIBRATE_UP: "En svårare variant för att hitta din nivå.",
 		ADD_REP: "En repetition mer än förra gången.",
 		ADD_TIME: "Fem sekunder längre än förra gången.",
 		REPEAT: "Samma som förra gången.",
-		ADD_LOAD: "En lite tyngre vikt.",
+		ADD_LOAD: "En tyngre vikt.",
 		NEXT_BAND: "Nästa gummiband.",
 		NEXT_VARIATION: "En svårare variant: du har förtjänat den.",
 		REP_CAP_20: "Upp till 20 repetitioner innan nästa steg.",
 		SLOW_LOWERING: "Samma antal, men sänk långsamt (3 sekunder).",
 		ADD_SET: "Ett set till.",
 		TOP_OF_LADDER: "Du är högst upp på den här. Fortsätt så.",
-		RUNG_TOO_HARD: "En lättare variant efter förra gången.",
+		RUNG_TOO_HARD: "Ett steg lättare efter förra gången.",
 		CONSERVATIVE: "Hålls lätt: bara repetitioner, inga svårare varianter än.",
 		REENTRY: "Mjukstart efter ett uppehåll.",
 		HOLD: "Ligger kvar den här veckan.",
@@ -454,7 +474,7 @@ export const health: Messages["health"] = {
 		assessed: "Jag har undersökts av en läkare",
 		detailed: "Visa träningstermer",
 		startHint:
-			"Dina svar om hur aktiv du är avgör var varje övning börjar. Sedan följer planen det du loggar, och under ett pass finns en svårare variant i varje övnings meny.",
+			"Dina svar om hur aktiv du är och vad du klarar avgör var varje övning börjar. Sedan följer planen det du loggar, och under ett pass finns en svårare variant i varje övnings meny.",
 	},
 	harder: {
 		button: "Svårare variant",

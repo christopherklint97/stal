@@ -13,8 +13,11 @@ import {
 } from "#/components/ui.tsx";
 import {
 	AGE_BANDS,
+	CAN_DO,
+	canTestRow,
 	defaultHealthProfile,
 	EQUIPMENT,
+	FOCUSES,
 	type Goal,
 	type HealthProfile,
 	isPregnant,
@@ -49,6 +52,7 @@ const STEPS = [
 	"pregnancy",
 	"about",
 	"equipment",
+	"start",
 	"schedule",
 	"prefs",
 	"habits",
@@ -129,6 +133,15 @@ function OnboardingForm() {
 	type ProfileInput = Omit<HealthProfile, "onboardedAt" | "screen"> & {
 		screen: Omit<HealthProfile["screen"], "at">;
 	};
+	const dumbbellsKg = p.equipment.items.includes("dumbbells")
+		? kgList(dumbbells)
+		: [];
+	const kettlebellsKg = p.equipment.items.includes("kettlebell")
+		? kgList(kettlebells).filter((k) => k >= 1)
+		: [];
+	const tests = CAN_DO.filter(
+		(c) => c !== "pull" || canTestRow([...dumbbellsKg, ...kettlebellsKg]),
+	);
 	function profile(): ProfileInput {
 		const { onboardedAt: _o, ...rest } = p;
 		const { at: _a, ...screen } = p.screen;
@@ -138,11 +151,11 @@ function OnboardingForm() {
 			equipment: {
 				...p.equipment,
 				bands: items.includes("bands") ? p.equipment.bands : [],
-				dumbbellsKg: items.includes("dumbbells") ? kgList(dumbbells) : [],
-				kettlebellsKg: items.includes("kettlebell")
-					? kgList(kettlebells).filter((k) => k >= 1)
-					: [],
+				dumbbellsKg,
+				kettlebellsKg,
 			},
+			canDo: tests.filter((c) => p.canDo?.includes(c)),
+			focus: p.focus ?? "whole",
 			gymDays:
 				p.equipment.gym === "never"
 					? []
@@ -560,6 +573,41 @@ function OnboardingForm() {
 							)}
 						/>
 					</Question>
+				</Section>
+			);
+			break;
+		case "start":
+			body = (
+				<Section title={o.start.title} intro={o.start.intro}>
+					<fieldset className="space-y-2">
+						<legend className="sr-only">{o.start.title}</legend>
+						{tests.map((c) => (
+							<label
+								key={c}
+								className="flex min-h-12 items-center gap-3 rounded-xl border bg-card px-3 py-2"
+							>
+								<input
+									type="checkbox"
+									className="size-5 shrink-0 accent-primary"
+									checked={p.canDo?.includes(c) ?? false}
+									onChange={() => patch({ canDo: toggle(p.canDo ?? [], c) })}
+								/>
+								{o.start.canDo[c]}
+							</label>
+						))}
+					</fieldset>
+					<Question label={o.start.focusQ} hint={o.start.focusHint}>
+						<Segmented
+							label={o.start.focusQ}
+							value={p.focus ?? "whole"}
+							onChange={(focus) => patch({ focus })}
+							options={FOCUSES.map((v) => ({
+								value: v,
+								label: o.start.focus[v],
+							}))}
+						/>
+					</Question>
+					<p className="text-muted-foreground text-xs">{o.start.careful}</p>
 				</Section>
 			);
 			break;

@@ -7,8 +7,7 @@
 // with `harderOk`: one rung up, never on a slot kept conservative. Pure: the server builds the context, this module answers, with
 // the same Validation shape as the other drafts.
 import { tr } from "../text.ts";
-import type { Rung } from "./ladders.ts";
-import { PATTERNS } from "./ladders.ts";
+import { nextStep, PATTERNS, type Rung } from "./ladders.ts";
 import {
 	conservativeMode,
 	EQUIPMENT,
@@ -248,10 +247,11 @@ export function validateHealthDraft(
 			return done();
 		}
 		const ladder = ctx.ladder(payload.slot);
+		const up = nextStep(ladder, rank);
 		// Her harder version may be the next rung's slow or paused take on the same exercise.
 		const to =
-			ctx.harderOk && ladder[rank + 1]?.ex === payload.toExerciseId
-				? rank + 1
+			ctx.harderOk && ladder[up]?.ex === payload.toExerciseId
+				? up
 				: ladder.findIndex((r) => r.ex === payload.toExerciseId);
 		if (to < 0) {
 			violations.push({
@@ -264,14 +264,14 @@ export function validateHealthDraft(
 			return done();
 		}
 		const oneUp =
-			to === rank + 1 &&
+			to === up &&
 			ctx.harderOk === true &&
 			ctx.conservative?.(payload.slot) === false;
 		if (to > rank && !oneUp) {
 			violations.push({
 				code: "harder_rung",
 				message:
-					ctx.harderOk && to > rank + 1
+					ctx.harderOk && to > up
 						? tr({
 								en: "A harder version goes one step at a time.",
 								sv: "En svårare variant tas ett steg i taget.",

@@ -57,7 +57,13 @@ import type {
 import { extraOf } from "./extra.ts";
 import { uuidv7 } from "./ids.ts";
 import { exposureOf, foldExposure } from "./lift-state.ts";
-import type { EntryRow, SessionRow, SetRow, SetType } from "./sync-ops.ts";
+import {
+	begunWorkout,
+	type EntryRow,
+	type SessionRow,
+	type SetRow,
+	type SetType,
+} from "./sync-ops.ts";
 
 export type Change =
 	| { kind: "session"; row: SessionRow }
@@ -1608,8 +1614,54 @@ export function finishSession(s: ActiveSession, now: number): Step {
 	};
 }
 
-export function discardSession(s: ActiveSession, now: number): Step {
-	const session = { ...touchSession(s, now), deletedAt: now };
+/**
+ * A workout from an earlier day with nothing done, typed or noted in it. It holds no record, only
+ * an old plan, so it shouldn't stand in the way of today's. `server`: the server's copy of the
+ * same workout, which another device may have logged in.
+ */
+export function neverBegun(
+	s: ActiveSession | null,
+	server: ActiveSession | null | undefined,
+	now: number,
+): boolean {
+	if (!s) return false;
+	const day = (ms: number) => new Date(ms).toDateString();
+	return (
+		s.session.startedAt < now &&
+		day(s.session.startedAt) !== day(now) &&
+		!begunWorkout(s) &&
+		!(server?.session.id === s.session.id && begunWorkout(server))
+	);
+}
+
+/**
+ * What to do with this device's old workout when she starts today's. `server`: the workout the
+ * server has open, asked just now; undefined when it couldn't be asked. Only when the server has
+ * the same one open, and nobody began it there either, is it deleted; otherwise this device just
+ * forgets it. `open`: a workout begun on another device, which goes on instead of a new one.
+ */
+export function letGo(
+	s: ActiveSession | null,
+	server: ActiveSession | null | undefined,
+	now: number,
+): "keep" | "discard" | { open: ActiveSession | null } {
+	if (!neverBegun(s, null, now)) return "keep";
+	if (!server) return { open: null };
+	if (!neverBegun(server, null, now)) return { open: server };
+	return server.session.id === s?.session.id ? "discard" : { open: null };
+}
+
+/** `auto`: the app lets go of a workout nobody began, she didn't ask for it. */
+export function discardSession(
+	s: ActiveSession,
+	now: number,
+	auto = false,
+): Step {
+	const session: SessionRow = {
+		...touchSession(s, now),
+		deletedAt: now,
+		autoDiscarded: auto,
+	};
 	return {
 		state: { ...s, session },
 		changes: [{ kind: "session", row: session }],

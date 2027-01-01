@@ -310,6 +310,10 @@ function useStart(h: HealthDto) {
 		});
 }
 
+/** A first plan at one set each can be as quick as the short version: then there is no choice. */
+const hasShorter = (p: HealthDto["sessions"][string]) =>
+	p.short.minutes < p.full.minutes;
+
 function NextUp({
 	health: h,
 	item,
@@ -404,13 +408,16 @@ function NextUp({
 			{item.run?.note && (
 				<p className="mt-2 text-muted-foreground text-sm">{item.run.note}</p>
 			)}
+			{plan && item.kind === "strength" && h.mode === "normal" && (
+				<p className="mt-2 text-sm">{t.health.today.keepSome}</p>
+			)}
 			{plan && (
 				<ul className="mt-2">
 					{plan.exercises.map((e) => {
 						const name = exercises.get(e.exerciseId)?.name ?? e.exerciseId;
 						const amount = e.timed
 							? format(t.health.logger.seconds, { n: e.target })
-							: `${e.sets} × ${e.target}`;
+							: `${e.sets} × ${e.target}${e.loadKg != null ? ` · ${fmt.kg(e.loadKg)} kg` : ""}`;
 						return (
 							<li key={e.slot} className="text-sm">
 								<HowToName
@@ -477,13 +484,15 @@ function NextUp({
 							<Play className="size-5" aria-hidden />
 							{t.health.today.start}
 						</Button>
-						{!short && item.kind === "strength" && h.profile.tenMinute && (
+						{!short && hasShorter(plans) && h.profile.tenMinute && (
 							<Button
 								className="w-full"
 								onClick={() => void start(item, plans.short)}
 							>
 								<Timer className="size-5" aria-hidden />
-								{t.health.today.tenMinute}
+								{format(t.health.today.shortVersion, {
+									n: plans.short.minutes,
+								})}
 							</Button>
 						)}
 					</div>
@@ -651,7 +660,7 @@ function WeekQueue({
 													? t.health.week.dropped
 													: q.status === "skipped"
 														? t.health.week.skipped
-														: `${q.day === h.weekday ? t.health.today.today : t.health.weekdayLong[q.day]} · ${format(t.health.today.minutes, { n: q.version === "short" ? 10 : q.minutes })}`}
+														: `${q.day === h.weekday ? t.health.today.today : t.health.weekdayLong[q.day]} · ${format(t.health.today.minutes, { n: h.sessions[q.id]?.full.minutes ?? (q.version === "short" ? 10 : q.minutes) })}`}
 								</span>
 							</span>
 							{!q.done && (
@@ -923,13 +932,15 @@ function ItemSheet({
 									<Play className="size-5" aria-hidden />
 									{t.health.today.start}
 								</Button>
-								{item.kind === "strength" && (
+								{hasShorter(plans) && (
 									<Button
 										className="w-full"
 										onClick={() => void start(item, plans.short)}
 									>
 										<Timer className="size-5" aria-hidden />
-										{t.health.today.tenMinute}
+										{format(t.health.today.shortVersion, {
+											n: plans.short.minutes,
+										})}
 									</Button>
 								)}
 							</div>

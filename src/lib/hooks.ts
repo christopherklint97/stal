@@ -6,7 +6,14 @@ import type { Checkin } from "#/engine/readiness.ts";
 import { DEFAULT_UI, type UiPrefs } from "#/engine/settings.ts";
 import { api } from "./api.ts";
 import type { ExerciseSummary, RoutineDto } from "./api-types.ts";
-import { commit, flush, getState, useApp, workoutCtx } from "./app-store.ts";
+import {
+	commit,
+	flush,
+	getState,
+	letGoOfOld,
+	useApp,
+	workoutCtx,
+} from "./app-store.ts";
 import { readinessOf, startPlanned, startSession } from "./workout.ts";
 
 /** The show/hide switches from Settings (all shown until the account says otherwise). */
@@ -62,6 +69,7 @@ export function useStartPlanned() {
 		planItem: string;
 		checkin: DailyCheckin | null;
 	}) => {
+		await letGoOfOld();
 		if (!getState().active) {
 			const step = startPlanned(
 				{

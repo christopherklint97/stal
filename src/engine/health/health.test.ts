@@ -323,7 +323,7 @@ describe("progression", () => {
 		expect(s.rung.ex).toBe("Band_Pull_Apart");
 	});
 
-	test("dumbbells move to the next weight she owns, not past +20 %", () => {
+	test("dumbbells move to the next weight she owns; a big jump on the legs is over 5 kg", () => {
 		const c = ctx({
 			pattern: "squat",
 			level: "db",
@@ -335,8 +335,14 @@ describe("progression", () => {
 			ex(1, "Goblet_Squat", [12, 12], "good", { kg: 6 }),
 			ex(3, "Goblet_Squat", [15, 15], "easy", { kg: 6 }),
 		]);
-		// 6 → 8 kg is +33 %: the next variation comes first.
-		expect(ok.reason).toBe("NEXT_VARIATION");
+		// 6 → 8 kg is +33 %, but only 2 kg more on legs that already lift most of her body.
+		expect(ok.reason).toBe("ADD_LOAD");
+		expect(ok.loadKg).toBe(8);
+		const far = replay(ctx({ ...c, dumbbellsKg: [6, 12] }), [
+			ex(1, "Goblet_Squat", [12, 12], "good", { kg: 6 }),
+			ex(3, "Goblet_Squat", [15, 15], "easy", { kg: 6 }),
+		]);
+		expect(far.reason).toBe("NEXT_VARIATION");
 		const c2 = ctx({ ...c, dumbbellsKg: [10, 12] });
 		const s2 = replay(c2, [
 			ex(1, "Goblet_Squat", [12, 12], "good", { kg: 10 }),

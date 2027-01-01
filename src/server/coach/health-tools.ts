@@ -1,7 +1,7 @@
 // Coach tools for the Health & energy goal (research 05 §6.5): the week, check-in summaries and
 // their movement patterns, in plain words rather than training numbers, plus the drafts this
 // profile allows. The strength-only tools (e1RM trends, volume, the programme) aren't offered.
-import { PATTERNS, type Pattern } from "#/engine/health/ladders.ts";
+import { nextStep, PATTERNS, type Pattern } from "#/engine/health/ladders.ts";
 import {
 	type EquipLevel,
 	levelForDay,
@@ -9,7 +9,7 @@ import {
 } from "#/engine/health/profile.ts";
 import { ACTIVITY_KINDS } from "#/engine/health/week.ts";
 import type { HealthDto } from "#/lib/api-types.ts";
-import { overrides, patternStates } from "../health.ts";
+import { legsFirst, overrides, patternStates } from "../health.ts";
 import { healthCtx } from "../health-drafts.ts";
 import {
 	type CoachData,
@@ -83,6 +83,7 @@ const MOVEMENT: Record<Pattern, string> = {
 	lunge: "lunge (one leg at a time)",
 	core: "core",
 	carry: "carry",
+	glute: "glutes (bridge or hip thrust)",
 };
 
 function week(h: HealthDto, data: CoachData) {
@@ -203,11 +204,14 @@ function patterns(h: HealthDto, data: CoachData) {
 		for (const pattern of PATTERNS) {
 			const slot = `${pattern}@${level}`;
 			const s = states.get(pattern);
+			// Only sessions led by legs and glutes have the glute slot.
+			if (pattern === "glute" && !legsFirst(c)) continue;
 			if (!s) {
 				out.push({ slot, movement: MOVEMENT[pattern], paused: true });
 				continue;
 			}
 			const ladder = ctx?.ladder(slot) ?? [];
+			const harder = ladder[nextStep(ladder, s.rank)];
 			// What her sessions use now (her swap, if it still applies); options follow the plan.
 			const e = swapped.get(pattern) ?? s;
 			out.push({
@@ -225,9 +229,7 @@ function patterns(h: HealthDto, data: CoachData) {
 				sameOrEasierOptions: ladder
 					.slice(0, s.rank + 1)
 					.map((r) => ({ exerciseId: r.ex, name: data.name(r.ex) })),
-				nextHarderVersion: ladder[s.rank + 1]
-					? data.name(ladder[s.rank + 1].ex)
-					: null,
+				nextHarderVersion: harder ? data.name(harder.ex) : null,
 			});
 		}
 	}

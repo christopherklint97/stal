@@ -14,9 +14,12 @@ import {
 	addWarmups,
 	type Ctx,
 	canQuickRate,
+	discardSession,
 	effortUserOf,
 	finishSession,
 	foldSession,
+	letGo,
+	neverBegun,
 	prsFor,
 	rateEntry,
 	restAfter,
@@ -705,5 +708,88 @@ describe("workout", () => {
 		const step = rateEntry(planned, first, 0, tick());
 		expect(step.changes).toEqual([]);
 		expect(step.state).toBe(planned);
+	});
+});
+
+describe("a workout opened on an earlier day and never begun", () => {
+	const at = new Date(2026, 10, 30, 9).getTime();
+	const begin = () =>
+		startSession(ctx({ now: at }), {
+			routine: null,
+			title: "Strength A",
+			programmeId: null,
+		}).state;
+	const next = at + 86_400_000;
+
+	test("counts only from another day, with nothing done or written", () => {
+		const s = begin();
+		expect(neverBegun(null, null, next)).toBe(false);
+		expect(neverBegun(s, null, at + 3_600_000)).toBe(false);
+		expect(neverBegun(s, null, next)).toBe(true);
+		const noted = { ...s, session: { ...s.session, notes: "Ont i ryggen" } };
+		expect(neverBegun(noted, null, next)).toBe(false);
+	});
+
+	test("a completed set here or in the server's copy keeps it", () => {
+		const s = addExercise(begin(), ctx({ now: at }), "Plank").state;
+		const set = s.sets[0];
+		if (!set) throw new Error("no set");
+		const done = { ...s, sets: [{ ...set, completedAt: at + 1 }] };
+		expect(neverBegun(s, s, next)).toBe(true);
+		expect(neverBegun(done, s, next)).toBe(false);
+		expect(neverBegun(s, done, next)).toBe(false);
+		// Another workout on the server says nothing about this one.
+		const other = { ...done, session: { ...done.session, id: "other" } };
+		expect(neverBegun(s, other, next)).toBe(true);
+	});
+
+	test("a value typed but not ticked, a note or a rating on an exercise keeps it", () => {
+		const s = addExercise(begin(), ctx({ now: at }), "Plank").state;
+		const first = s.sets[0]?.id ?? "";
+		for (const typed of [{ reps: 8 }, { weightKg: 5 }, { seconds: 30 }])
+			expect(
+				neverBegun(updateSet(s, first, typed, at + 1).state, null, next),
+			).toBe(false);
+		for (const over of [{ notes: "Knät kändes" }, { effort: "good" as const }])
+			expect(
+				neverBegun(
+					{ ...s, entries: s.entries.map((e) => ({ ...e, ...over })) },
+					null,
+					next,
+				),
+			).toBe(false);
+	});
+
+	test("deleted on the server only when it has the same one open and unbegun", () => {
+		const s = addExercise(begin(), ctx({ now: at }), "Plank").state;
+		const done = {
+			...s,
+			sets: s.sets.map((x) => ({ ...x, completedAt: at + 1 })),
+		};
+		const as = (x: ActiveSession, id: string) => ({
+			...x,
+			session: { ...x.session, id },
+		});
+		expect(letGo(null, s, next)).toBe("keep");
+		expect(letGo(done, s, next)).toBe("keep");
+		expect(letGo(s, s, at + 3_600_000)).toBe("keep");
+		expect(letGo(s, s, next)).toBe("discard");
+		// Not asked, or finished or deleted there: this device only forgets it.
+		expect(letGo(s, undefined, next)).toEqual({ open: null });
+		expect(letGo(s, null, next)).toEqual({ open: null });
+		expect(letGo(s, as(s, "other"), next)).toEqual({ open: null });
+		// Begun on another device: that one goes on.
+		expect(letGo(s, done, next)).toEqual({ open: done });
+		const other = as(done, "other");
+		expect(letGo(s, other, next)).toEqual({ open: other });
+	});
+
+	test("only the app's own discard is marked as one", () => {
+		const row = (auto?: boolean) => {
+			const c = discardSession(begin(), next, auto).changes[0];
+			return c?.kind === "session" ? c.row.autoDiscarded : null;
+		};
+		expect(row()).toBe(false);
+		expect(row(true)).toBe(true);
 	});
 });

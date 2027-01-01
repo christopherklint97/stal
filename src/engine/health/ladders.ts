@@ -3,6 +3,7 @@
 // seed (src/server/stal-exercises.ts). The plan generator works from these tables and never
 // filters the library by category: the dataset files some strength moves under "stretching".
 import {
+	type CanDo,
 	type EquipLevel,
 	type EquipmentItem,
 	type HealthProfile,
@@ -17,6 +18,8 @@ export const PATTERNS = [
 	"lunge",
 	"core",
 	"carry",
+	// The extra glute slot of "Legs and glutes first" (session.ts); only used with that focus.
+	"glute",
 ] as const;
 export type Pattern = (typeof PATTERNS)[number];
 
@@ -39,6 +42,12 @@ export type Rung = {
 	needs?: EquipmentItem;
 	/** An advanced bodyweight rung, dropped when the next level up supplies harder work. */
 	adv?: true;
+	/**
+	 * A variation between the basic movement and its dumbbell version. With dumbbells that fit,
+	 * progress passes it by (`nextStep`); it stays on the ladder as an easier version to choose
+	 * and so that what was logged on it still counts where it was. Without them it is a step.
+	 */
+	alt?: true;
 };
 
 type Ladder = Partial<Record<EquipLevel, Rung[]>>;
@@ -48,12 +57,12 @@ export const LADDERS: Record<Pattern, Ladder> = {
 		none: [
 			{ ex: "stal-sit-to-stand" },
 			{ ex: "Bodyweight_Squat" },
-			{ ex: "Bodyweight_Squat", tempo: "3-1-1" },
-			{ ex: "Bodyweight_Squat", tempo: "pause" },
+			{ ex: "Bodyweight_Squat", tempo: "3-1-1", alt: true },
+			{ ex: "Bodyweight_Squat", tempo: "pause", alt: true },
 			{ ex: "Single-Leg_High_Box_Squat", uni: true, adv: true },
 			{ ex: "stal-pistol-to-box", uni: true, adv: true },
 		],
-		bands: [{ ex: "Squats_-_With_Bands" }],
+		bands: [{ ex: "Squats_-_With_Bands", alt: true }],
 		db: [
 			{ ex: "Goblet_Squat" },
 			{ ex: "Dumbbell_Squat" },
@@ -65,16 +74,22 @@ export const LADDERS: Record<Pattern, Ladder> = {
 		none: [
 			{ ex: "stal-hip-hinge-drill" },
 			{ ex: "Butt_Lift_Bridge", floor: true, supine: true },
-			{ ex: "Single_Leg_Glute_Bridge", uni: true, floor: true, supine: true },
+			{
+				ex: "Single_Leg_Glute_Bridge",
+				uni: true,
+				floor: true,
+				supine: true,
+				alt: true,
+			},
 			{ ex: "stal-sofa-hip-thrust", floor: true, adv: true },
 			{ ex: "stal-single-leg-hip-thrust", uni: true, floor: true, adv: true },
 			{ ex: "stal-single-leg-rdl", uni: true, adv: true },
 		],
 		bands: [
-			{ ex: "stal-banded-glute-bridge", floor: true, supine: true },
-			{ ex: "Band_Good_Morning" },
-			{ ex: "Band_Good_Morning_Pull_Through" },
-			{ ex: "stal-band-rdl" },
+			{ ex: "stal-banded-glute-bridge", floor: true, supine: true, alt: true },
+			{ ex: "Band_Good_Morning", alt: true },
+			{ ex: "Band_Good_Morning_Pull_Through", alt: true },
+			{ ex: "stal-band-rdl", alt: true },
 		],
 		db: [
 			{ ex: "Stiff-Legged_Dumbbell_Deadlift" },
@@ -97,8 +112,8 @@ export const LADDERS: Record<Pattern, Ladder> = {
 			{ ex: "Push-Ups_With_Feet_Elevated", floor: true, adv: true },
 		],
 		bands: [
-			{ ex: "stal-band-chest-press" },
-			{ ex: "stal-band-push-up", floor: true },
+			{ ex: "stal-band-chest-press", alt: true },
+			{ ex: "stal-band-push-up", floor: true, alt: true },
 		],
 		db: [{ ex: "Dumbbell_Floor_Press", floor: true, supine: true }],
 		gym: [
@@ -110,16 +125,16 @@ export const LADDERS: Record<Pattern, Ladder> = {
 	pull: {
 		none: [
 			{ ex: "stal-prone-ytw", floor: true },
-			{ ex: "stal-dead-hang", iso: true, needs: "pullup_bar" },
-			{ ex: "Scapular_Pull-Up", needs: "pullup_bar" },
+			{ ex: "stal-dead-hang", iso: true, needs: "pullup_bar", alt: true },
+			{ ex: "Scapular_Pull-Up", needs: "pullup_bar", alt: true },
 			{ ex: "stal-negative-chin-up", needs: "pullup_bar", adv: true },
 			{ ex: "Chin-Up", needs: "pullup_bar", adv: true },
 		],
 		bands: [
-			{ ex: "stal-seated-band-row", floor: true },
-			{ ex: "Band_Pull_Apart" },
-			{ ex: "stal-band-lat-pulldown" },
-			{ ex: "stal-band-face-pull" },
+			{ ex: "stal-seated-band-row", floor: true, alt: true },
+			{ ex: "Band_Pull_Apart", alt: true },
+			{ ex: "stal-band-lat-pulldown", alt: true },
+			{ ex: "stal-band-face-pull", alt: true },
 		],
 		db: [
 			{ ex: "One-Arm_Dumbbell_Row", uni: true },
@@ -136,7 +151,7 @@ export const LADDERS: Record<Pattern, Ladder> = {
 			{ ex: "stal-supported-split-squat", uni: true },
 			{ ex: "stal-split-squat", uni: true },
 			{ ex: "stal-reverse-lunge", uni: true },
-			{ ex: "Step-up_with_Knee_Raise", uni: true, needs: "step" },
+			{ ex: "Step-up_with_Knee_Raise", uni: true, needs: "step", alt: true },
 			{ ex: "Bodyweight_Walking_Lunge", uni: true, adv: true },
 			{ ex: "stal-rear-foot-elevated-split-squat", uni: true, adv: true },
 		],
@@ -175,7 +190,84 @@ export const LADDERS: Record<Pattern, Ladder> = {
 		],
 		gym: [{ ex: "Farmers_Walk", carry: true }],
 	},
+	glute: {
+		none: [
+			{ ex: "Butt_Lift_Bridge", floor: true, supine: true },
+			{
+				ex: "Single_Leg_Glute_Bridge",
+				uni: true,
+				floor: true,
+				supine: true,
+				alt: true,
+			},
+			{ ex: "stal-sofa-hip-thrust", floor: true, adv: true },
+			{ ex: "stal-single-leg-hip-thrust", uni: true, floor: true, adv: true },
+		],
+		bands: [
+			{ ex: "stal-banded-glute-bridge", floor: true, supine: true, alt: true },
+		],
+		db: [
+			{ ex: "stal-dumbbell-hip-thrust", floor: true },
+			// Past her heaviest dumbbell, one leg at a time is the harder step.
+			{ ex: "stal-single-leg-hip-thrust", uni: true, floor: true },
+		],
+		gym: [
+			{ ex: "Butt_Lift_Bridge", floor: true, supine: true },
+			{ ex: "Barbell_Hip_Thrust", floor: true },
+		],
+	},
 };
+
+/** With the glute slot in the session, the hinge slot is the deadlift kind only. */
+const GLUTE_IDS = new Set(
+	Object.values(LADDERS.glute).flatMap((rs) => rs.map((r) => r.ex)),
+);
+export const isGluteExercise = (ex: string) => GLUTE_IDS.has(ex);
+
+/** Legs and hips: 65+ starts one step easier here, and her own body is part of the load. */
+const LOWER: ReadonlySet<Pattern> = new Set([
+	"squat",
+	"hinge",
+	"lunge",
+	"glute",
+]);
+export const isLower = (p: Pattern) => LOWER.has(p);
+
+/**
+ * Where a first dumbbell weight is looked for, kg per hand: the heaviest she has up to this.
+ * Lifts that start with one dumbbell or from the hips take more than presses and lunges.
+ */
+const START_KG: Record<Pattern, number> = {
+	squat: 10,
+	hinge: 10,
+	glute: 10,
+	pull: 10,
+	carry: 10,
+	push: 5,
+	lunge: 5,
+	core: 5,
+};
+/** A movement she hasn't said she can do with weight starts at or under this. */
+const START_KG_UNTESTED = 5;
+/** Heavier than the start weight by more than this is no first dumbbell. */
+const START_KG_OVER = 5;
+
+/** The first weight on a dumbbell exercise, from her own list. */
+export function startKg(
+	pattern: Pattern,
+	kg: readonly number[],
+	tested: boolean,
+): number {
+	const cap = tested
+		? START_KG[pattern]
+		: Math.min(START_KG[pattern], START_KG_UNTESTED);
+	const fits = kg.filter((k) => k <= cap);
+	return fits.length > 0 ? Math.max(...fits) : Math.min(...kg);
+}
+
+/** Her lightest dumbbell is light enough to begin with (no list: she picks one herself). */
+const dumbbellsFit = (pattern: Pattern, kg: readonly number[]) =>
+	kg.length === 0 || Math.min(...kg) <= START_KG[pattern] + START_KG_OVER;
 
 /** Floor-free fallback when every rung of a pattern needs the floor (§5.2 q10). */
 const STANDING: Partial<Record<Pattern, Rung[]>> = {
@@ -218,6 +310,10 @@ export type LadderFilter = {
 	jumpOk: boolean;
 	/** Pregnancy: no lying on the back. */
 	noSupine: boolean;
+	/** Her dumbbells and kettlebells, kg. */
+	kg?: readonly number[];
+	/** "Legs and glutes first" is on: bridges and hip thrusts have their own slot. */
+	glutes?: boolean;
 };
 
 /**
@@ -233,6 +329,7 @@ export function filterOf(
 		floorOk: p.prefs.floorOk,
 		jumpOk: p.prefs.jumpOk && !pregnant,
 		noSupine: pregnant,
+		kg: [...p.equipment.dumbbellsKg, ...p.equipment.kettlebellsKg],
 	};
 }
 
@@ -269,10 +366,128 @@ export function ladderFor(
 			rungs.push(...(L[lv] ?? []).filter((r) => !(later && r.adv)));
 		}
 	}
-	const ok = rungs.filter((r) => rungAllowed(r, f));
+	let ok = rungs.filter((r) => rungAllowed(r, f));
+	if (f.glutes && pattern === "hinge")
+		ok = ok.filter((r) => !isGluteExercise(r.ex));
+	// The variations are only passed by when a dumbbell version she can begin with comes next.
+	const db = new Set((L.db ?? []).map((r) => r.ex));
+	const last = ok.findLastIndex((r) => db.has(r.ex));
+	const passBy =
+		level === "db" && last >= 0 && dumbbellsFit(pattern, f.kg ?? []);
+	if (!passBy) ok = ok.map(({ alt: _, ...r }) => r);
 	return ok.length > 0
 		? ok
 		: (STANDING[pattern] ?? []).filter((r) => rungAllowed(r, f));
+}
+
+/** The next step up from a rung (past the variations she doesn't need); none: past the end. */
+export function nextStep(ladder: readonly Rung[], rank: number): number {
+	let i = rank + 1;
+	while (ladder[i]?.alt) i += 1;
+	return i;
+}
+
+/** The step below a rung. */
+export function prevStep(ladder: readonly Rung[], rank: number): number {
+	let i = rank - 1;
+	while (i > 0 && ladder[i]?.alt) i -= 1;
+	return Math.max(0, i);
+}
+
+/** Where a tick in the start test places a pattern: the dumbbell version, else the movement. */
+const TESTED: Record<
+	CanDo | "glute" | "carry",
+	{ db?: string; home: Pick<Rung, "ex" | "tempo">[] }
+> = {
+	squat: {
+		db: "Goblet_Squat",
+		home: [{ ex: "Bodyweight_Squat", tempo: "3-1-1" }],
+	},
+	push: { db: "Dumbbell_Floor_Press", home: [{ ex: "stal-knee-push-up" }] },
+	hinge: {
+		db: "Stiff-Legged_Dumbbell_Deadlift",
+		home: [{ ex: "Single_Leg_Glute_Bridge" }],
+	},
+	glute: {
+		db: "stal-dumbbell-hip-thrust",
+		home: [{ ex: "Single_Leg_Glute_Bridge" }],
+	},
+	lunge: { db: "Dumbbell_Rear_Lunge", home: [{ ex: "stal-reverse-lunge" }] },
+	core: { home: [{ ex: "Plank" }] },
+	pull: { db: "One-Arm_Dumbbell_Row", home: [] },
+	carry: { db: "Farmers_Walk", home: [] },
+};
+
+/**
+ * The single-leg bridge speaks for both the deadlift and the hip thrust; rowing 10 kg, for
+ * walking with it in the hand.
+ */
+export const passedTest = (
+	pattern: Pattern,
+	canDo: readonly CanDo[] | undefined,
+) =>
+	(canDo ?? []).some(
+		(c) =>
+			c === pattern ||
+			(c === "hinge" && pattern === "glute") ||
+			(c === "pull" && pattern === "carry"),
+	);
+
+/**
+ * The rung a passed start test places her on, or -1 when her ladder has none of them. 65+ starts
+ * one step easier on the legs and hips, as everywhere.
+ */
+export function testedRank(
+	pattern: Pattern,
+	level: EquipLevel,
+	ladder: readonly Rung[],
+	kg: readonly number[],
+	older: boolean,
+): number {
+	const t = TESTED[pattern as keyof typeof TESTED];
+	if (!t) return -1;
+	let at =
+		level === "gym" || dumbbellsFit(pattern, kg)
+			? ladder.findIndex((r) => r.ex === t.db)
+			: -1;
+	for (const h of t.home)
+		if (at < 0)
+			at = ladder.findIndex((r) => r.ex === h.ex && r.tempo === h.tempo);
+	return at > 0 && older && isLower(pattern) ? prevStep(ladder, at) : at;
+}
+
+/**
+ * Where a pattern starts: the rung her answers give (`from`), or the one her tick gives if that
+ * is higher. "Legs and glutes first" splits the hinge ladder in two, and the split may not move
+ * anybody up: the start is found on the whole ladder, then on hers it is that step or the
+ * nearest one below it that is left.
+ */
+export function startOn(
+	pattern: Pattern,
+	level: EquipLevel,
+	f: LadderFilter,
+	from: number,
+	test: { older: boolean } | null,
+): number {
+	const ladder = ladderFor(pattern, level, f);
+	const split = f.glutes && (pattern === "hinge" || pattern === "glute");
+	const whole = split
+		? ladderFor("hinge", level, { ...f, glutes: false })
+		: ladder;
+	const down = (ref: readonly Rung[], rank: number) => {
+		for (let i = Math.min(rank, ref.length - 1); i >= 0; i--) {
+			const at = ladder.findIndex(
+				(r) => r.ex === ref[i]?.ex && r.tempo === ref[i]?.tempo,
+			);
+			if (at >= 0) return at;
+		}
+		return 0;
+	};
+	const own = pattern === "glute" ? ladder : whole;
+	const tested = test
+		? testedRank(pattern, level, own, f.kg ?? [], test.older)
+		: -1;
+	return Math.max(down(whole, from), tested < 0 ? 0 : down(own, tested));
 }
 
 /** Every exercise id the ladders, balance and mobility lists use (for the seed test). */
@@ -298,4 +513,5 @@ export const PATTERN_REGIONS: Record<Pattern, readonly string[]> = {
 	pull: ["shoulder", "elbow", "wrist", "neck", "whole_body"],
 	core: ["back", "whole_body"],
 	carry: ["back", "wrist", "whole_body"],
+	glute: ["back", "hip", "whole_body"],
 };
