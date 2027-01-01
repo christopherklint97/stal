@@ -1,6 +1,6 @@
 // Applies the phone's queued writes (src/lib/sync-ops.ts). Each op is validated and applied on
 // its own, so one bad op can't block the rest of the queue; the phone keeps rejected ones.
-import { and, eq, isNull, or } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { db } from "#/db/index.ts";
 import {
 	exercises,
@@ -10,6 +10,10 @@ import {
 } from "#/db/schema/index.ts";
 import { e1rmOfSet, round1 } from "#/engine/e1rm.ts";
 import {
+	begunEntry,
+	begunSet,
+	begunWorkout,
+	type EntryRow,
 	type OpKind,
 	type OpResult,
 	type SyncOp,
@@ -69,6 +73,68 @@ function exerciseVisible(id: string): boolean {
 	);
 }
 
+/** Deleting a session or bringing it back changes which sets count. */
+function touchSets(sessionId: string, touched: Set<string>) {
+	for (const s of db
+		.selectDistinct({ exerciseId: setLogs.exerciseId })
+		.from(setLogs)
+		.where(mineAnd(setLogs, eq(setLogs.sessionId, sessionId)))
+		.all())
+		touched.add(s.exerciseId);
+}
+
+/** Somebody did something in this stored session: the app may not delete it on its own. */
+function begun(session: { id: string; endedAt: number | null; notes: string }) {
+	return begunWorkout({
+		session,
+		entries: db
+			.select({
+				notes: sessionExercises.notes,
+				effort: sessionExercises.effort,
+			})
+			.from(sessionExercises)
+			.where(
+				mineAnd(
+					sessionExercises,
+					eq(sessionExercises.sessionId, session.id),
+					isNull(sessionExercises.deletedAt),
+				),
+			)
+			.all() as Pick<EntryRow, "notes" | "effort">[],
+		sets: db
+			.select()
+			.from(setLogs)
+			.where(
+				mineAnd(
+					setLogs,
+					eq(setLogs.sessionId, session.id),
+					isNull(setLogs.deletedAt),
+				),
+			)
+			.all(),
+	});
+}
+
+/**
+ * Something was logged in a session the app had deleted as never begun: it is back. It takes the
+ * time of that write, so the device's later ones (the finish) still count as newer.
+ */
+function bringBack(sessionId: string, at: number, touched: Set<string>) {
+	const back = db
+		.update(sessions)
+		.set({ deletedAt: null, autoDiscarded: false, updatedAt: at })
+		.where(
+			and(
+				owned(sessions, sessionId),
+				isNotNull(sessions.deletedAt),
+				eq(sessions.autoDiscarded, true),
+			),
+		)
+		.returning({ id: sessions.id })
+		.get();
+	if (back) touchSets(sessionId, touched);
+}
+
 /** Applies one op; false when it was skipped because the server's copy is newer or deleted. */
 function applyOp(
 	op: SyncOp,
@@ -81,32 +147,38 @@ function applyOp(
 		const cur = db
 			.select({
 				u: sessions.updatedAt,
+				id: sessions.id,
 				endedAt: sessions.endedAt,
+				notes: sessions.notes,
 				deletedAt: sessions.deletedAt,
+				auto: sessions.autoDiscarded,
 			})
 			.from(sessions)
 			.where(owned(sessions, r.id))
 			.get();
 		if (!cur && takenByOther(sessions, r.id)) throw new Rejected("not found");
-		if (!replaces(r, cur)) return false;
+		const auto = r.deletedAt != null && r.autoDiscarded === true;
+		if (auto && cur && (cur.deletedAt != null || begun(cur))) return false;
+		// The app deleted it while another device was working in it: what was done or chosen
+		// there wins, though it is older than the delete.
+		const undo =
+			cur?.deletedAt != null &&
+			cur.auto === true &&
+			(r.deletedAt != null || r.endedAt != null || r.notes.trim() !== "");
+		if (!undo && !replaces(r, cur)) return false;
+		const row = { ...r, autoDiscarded: auto };
 		db.insert(sessions)
-			.values({ ...r, userId })
+			.values({ ...row, userId })
 			.onConflictDoUpdate({
 				target: sessions.id,
-				set: r,
+				set: row,
 				setWhere: mine(sessions),
 			})
 			.run();
 		// This op finished it (not a replay or a later edit of a finished session).
 		if (r.endedAt != null && r.deletedAt == null && cur?.endedAt == null)
 			finished.add(r.id);
-		// Deleting a session changes which sets count.
-		for (const s of db
-			.selectDistinct({ exerciseId: setLogs.exerciseId })
-			.from(setLogs)
-			.where(mineAnd(setLogs, eq(setLogs.sessionId, r.id)))
-			.all())
-			touched.add(s.exerciseId);
+		touchSets(r.id, touched);
 		return true;
 	}
 	if (op.kind === "entry") {
@@ -141,6 +213,8 @@ function applyOp(
 			})
 			.run();
 		touched.add(r.exerciseId);
+		if (r.deletedAt == null && begunEntry(r))
+			bringBack(r.sessionId, r.updatedAt, touched);
 		return true;
 	}
 	const r = op.row;
@@ -179,6 +253,8 @@ function applyOp(
 		.run();
 	touched.add(r.exerciseId);
 	if (cur) touched.add(cur.exerciseId);
+	if (r.deletedAt == null && begunSet(r))
+		bringBack(r.sessionId, r.updatedAt, touched);
 	return true;
 }
 

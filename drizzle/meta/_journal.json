@@ -64,6 +64,13 @@
       "when": 1796336766205,
       "tag": "0008_entry_warmup_flag",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1798827105240,
+      "tag": "0009_session_auto_discarded",
+      "breakpoints": true
     }
   ]
 }

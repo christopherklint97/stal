@@ -1,0 +1,1 @@
+ALTER TABLE `session` ADD `auto_discarded` integer;

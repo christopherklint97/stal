@@ -53,6 +53,11 @@ export const sessions = sqliteTable(
 			),
 		updatedAt: ms("updated_at").notNull(),
 		deletedAt: ms("deleted_at"),
+		/**
+		 * Deleted by the app, not by hand: an old workout nobody had begun (src/lib/workout.ts
+		 * letGo). Something logged in it on another device brings it back (src/server/sync.ts).
+		 */
+		autoDiscarded: bool("auto_discarded"),
 		createdAt: createdAt(),
 	},
 	(t) => [
