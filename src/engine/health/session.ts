@@ -49,6 +49,7 @@ export type SessionFormat = "circuit" | "pairs" | "full" | "mobility";
 
 export type SessionPlan = {
 	format: SessionFormat;
+	/** For the screen: her chosen minutes, or the estimate when the work is far from them. */
 	minutes: number;
 	/** Circuits: go round the list this many times. */
 	rounds: number;
@@ -64,6 +65,13 @@ function seconds(e: PlannedExercise): number {
 
 const total = (es: PlannedExercise[]) =>
 	WARMUP_S + es.reduce((n, e) => n + seconds(e), 0);
+
+/** The minutes to show: her own, or what the work really takes when that is far from it. */
+const SHOW_ESTIMATE_MIN = 5;
+function shownMinutes(es: PlannedExercise[], chosen: number): number {
+	const est = Math.round(total(es) / 60);
+	return Math.abs(est - chosen) >= SHOW_ESTIMATE_MIN ? est : chosen;
+}
 
 export function planned(
 	s: PatternState,
@@ -161,7 +169,7 @@ export function strengthSession(input: {
 	}
 	return {
 		format,
-		minutes: input.version === "short" ? 10 : input.minutes,
+		minutes: shownMinutes(ex, input.version === "short" ? 10 : input.minutes),
 		rounds,
 		exercises: ex,
 	};
@@ -203,23 +211,25 @@ function legsFirstSession(input: {
 		const four = [legs[0], "pull", legs[1], "push"].filter(
 			(p): p is Pattern => p != null && has(p as Pattern),
 		);
+		const exercises = four.map((p) => planned(st(p), 2, 15, input.easy));
 		return {
 			format: "circuit",
-			minutes: 10,
+			minutes: shownMinutes(exercises, 10),
 			rounds: 2,
-			exercises: four.map((p) => planned(st(p), 2, 15, input.easy)),
+			exercises,
 		};
 	}
 	if (input.minutes <= 20) {
 		// Two rounds of six; a third round only once she has worked up to it, without the core.
 		const rounds = setsOf(legs[0] ?? "squat") >= 3 ? 3 : 2;
+		const exercises = mixed
+			.slice(0, rounds === 3 ? 5 : 6)
+			.map((p) => planned(st(p), rounds, 20, input.easy));
 		return {
 			format: "circuit",
-			minutes: input.minutes,
+			minutes: shownMinutes(exercises, input.minutes),
 			rounds,
-			exercises: mixed
-				.slice(0, rounds === 3 ? 5 : 6)
-				.map((p) => planned(st(p), rounds, 20, input.easy)),
+			exercises,
 		};
 	}
 	const pairs = input.minutes <= 30;
@@ -252,7 +262,7 @@ function legsFirstSession(input: {
 	if (total(ex) > budget) ex = ex.filter((e) => patternOf(e) !== "core");
 	return {
 		format: pairs ? "pairs" : "full",
-		minutes: input.minutes,
+		minutes: shownMinutes(ex, input.minutes),
 		rounds: 1,
 		exercises: ex,
 	};

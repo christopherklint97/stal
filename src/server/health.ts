@@ -1071,16 +1071,26 @@ export function patternStates(
 		// The start test places her higher, never lower, and not where the plan is kept easy.
 		const tested = !conservative && passedTest(pattern, c.p.canDo);
 		const from = startRank(tier, pattern, older);
+		const rank = easiest
+			? 0
+			: tested
+				? Math.max(from, testedRank(pattern, level, ladder, kg, older))
+				: from;
+		const own = loggedIn(pattern, level, logged, filter.glutes === true);
+		const sets = c.p.activity.strengthDays === 0 ? 1 : HEALTH.setsStart[tier];
+		// What she has shown she can do starts at two sets, like somebody who trains. A tick
+		// made after she began lower down doesn't add a set: there the logs decide.
+		const first = own[0];
+		const began =
+			!first ||
+			first.reps.length + first.seconds.length >= HEALTH.setsTested ||
+			ladder.findIndex((r) => r.ex === first.exerciseId) >= rank;
 		const ctx: ProgressCtx = {
 			pattern,
 			level,
 			ladder,
-			startRank: easiest
-				? 0
-				: tested
-					? Math.max(from, testedRank(pattern, level, ladder, kg, older))
-					: from,
-			startSets: c.p.activity.strengthDays === 0 ? 1 : HEALTH.setsStart[tier],
+			startRank: rank,
+			startSets: tested && began ? Math.max(sets, HEALTH.setsTested) : sets,
 			conservative,
 			hold: c.hold,
 			// Placed at the bottom by her answers: an easy first time moves two rungs. Not at
@@ -1092,11 +1102,7 @@ export function patternStates(
 			loadOf,
 			now: c.now,
 		};
-		let s = replay(
-			ctx,
-			loggedIn(pattern, level, logged, filter.glutes === true),
-			bumps[slot] ?? [],
-		);
+		let s = replay(ctx, own, bumps[slot] ?? []);
 		const swap = swaps?.[slot];
 		const at = swap ? ladder.findIndex((r) => r.ex === swap) : -1;
 		if (at >= 0 && at <= s.rank) s = swapTo(ctx, s, at);

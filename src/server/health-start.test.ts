@@ -93,6 +93,7 @@ function log(
 		reps: number;
 		kg?: number;
 		effort?: string;
+		sets?: number;
 	}[],
 ) {
 	const sid = crypto.randomUUID();
@@ -121,19 +122,20 @@ function log(
 				effort: e.effort ?? "good",
 			})
 			.run();
-		db.insert(setLogs)
-			.values({
-				...base,
-				id: crypto.randomUUID(),
-				sessionId: sid,
-				sessionExerciseId: eid,
-				exerciseId: e.ex,
-				position: 0,
-				reps: e.reps,
-				weightKg: e.kg ?? null,
-				completedAt: at + position,
-			})
-			.run();
+		for (let n = 0; n < (e.sets ?? 1); n++)
+			db.insert(setLogs)
+				.values({
+					...base,
+					id: crypto.randomUUID(),
+					sessionId: sid,
+					sessionExerciseId: eid,
+					exerciseId: e.ex,
+					position: n,
+					reps: e.reps,
+					weightKg: e.kg ?? null,
+					completedAt: at + position,
+				})
+				.run();
 	}
 }
 
@@ -182,9 +184,47 @@ describe("the start test", () => {
 			pull: 10,
 			core: null,
 		});
-		// As many sets as an unticked start: a harder exercise, not a longer workout.
-		const sets = (l: typeof a) => l.reduce((n, e) => n + e.sets, 0);
-		expect(sets(a)).toBe(sets(plan(user()).a));
+		// Two sets of each though she has no strength days; nothing ticked stays at one.
+		expect([...a, ...b].every((e) => e.sets === 2)).toBe(true);
+		expect(plan(user()).a.every((e) => e.sets === 1)).toBe(true);
+	});
+
+	test("only the ticked movement gets the second set", () => {
+		const { a } = plan(user({ canDo: ["squat"] }));
+		expect(a.map((e) => [e.p, e.sets])).toEqual([
+			["squat", 2],
+			["push", 1],
+			["hinge", 1],
+			["pull", 1],
+			["core", 1],
+			["carry", 1],
+		]);
+	});
+
+	test("the second set stays after the first workout, also if she only did one", () => {
+		for (const sets of [1, 2]) {
+			const u = user({ canDo: [...CAN_DO] });
+			log(u, MON - 2 * DAY, [
+				{ slot: "squat@db", ex: "Goblet_Squat", reps: 12, kg: 10, sets },
+			]);
+			expect(plan(u).a[0]).toMatchObject({ ex: "Goblet_Squat", sets: 2 });
+		}
+	});
+
+	test("all ticked at 30 minutes is 20–27 minutes of work, and the card says so", () => {
+		const shown = (over: Partial<HealthProfile>) => {
+			const u = user(over);
+			const s = asUser(u, () => healthToday(MON))?.sessions ?? {};
+			return [s["S-A"]?.full.minutes ?? 0, s["S-B"]?.full.minutes ?? 0];
+		};
+		for (const focus of ["whole", "glutes"] as const)
+			for (const min of shown({ canDo: [...CAN_DO], focus })) {
+				expect(min).toBeGreaterThanOrEqual(19);
+				expect(min).toBeLessThanOrEqual(27);
+			}
+		for (const min of shown({})) expect(min).toBeLessThan(20);
+		// Close to what she chose: her own number.
+		expect(shown({ minutes: 20 })).toEqual([20, 20]);
 	});
 
 	test("without dumbbells, or with only heavy ones, she starts on what she ticked", () => {

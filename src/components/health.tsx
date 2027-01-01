@@ -654,7 +654,7 @@ function WeekQueue({
 													? t.health.week.dropped
 													: q.status === "skipped"
 														? t.health.week.skipped
-														: `${q.day === h.weekday ? t.health.today.today : t.health.weekdayLong[q.day]} · ${format(t.health.today.minutes, { n: q.version === "short" ? 10 : q.minutes })}`}
+														: `${q.day === h.weekday ? t.health.today.today : t.health.weekdayLong[q.day]} · ${format(t.health.today.minutes, { n: h.sessions[q.id]?.full.minutes ?? (q.version === "short" ? 10 : q.minutes) })}`}
 								</span>
 							</span>
 							{!q.done && (

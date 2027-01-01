@@ -216,6 +216,8 @@ export const HEALTH = {
 	holdStep: 5,
 	carryS: [30, 60] as const,
 	setsStart: { inactive: 1, some: 2, active: 2 } as const,
+	/** Starting sets for a movement ticked in the start test. */
+	setsTested: 2,
 	setsMax: 3,
 	restS: [45, 90] as const,
 	mobilityN: 2,
