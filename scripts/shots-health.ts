@@ -74,8 +74,17 @@ async function waitToday(m: Messages) {
 
 /** A Health & energy logger session from Today; returns once the first set is on screen. */
 async function openLogger(m: Messages, tenMinute: boolean) {
-	const name = tenMinute ? m.health.today.tenMinute : m.health.today.start;
-	await page.getByRole("button", { name, exact: true }).first().click();
+	// "Short version · {n} min"; not there when the whole session is as quick.
+	const short = page.getByRole("button", {
+		name: new RegExp(`^${m.health.today.shortVersion.split("{n}")[0]}`),
+	});
+	const start = page.getByRole("button", {
+		name: m.health.today.start,
+		exact: true,
+	});
+	await start.first().waitFor();
+	const button = tenMinute && (await short.count()) > 0 ? short : start;
+	await button.first().click();
 	await page.waitForURL(`${BASE}/workout`);
 	await page
 		.getByRole("button", { name: fill(m.workout.completeSet, { n: 1 }) })

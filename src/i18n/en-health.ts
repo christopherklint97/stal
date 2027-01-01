@@ -219,7 +219,7 @@ export const health = {
 	today: {
 		nextUp: "Next up",
 		start: "Start",
-		tenMinute: "10-minute version",
+		shortVersion: "Short version · {n} min",
 		logIt: "Log it",
 		skip: "Skip this week",
 		unskip: "Put it back",

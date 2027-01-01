@@ -310,6 +310,10 @@ function useStart(h: HealthDto) {
 		});
 }
 
+/** A first plan at one set each can be as quick as the short version: then there is no choice. */
+const hasShorter = (p: HealthDto["sessions"][string]) =>
+	p.short.minutes < p.full.minutes;
+
 function NextUp({
 	health: h,
 	item,
@@ -480,13 +484,15 @@ function NextUp({
 							<Play className="size-5" aria-hidden />
 							{t.health.today.start}
 						</Button>
-						{!short && item.kind === "strength" && h.profile.tenMinute && (
+						{!short && hasShorter(plans) && h.profile.tenMinute && (
 							<Button
 								className="w-full"
 								onClick={() => void start(item, plans.short)}
 							>
 								<Timer className="size-5" aria-hidden />
-								{t.health.today.tenMinute}
+								{format(t.health.today.shortVersion, {
+									n: plans.short.minutes,
+								})}
 							</Button>
 						)}
 					</div>
@@ -926,13 +932,15 @@ function ItemSheet({
 									<Play className="size-5" aria-hidden />
 									{t.health.today.start}
 								</Button>
-								{item.kind === "strength" && (
+								{hasShorter(plans) && (
 									<Button
 										className="w-full"
 										onClick={() => void start(item, plans.short)}
 									>
 										<Timer className="size-5" aria-hidden />
-										{t.health.today.tenMinute}
+										{format(t.health.today.shortVersion, {
+											n: plans.short.minutes,
+										})}
 									</Button>
 								)}
 							</div>

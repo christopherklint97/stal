@@ -219,7 +219,7 @@ export const health: Messages["health"] = {
 	today: {
 		nextUp: "Nästa pass",
 		start: "Starta",
-		tenMinute: "10-minutersversion",
+		shortVersion: "Kort version · {n} min",
 		logIt: "Logga",
 		skip: "Hoppa över den här veckan",
 		unskip: "Lägg tillbaka",
