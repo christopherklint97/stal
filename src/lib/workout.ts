@@ -1608,6 +1608,31 @@ export function finishSession(s: ActiveSession, now: number): Step {
 	};
 }
 
+/**
+ * A workout started on an earlier day where nothing was ever done: no set, no note. It holds no
+ * record, only an old plan, so it shouldn't stand in the way of today's. `server`: the server's
+ * copy of the same workout, which another phone may have logged in.
+ */
+export function neverBegun(
+	s: ActiveSession | null,
+	server: ActiveSession | null | undefined,
+	now: number,
+): boolean {
+	if (!s) return false;
+	const day = (ms: number) => new Date(ms).toDateString();
+	const copies = [s, server?.session.id === s.session.id ? server : null];
+	return (
+		s.session.startedAt < now &&
+		day(s.session.startedAt) !== day(now) &&
+		copies.every(
+			(c) =>
+				!c ||
+				(c.session.notes.trim() === "" &&
+					c.sets.every((x) => x.completedAt == null)),
+		)
+	);
+}
+
 export function discardSession(s: ActiveSession, now: number): Step {
 	const session = { ...touchSession(s, now), deletedAt: now };
 	return {

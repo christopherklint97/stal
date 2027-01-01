@@ -17,6 +17,7 @@ import {
 	effortUserOf,
 	finishSession,
 	foldSession,
+	neverBegun,
 	prsFor,
 	rateEntry,
 	restAfter,
@@ -705,5 +706,38 @@ describe("workout", () => {
 		const step = rateEntry(planned, first, 0, tick());
 		expect(step.changes).toEqual([]);
 		expect(step.state).toBe(planned);
+	});
+});
+
+describe("a workout opened on an earlier day and never begun", () => {
+	const at = new Date(2026, 10, 30, 9).getTime();
+	const begin = () =>
+		startSession(ctx({ now: at }), {
+			routine: null,
+			title: "Strength A",
+			programmeId: null,
+		}).state;
+	const next = at + 86_400_000;
+
+	test("counts only from another day, with nothing done or written", () => {
+		const s = begin();
+		expect(neverBegun(null, null, next)).toBe(false);
+		expect(neverBegun(s, null, at + 3_600_000)).toBe(false);
+		expect(neverBegun(s, null, next)).toBe(true);
+		const noted = { ...s, session: { ...s.session, notes: "Ont i ryggen" } };
+		expect(neverBegun(noted, null, next)).toBe(false);
+	});
+
+	test("a completed set here or in the server's copy keeps it", () => {
+		const s = addExercise(begin(), ctx({ now: at }), "Plank").state;
+		const set = s.sets[0];
+		if (!set) throw new Error("no set");
+		const done = { ...s, sets: [{ ...set, completedAt: at + 1 }] };
+		expect(neverBegun(s, s, next)).toBe(true);
+		expect(neverBegun(done, s, next)).toBe(false);
+		expect(neverBegun(s, done, next)).toBe(false);
+		// Another workout on the server says nothing about this one.
+		const other = { ...done, session: { ...done.session, id: "other" } };
+		expect(neverBegun(s, other, next)).toBe(true);
 	});
 });
