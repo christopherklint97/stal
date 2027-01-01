@@ -207,6 +207,8 @@ await page.getByLabel(o.equipment.dumbbellsQ).fill("4, 6, 8");
 await page.getByRole("radio", { name: o.equipment.gym.occasionally }).click();
 await shot(page, "04-equipment", true);
 await page.getByRole("button", { name: o.next }).click();
+// What she can do today: nothing ticked (scripts/shots-health-start.ts covers it).
+await page.getByRole("button", { name: o.next }).click();
 await page
 	.getByRole("button", { name: m.health.weekday[5], exact: true })
 	.click();
@@ -254,12 +256,12 @@ await page.getByText(s.screen.urgentTitle).scrollIntoViewIfNeeded();
 await shot(page, "03-screen-urgent");
 for (const [step, name] of [
 	[5, "04-equipment"],
-	[6, "05-schedule"],
-	[9, "06-privacy"],
+	[7, "05-schedule"],
+	[10, "06-privacy"],
 ] as const) {
 	await page.goto(`/onboarding?step=${step}`);
-	await page.getByText(fill(s.step, { n: step, total: 9 })).waitFor();
-	await shot(page, name, step !== 9);
+	await page.getByText(fill(s.step, { n: step, total: 10 })).waitFor();
+	await shot(page, name, step !== 10);
 }
 await waitToday(m);
 await shot(page, "07-today-checkin");
