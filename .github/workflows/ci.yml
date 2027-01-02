@@ -29,7 +29,7 @@ env:
 jobs:
   check:
     name: Lint · Typecheck · Unit tests
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
     outputs:
       code: ${{ steps.plan.outputs.code }}
@@ -101,7 +101,7 @@ jobs:
     name: Docker image
     if: >-
       (github.ref == 'refs/heads/main' && github.event_name != 'pull_request') || inputs.image
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 15
     permissions:
       contents: read
@@ -136,7 +136,7 @@ jobs:
     needs: [check, image]
     # Default success(): only when lint/typecheck/unit and the image build both passed.
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 5
     permissions:
       contents: read
