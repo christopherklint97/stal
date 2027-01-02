@@ -399,14 +399,15 @@ function NextUp({
 				exerciseId={howTo?.id ?? null}
 				onOpenChange={(o) => !o && setHowTo(null)}
 			>
-				{howTo?.slot.includes("@") && hasHarder(howTo.slot, howTo.id) && (
-					<HarderButton
-						onClick={() => {
-							setHarder(howTo.slot);
-							setHowTo(null);
-						}}
-					/>
-				)}
+				{howTo?.slot.includes("@") &&
+					hasHarder(howTo.slot, howTo.id, h.noBarbell) && (
+						<HarderButton
+							onClick={() => {
+								setHarder(howTo.slot);
+								setHowTo(null);
+							}}
+						/>
+					)}
 			</HowToSheet>
 			<HarderSheet slot={harder} onOpenChange={(o) => !o && setHarder(null)} />
 			<p className="font-semibold text-primary-ink text-sm">

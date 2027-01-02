@@ -449,6 +449,10 @@ export const health = {
 			"The first time is for finding the weight. Machines differ, so change it freely.",
 		MORE_REPS: "Same weight, a rep or two more.",
 		LESS_LOAD: "A little lighter after last time.",
+		EMPTY_BAR:
+			"20 kg is the empty bar, no plates. Start there and see how it feels.",
+		BAR_TOO_HEAVY:
+			"The bar was too heavy last time, so here is the same lift with dumbbells. The weight is per hand.",
 	} as Record<string, string>,
 	effort: {
 		q: "How did it feel?",

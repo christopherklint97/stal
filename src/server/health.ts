@@ -40,6 +40,7 @@ import {
 	gymStart,
 	isGluteExercise,
 	isLower,
+	LADDERS,
 	type LadderFilter,
 	ladderFor,
 	PATTERN_REGIONS,
@@ -928,6 +929,7 @@ function exposures(): Logged {
 			entry: sessionExercises.id,
 			slot: sessionExercises.slot,
 			exerciseId: sessionExercises.exerciseId,
+			replaced: sessionExercises.replacedExerciseId,
 			effort: sessionExercises.effort,
 			at: sessions.startedAt,
 			reps: setLogs.reps,
@@ -965,6 +967,7 @@ function exposures(): Logged {
 				effort: (EFFORTS as readonly string[]).includes(r.effort ?? "")
 					? (r.effort as Exposure["effort"])
 					: null,
+				replaced: r.replaced,
 			},
 		};
 		if (r.reps != null) cur.e.reps.push(r.reps);
@@ -1009,12 +1012,13 @@ function withOutside(
 		return (logged.exercises.get(ex) ?? [])
 			.filter(
 				({ slot, e }) =>
-					!counted.has(e) &&
-					e.kg != null &&
-					e.at >= first - KNOWN_WEIGHT_DAYS * 86_400_000 &&
-					(slot == null || e.at < first),
+					!counted.has(e) && e.kg != null && (slot == null || e.at < first),
 			)
-			.map(({ e }) => ({ ...e, outside: true }));
+			.map(({ e }) => ({
+				...e,
+				outside: true,
+				old: e.at < first - KNOWN_WEIGHT_DAYS * 86_400_000,
+			}));
 	});
 	return [...own, ...more].sort((a, b) => a.at - b.at);
 }
@@ -1110,10 +1114,26 @@ export type StatesCtx = {
 	now: number;
 };
 
-/** The gym version that is next: they take turns, the one with the leg press first. */
+/**
+ * The gym version that is next: not the one of the last session, which its pull tells, or else
+ * its small machine. A swap in the workout doesn't change whose turn it was, and an exercise
+ * pinned in the plan says nothing.
+ */
 function gymTurn(logged: Logged): "A" | "B" {
-	const last = (p: Pattern) => logged.slots.get(`${p}@gym`)?.at(-1)?.at ?? 0;
-	return last("squat") > last("lunge") ? "B" : "A";
+	const pinned = overrides();
+	let next: "A" | "B" = "A";
+	let at = 0;
+	for (const p of ["abduct", "pull"] as const) {
+		if (pinned[`${p}@gym`]) continue;
+		for (const e of logged.slots.get(`${p}@gym`) ?? []) {
+			const ex = e.replaced ?? e.exerciseId;
+			const rung = LADDERS[p].gym?.find((r) => r.ex === ex);
+			if (e.at < at || !(rung?.main || rung?.turn)) continue;
+			at = e.at;
+			next = rung.turn ? "A" : "B";
+		}
+	}
+	return next;
 }
 
 /**
@@ -1161,7 +1181,15 @@ export function legsFirst(
 export const ladderFilter = (
 	c: LimitsCtx,
 	flags = activePainFlags(c.now),
-): LadderFilter => ({ ...filterOf(c.p), glutes: legsFirst(c, flags) });
+): LadderFilter => ({
+	...filterOf(c.p),
+	glutes: legsFirst(c, flags),
+	noBarbell: conservativeMode(c.mode) || isSore(c.p, flags),
+});
+
+/** Something hurts, or a joint named in the screen does. */
+const isSore = (p: HealthProfile, flags: readonly unknown[]) =>
+	flags.length > 0 || p.screen.regions.length > 0;
 
 /**
  * What counts in a slot. Bridges and hip thrusts move between the hinge and the glute slot with
@@ -1203,7 +1231,7 @@ export function patternStates(
 	const kept = conservativePatterns(c, flags);
 	const filter = ladderFilter(c, flags);
 	const kg = filter.kg ?? [];
-	const sore = flags.length > 0 || c.p.screen.regions.length > 0;
+	const sore = isSore(c.p, flags);
 	const tier = activityTier(c.p);
 	const older = c.p.ageBand === "65+";
 	const easiest = c.mode === "light" || c.mode === "postpartum";
@@ -1407,6 +1435,7 @@ export function healthToday(now = Date.now()): HealthDto | null {
 		weekday: wd,
 		weekStart: row.weekStart,
 		targets: row.targets,
+		noBarbell: ladderFilter({ p, mode, now }).noBarbell === true,
 		reasons: [...row.reasons, ...shuffled.reasons],
 		queue: queue.map((q) => ({
 			...q,

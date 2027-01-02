@@ -59,8 +59,8 @@ export type Rung = {
 	 */
 	main?: true;
 	/**
-	 * Gym sessions come in two versions that take turns: the second does this one instead. The hip
-	 * thrust and the deadlift are in both, so that two lifts get heavier week by week.
+	 * Gym sessions come in two versions that take turns: the second does this one instead. Only the
+	 * pull and the small machine take turns, so that the big lifts get heavier week by week.
 	 */
 	turn?: true;
 	/**
@@ -72,6 +72,12 @@ export type Rung = {
 	step?: number;
 	/** The empty bar is the lightest this gets. */
 	bar?: true;
+	/**
+	 * The deadlift with the barbell: the plan's own once the start test is ticked, with `main` as
+	 * its lighter version. The empty bar is heavier than every careful start, so it is off the
+	 * ladder where the plan is kept light or something hurts (`noBarbell`).
+	 */
+	ticked?: true;
 };
 
 /** Gym barbells and the Smith machine: the plan never goes under the empty bar. */
@@ -79,7 +85,7 @@ export const BAR_KG = 20;
 
 type Ladder = Partial<Record<EquipLevel, Rung[]>>;
 
-/** The heavy lift for the glutes at the gym: their own slot with the focus, else a swap. */
+/** Hip thrusts with the barbell: a swap for the machine, or for the deadlift without the focus. */
 const HIP_THRUST: Rung = {
 	ex: "Barbell_Hip_Thrust",
 	floor: true,
@@ -106,6 +112,7 @@ export const LADDERS: Record<Pattern, Ladder> = {
 			{ ex: "Front_Squats_With_Two_Kettlebells", needs: "kettlebell" },
 		],
 		gym: [
+			{ ex: "Dumbbell_Step_Ups", uni: true, kg: [4, 6] },
 			{ ex: "Goblet_Squat", kg: [4, 10] },
 			{ ex: "Leg_Press", main: true, kg: [15, 30] },
 			{ ex: "Smith_Machine_Squat", kg: [20, 20], bar: true },
@@ -144,7 +151,7 @@ export const LADDERS: Record<Pattern, Ladder> = {
 			{ ...HIP_THRUST },
 			// Lighter to begin with than the barbell, and the same movement as at home.
 			{ ex: "Stiff-Legged_Dumbbell_Deadlift", main: true, kg: [4, 8] },
-			{ ex: "Romanian_Deadlift", kg: [20, 20], bar: true },
+			{ ex: "Romanian_Deadlift", ticked: true, kg: [20, 20], bar: true },
 		],
 	},
 	push: {
@@ -161,7 +168,7 @@ export const LADDERS: Record<Pattern, Ladder> = {
 		],
 		db: [{ ex: "Dumbbell_Floor_Press", floor: true, supine: true }],
 		gym: [
-			{ ex: "Incline_Dumbbell_Press", turn: true, kg: [2, 4] },
+			{ ex: "Incline_Dumbbell_Press", kg: [2, 4] },
 			{ ex: "Dumbbell_Bench_Press", supine: true, alt: true, kg: [2, 4] },
 			{
 				ex: "Leverage_Chest_Press",
@@ -211,13 +218,6 @@ export const LADDERS: Record<Pattern, Ladder> = {
 			{ ex: "Dumbbell_Lunges", uni: true },
 			{ ex: "Split_Squat_with_Dumbbells", uni: true },
 		],
-		gym: [
-			{ ex: "Dumbbell_Step_Ups", uni: true, main: true, kg: [4, 6] },
-			{ ex: "Dumbbell_Rear_Lunge", uni: true, kg: [4, 6] },
-			{ ex: "Dumbbell_Lunges", uni: true, kg: [4, 6] },
-			// The back foot on a bench: clearly harder than the others.
-			{ ex: "Split_Squat_with_Dumbbells", uni: true, kg: [2, 4] },
-		],
 	},
 	core: {
 		none: [
@@ -264,13 +264,14 @@ export const LADDERS: Record<Pattern, Ladder> = {
 		],
 		gym: [
 			{ ex: "Butt_Lift_Bridge", floor: true, supine: true },
+			{ ...HIP_THRUST, alt: true },
 			{
 				ex: "stal-hip-thrust-machine",
+				main: true,
 				supine: true,
 				kg: [10, 20],
 				step: 5,
 			},
-			{ ...HIP_THRUST, main: true },
 		],
 	},
 	abduct: {
@@ -389,6 +390,8 @@ export type LadderFilter = {
 	kg?: readonly number[];
 	/** "Legs and glutes first" is on: bridges and hip thrusts have their own slot. */
 	glutes?: boolean;
+	/** The plan is kept light, or something hurts: no barbell deadlift. */
+	noBarbell?: boolean;
 };
 
 /**
@@ -412,6 +415,7 @@ export const rungAllowed = (r: Rung, f: LadderFilter) =>
 	(!r.needs || f.items.includes(r.needs)) &&
 	(f.floorOk || !r.floor) &&
 	(f.jumpOk || !r.jump) &&
+	!(f.noBarbell && r.ticked) &&
 	!(f.noSupine && r.supine);
 
 /**
@@ -478,13 +482,21 @@ export function nextStep(ladder: readonly Rung[], rank: number): number {
 	return i;
 }
 
-/** Whether "Harder version" has anything to offer: at the gym it is often only more weight. */
-export function hasHarder(slot: string, exerciseId: string): boolean {
+/**
+ * Whether "Harder version" has anything to offer: at the gym it is often only more weight, and
+ * the barbell not while something hurts or the plan is kept light.
+ */
+export function hasHarder(
+	slot: string,
+	exerciseId: string,
+	noBarbell = false,
+): boolean {
 	const [pattern, level] = slot.split("@") as [Pattern, EquipLevel];
 	const ladder = LADDERS[pattern]?.gym;
 	if (level !== "gym" || !ladder) return true;
 	const at = ladder.findIndex((r) => r.ex === exerciseId);
-	return nextStep(ladder, at) < ladder.length;
+	const next = ladder[nextStep(ladder, at)];
+	return next != null && !(noBarbell && next.ticked);
 }
 
 /** The step below a rung. */

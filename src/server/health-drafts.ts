@@ -8,7 +8,12 @@ import {
 	isHealthSlot,
 	validateHealthDraft,
 } from "#/engine/health/drafts.ts";
-import { ladderFor, nextStep, type Pattern } from "#/engine/health/ladders.ts";
+import {
+	hasHarder,
+	ladderFor,
+	nextStep,
+	type Pattern,
+} from "#/engine/health/ladders.ts";
 import {
 	conservativeMode,
 	type EquipLevel,
@@ -182,15 +187,20 @@ export function harderVersion(
 		return {
 			ok: false,
 			message: tr(
-				slot.endsWith("@gym")
+				slot.endsWith("@gym") && hasHarder(slot, current ?? "")
 					? {
-							en: "There's no harder version here. At the gym more weight is the next step, and it comes when you reach the top of the reps.",
-							sv: "Det finns ingen svårare variant här. På gymmet är nästa steg mer vikt, och det kommer när du når det högsta antalet repetitioner.",
+							en: "While something hurts, or the plan is kept light, this lift stays with the lighter version.",
+							sv: "Så länge något gör ont, eller planen hålls lätt, är det den lättare varianten som gäller här.",
 						}
-					: {
-							en: "This is already the hardest version for your equipment. More reps, slower lowering or an extra set come next.",
-							sv: "Det här är redan den svåraste varianten för din utrustning. Fler repetitioner, långsammare sänkning eller ett extra set kommer härnäst.",
-						},
+					: slot.endsWith("@gym")
+						? {
+								en: "There's no harder version here. At the gym more weight is the next step, and it comes when you reach the top of the reps.",
+								sv: "Det finns ingen svårare variant här. På gymmet är nästa steg mer vikt, och det kommer när du når det högsta antalet repetitioner.",
+							}
+						: {
+								en: "This is already the hardest version for your equipment. More reps, slower lowering or an extra set come next.",
+								sv: "Det här är redan den svåraste varianten för din utrustning. Fler repetitioner, långsammare sänkning eller ett extra set kommer härnäst.",
+							},
 			),
 		};
 	const payload = {

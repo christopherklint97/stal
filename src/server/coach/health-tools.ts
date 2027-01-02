@@ -85,6 +85,9 @@ export const STEP_WHY: Record<string, string> = {
 		"first time on it at the gym: a cautious suggestion, they find the weight themselves",
 	MORE_REPS: "the same weight for a rep or two more",
 	LESS_LOAD: "a little lighter, the last time was too heavy",
+	EMPTY_BAR: "first time on the barbell deadlift: the empty bar, 20 kg",
+	BAR_TOO_HEAVY:
+		"the bar was too heavy last time, so the deadlift is with dumbbells (weight per hand) until they have grown to the bar, or they choose the harder version",
 };
 
 const MOVEMENT: Record<Pattern, string> = {
@@ -224,6 +227,8 @@ function patterns(h: HealthDto, data: CoachData) {
 			if (["glute", "abduct", "legcurl"].includes(pattern) && !legsFirst(c))
 				continue;
 			if (level !== "gym" && !LADDERS[pattern].none) continue;
+			// Every gym day has the leg press; step-ups are a swap in that slot.
+			if (level === "gym" && pattern === "lunge") continue;
 			if (!s) {
 				out.push({ slot, movement: MOVEMENT[pattern], paused: true });
 				continue;

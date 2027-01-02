@@ -168,7 +168,7 @@ function WorkoutPage() {
 		const e = active.entries.find((x) => x.id === entryId);
 		return e?.progression === "health" &&
 			e.slot?.includes("@") &&
-			hasHarder(e.slot, e.exerciseId)
+			hasHarder(e.slot, e.exerciseId, boot.health?.noBarbell)
 			? e.slot
 			: null;
 	};

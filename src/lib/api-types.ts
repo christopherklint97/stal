@@ -267,6 +267,8 @@ export type HealthDto = {
 	weekday: number;
 	weekStart: string;
 	targets: Targets;
+	/** A light plan, or something hurts: the deadlift at the gym stays with dumbbells. */
+	noBarbell: boolean;
 	/** Engine reason codes for the week (plan and reshuffle). */
 	reasons: string[];
 	queue: HealthQueueItem[];
