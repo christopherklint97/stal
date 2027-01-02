@@ -963,7 +963,9 @@ type Moved = { s: PatternState; why: Reason | null };
  * Easy there counts a good session at the top of the range as the second one, else it is one more
  * rep; hard there keeps the step, or the reps, for one more session (`waited`: it did so last
  * time, and never twice in a row, or a hard gym day a week would stop the home days). Her own
- * clear answer here says more. It is part of the replay, so what follows builds on it.
+ * clear answer here says more. It is part of the replay, so what follows builds on it: a step is
+ * only brought forward when the log can show it (another exercise, weight or band), and it only
+ * counts if it is what she did next (`after`), as pain or a low week may have kept her from it.
  */
 function stepFelt(
 	ctx: ProgressCtx,
@@ -971,6 +973,7 @@ function stepFelt(
 	e: Exposure,
 	felt: Effort | null,
 	waited: boolean,
+	after: Exposure | undefined,
 ): Moved {
 	const s = step(ctx, prev, e);
 	const reps = s.reason === "ADD_REP" || s.reason === "ADD_TIME";
@@ -978,7 +981,17 @@ function stepFelt(
 		if (e.effort === "hard" || e.effort === "couldnt_finish" || !reps)
 			return { s, why: null };
 		const sooner = step(ctx, { ...prev, atTop: Math.max(prev.atTop, 1) }, e);
-		if (ADVANCES.has(sooner.reason))
+		const other = (ex: string, kg: number | null, band: string | null) =>
+			ex !== s.rung.ex ||
+			(kg != null && kg !== s.loadKg) ||
+			(band != null && band !== s.band);
+		if (
+			ADVANCES.has(sooner.reason) &&
+			other(sooner.rung.ex, sooner.loadKg, sooner.band) &&
+			(!after ||
+				(after.exerciseId === sooner.rung.ex &&
+					other(after.exerciseId, after.kg, after.band)))
+		)
 			return { s: sooner, why: "EASY_ELSEWHERE" };
 		const [more, top] = timed(s.rung)
 			? [HEALTH.holdStep, holdTop(s.rung)]
@@ -1014,12 +1027,12 @@ export function replay(
 	// A request made during a session carries the session's start: it comes before what was
 	// logged in that session.
 	const events = [
-		...bumps.map((b) => ({ at: b.at, b, e: null, next: 0 })),
+		...bumps.map((b) => ({ at: b.at, b, e: null, after: undefined })),
 		...exposures.map((e, i) => ({
 			at: e.at,
 			b: null,
 			e,
-			next: exposures[i + 1]?.at ?? ctx.now,
+			after: exposures[i + 1],
 		})),
 	].sort((x, y) => x.at - y.at || (x.b ? -1 : 0) - (y.b ? -1 : 0));
 	const last = exposures.at(-1);
@@ -1032,7 +1045,12 @@ export function replay(
 			if (s !== before) why = null;
 			continue;
 		}
-		const felt = feltBetween(ctx, ev.at, ev.next);
+		// What comes after a request for the harder version is not about the session before it.
+		const until = Math.min(
+			ev.after?.at ?? ctx.now,
+			...bumps.filter((b) => b.at > ev.at).map((b) => b.at),
+		);
+		const felt = feltBetween(ctx, ev.at, until);
 		// Pain or a low week: nothing gets harder now.
 		const stay = ev.e === last && (ctx.hold || ctx.lightest);
 		({ s, why } = stepFelt(
@@ -1041,6 +1059,7 @@ export function replay(
 			ev.e,
 			stay && felt === "easy" ? null : felt,
 			why === "HARD_ELSEWHERE",
+			ev.after,
 		));
 	}
 	// The weekly gate (§6.4): a low-energy or low-completion week holds the latest advance.

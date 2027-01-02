@@ -1416,8 +1416,12 @@ describe("how a movement felt in one workout steers the same one in the others",
 	 * Months of one gym day and one at home, all done as planned: per movement at home each new
 	 * exercise, weight or tempo with its week.
 	 */
-	const road = (gym: "easy" | "good" | "hard", feel: "easy" | "good") => {
-		const u = user({ days: [2, 5], gymDays: [5] });
+	const road = (
+		gym: "easy" | "good" | "hard",
+		feel: "easy" | "good",
+		over: Partial<HealthProfile> = {},
+	) => {
+		const u = user({ days: [2, 5], gymDays: [5], ...over });
 		const at = new Map<string, { week: number; what: string }[]>();
 		for (const s of live(u, 24, feel, { gym })) {
 			if (s.gym) continue;
@@ -1448,6 +1452,22 @@ describe("how a movement felt in one workout steers the same one in the others",
 		}
 		// "Easy" at home says more than a hard gym day.
 		expect(road("hard", "easy")).toEqual(road("good", "easy"));
+	}, 120_000);
+
+	test("over months with a sore joint: easy gym days don't stop home", () => {
+		const sore = {
+			screen: {
+				...defaultHealthProfile(MON).screen,
+				joint: true,
+				regions: ["knee"],
+			} as HealthProfile["screen"],
+		};
+		const plain = road("good", "good", sore);
+		const easy = road("easy", "good", sore);
+		for (const p of ["squat", "glute", "hinge"])
+			expect(easy.get(`${p}@db`)?.length ?? 0).toBeGreaterThanOrEqual(
+				plain.get(`${p}@db`)?.length ?? 0,
+			);
 	}, 120_000);
 
 	test("after an easier swap, hard elsewhere stays with what she did last", () => {
@@ -1481,6 +1501,11 @@ describe("how a movement felt in one workout steers the same one in the others",
 		const to = home(u, "squat", MON + 1);
 		expect(to.exerciseId).not.toBe(from.exerciseId);
 		expect(to.reason).toBe("HARDER");
+		// A hard gym day after the request doesn't take it back.
+		log(u, MON + DAY, [
+			{ ex: "Leg_Press", slot: "squat@gym", reps: 10, kg: 30, rpe: 9.5 },
+		]);
+		expect(home(u, "squat", MON + 2 * DAY).exerciseId).toBe(to.exerciseId);
 	});
 
 	test("a hip thrust of her own steers the hip thrust at home, not the deadlift", () => {
