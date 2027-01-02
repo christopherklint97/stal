@@ -61,7 +61,10 @@ export type Reason =
 	| "MORE_REPS"
 	| "LESS_LOAD"
 	| "EMPTY_BAR"
-	| "BAR_TOO_HEAVY";
+	| "BAR_TOO_HEAVY"
+	// From how the same movement felt in another workout
+	| "EASY_ELSEWHERE"
+	| "HARD_ELSEWHERE";
 
 /**
  * She asked for the harder version of a slot (one rung up): from `at` the slot is on that rung,
@@ -99,6 +102,9 @@ export type PatternState = {
 	workedUp?: boolean;
 };
 
+/** How she rated the same movement in another workout: the gym for a home day, and so on. */
+export type Felt = { at: number; effort: Effort };
+
 export type ProgressCtx = {
 	pattern: Pattern;
 	level: EquipLevel;
@@ -125,6 +131,8 @@ export type ProgressCtx = {
 	dumbbellsKg: readonly number[];
 	/** Gym: this is the second of the two versions that take turns. */
 	second?: boolean;
+	/** The last rating of the same movement in another workout. */
+	elsewhere?: Felt | null;
 	/** Gym: when she last trained anything at all. */
 	trainedAt?: number;
 	/** Gym: where her days begin and end; breaks are counted in calendar days. */
@@ -343,6 +351,26 @@ function advance(
 		return { ...s, ...up, sets: s.sets + 1, reason: "ADD_SET" };
 	return { ...s, atTop: 0, reason: "TOP_OF_LADDER" };
 }
+
+/** Reasons that are a step up. */
+const ADVANCES: ReadonlySet<Reason> = new Set([
+	"NEXT_VARIATION",
+	"NEXT_BAND",
+	"ADD_LOAD",
+	"ADD_SET",
+	"REP_CAP_20",
+	"SLOW_LOWERING",
+	"CALIBRATE_UP",
+]);
+
+/** The latest step up waits: the same once more. */
+const held = (s: PatternState, before: PatternState): PatternState => ({
+	...before,
+	exposures: s.exposures,
+	lastAt: s.lastAt,
+	calibrating: false,
+	reason: "HOLD",
+});
 
 /** One exposure applied to the state (§6.3 `next_pattern`). */
 export function step(
@@ -862,14 +890,14 @@ function gymExercise(
 	if (s.lastAt == null) return s;
 
 	// A low-energy week, or pain anywhere, stays on the last weight.
-	const held = ctx.hold && s.reason === "ADD_LOAD" && last != null;
+	const stay = ctx.hold && s.reason === "ADD_LOAD" && last != null;
 	const sameAgain = (reason: Reason, target: number): PatternState => ({
 		...s,
 		loadKg: last == null ? s.loadKg : Math.min(last, s.loadKg ?? last),
 		target,
 		reason,
 	});
-	if (held) s = { ...sameAgain("HOLD", hi), repMax: top(last) };
+	if (stay) s = { ...sameAgain("HOLD", hi), repMax: top(last) };
 	const seen = s.lastAt as number;
 	const off = days(seen, ctx.now);
 	const idle = days(Math.max(ctx.trainedAt ?? 0, seen), ctx.now);
@@ -902,7 +930,10 @@ function replayGym(
 	bumps: readonly Bump[],
 ): PatternState {
 	const { rank, out, back } = gymRank(ctx, exposures, bumps);
-	const s = gymExercise(ctx, rank, exposures);
+	const own = exposures.findLast(
+		(e) => e.exerciseId === ctx.ladder[rank]?.ex && e.reps.length > 0,
+	);
+	const s = gymAfter(ctx, gymExercise(ctx, rank, exposures), own);
 	// Said until it has been done at the gym; a home day with the same dumbbells doesn't count.
 	const notSince = (at: number) =>
 		!exposures.some(
@@ -919,6 +950,89 @@ function replayGym(
 		return { ...s, reason: "NEXT_VARIATION" };
 	const asked = bumps.some((b) => b.exerciseId === s.rung.ex);
 	return asked && s.exposures === 0 ? { ...s, reason: "HARDER" } : s;
+}
+
+/**
+ * The rating from another workout, while it is news: she has not done this slot since, and it is
+ * not from before a long break. So each one moves the slot once, by one step at most.
+ */
+function news(ctx: ProgressCtx, lastAt: number | null): Effort | null {
+	const felt = ctx.elsewhere;
+	if (!felt || felt.at <= (lastAt ?? 0)) return null;
+	return ctx.now - felt.at < HEALTH.reentryDays * DAY ? felt.effort : null;
+}
+
+/** At home: easy elsewhere brings the next step forward, hard elsewhere repeats the last time. */
+function homeAfter(
+	ctx: ProgressCtx,
+	s: PatternState,
+	before: PatternState,
+	last: Exposure | undefined,
+): PatternState {
+	const felt = news(ctx, s.lastAt);
+	if (!felt || felt === "good") return s;
+	const easy = felt === "easy";
+	// A harder version she asked for stays what she asked for.
+	if (s.reason === "HARDER") return s;
+	// Kept light, or a low week: nothing gets harder.
+	if (easy && (ctx.conservative || ctx.hold)) return s;
+	const reason = easy ? "EASY_ELSEWHERE" : "HARD_ELSEWHERE";
+	if (!last) {
+		// Not done here yet: a first time one step up from where it would start, or fewer reps there.
+		if (!easy) return timed(s.rung) ? s : { ...s, target: LO + 2, reason };
+		const to = advance(ctx, s, true);
+		if (to.rank === s.rank && to.loadKg === s.loadKg && to.band === s.band)
+			return s;
+		return {
+			...s,
+			rank: to.rank,
+			rung: to.rung,
+			tempo: to.tempo,
+			band: to.band,
+			loadKg: to.loadKg,
+			target: timed(to.rung) ? holdStart(to.rung) : HI,
+			reason,
+		};
+	}
+	const values = timed(s.rung) ? last.seconds : last.reps;
+	const weakest = values.length > 0 ? Math.min(...values) : s.target;
+	const [lo, hi] = timed(s.rung)
+		? [holdStart(s.rung), holdTop(s.rung)]
+		: [s.repMin, s.repMax];
+	const clamp = (n: number) => Math.max(lo, Math.min(n, hi));
+	if (!easy) {
+		if (ADVANCES.has(s.reason)) return { ...held(s, before), reason };
+		return s.reason === "ADD_REP" || s.reason === "ADD_TIME"
+			? { ...s, target: Math.min(s.target, clamp(weakest)), reason }
+			: s;
+	}
+	// What she did here last was hard: that says more.
+	if (last.effort === "hard" || last.effort === "couldnt_finish") return s;
+	if (s.reason !== "ADD_REP" && s.reason !== "ADD_TIME") return s;
+	const sooner = step(ctx, before, { ...last, effort: "easy" });
+	if (ADVANCES.has(sooner.reason)) return { ...sooner, reason };
+	const more = clamp(s.target + (timed(s.rung) ? HEALTH.holdStep : 1));
+	return more > s.target ? { ...s, target: more, reason } : s;
+}
+
+/**
+ * At the gym the weight follows what she does on the machine, as home days come more often than
+ * gym days and would otherwise stop it: easy elsewhere is one more rep, and hard elsewhere only
+ * makes the next step a small one.
+ */
+function gymAfter(ctx: ProgressCtx, s: PatternState, last?: Exposure) {
+	const felt = news(ctx, s.lastAt);
+	if (!last || !felt || felt === "good" || ctx.conservative) return s;
+	if (felt === "easy")
+		return s.reason === "MORE_REPS" && !ctx.hold && s.target < s.repMax
+			? { ...s, target: s.target + 1, reason: "EASY_ELSEWHERE" as const }
+			: s;
+	const load = ctx.loadOf(s.rung.ex);
+	const one =
+		(last.kg ?? 0) + (s.rung.step ?? (load.kind === "kg" ? load.step : 0));
+	return s.reason === "ADD_LOAD" && last.kg && (s.loadKg ?? 0) > one
+		? { ...s, loadKg: one, reason: "HARD_ELSEWHERE" as const }
+		: s;
 }
 
 /** The slot's state after all its exposures, as prescribed for a session starting `ctx.now`. */
@@ -943,26 +1057,9 @@ export function replay(
 		s = ev.b ? bump(ctx, s, ev.b) : step(ctx, s, ev.e as Exposure);
 	}
 	// The weekly gate (§6.4): a low-energy or low-completion week holds the latest advance.
-	if (
-		ctx.hold &&
-		exposures.length > 0 &&
-		[
-			"NEXT_VARIATION",
-			"NEXT_BAND",
-			"ADD_LOAD",
-			"ADD_SET",
-			"REP_CAP_20",
-			"SLOW_LOWERING",
-			"CALIBRATE_UP",
-		].includes(s.reason)
-	)
-		s = {
-			...before,
-			exposures: s.exposures,
-			lastAt: s.lastAt,
-			calibrating: false,
-			reason: "HOLD",
-		};
+	if (ctx.hold && exposures.length > 0 && ADVANCES.has(s.reason))
+		s = held(s, before);
+	else s = homeAfter(ctx, s, before, exposures.at(-1));
 	if (s.lastAt != null && ctx.now - s.lastAt >= HEALTH.reentryDays * DAY)
 		s = reenter(ctx, s);
 	return s;

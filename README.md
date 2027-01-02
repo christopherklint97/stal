@@ -77,7 +77,10 @@ behind a Cloudflare tunnel, and speaks English and Swedish.
     gym), with Stål's own entries for the gaps (band rows, chair and wall variations, carries).
     Reps rise within 8–15, then the next band, a heavier dumbbell or a harder variation; holds
     add 5 seconds. "How hard was it?" per exercise (Easy / Good / Hard / Max, in reps left), or
-    RPE or reps in reserve per set, drives it; holds have Easy / Good / Hard / Couldn't finish. Sets log as reps, band × reps, kg × reps or seconds. Too easy? "Harder version" (in an
+    RPE or reps in reserve per set, drives it; holds have Easy / Good / Hard / Couldn't finish.
+    A rating also reaches the same movement in the other workouts once: easy at the gym brings the
+    next step at home forward, hard keeps it where it is (and the other way round, more gently).
+    Sets log as reps, band × reps, kg × reps or seconds. Too easy? "Harder version" (in an
     exercise's menu, the swap list or its how-to sheet on Today) moves that movement one step up
     from now on, after a plain-words confirmation; not while light, pregnancy or postpartum mode
     or a pain flag keeps it easy. Placed at the bottom by her answers, an easy first time at the

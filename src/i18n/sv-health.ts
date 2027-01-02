@@ -455,6 +455,8 @@ export const health: Messages["health"] = {
 			"20 kg är den tomma stången, utan vikter. Börja där och känn efter.",
 		BAR_TOO_HEAVY:
 			"Stången var för tung förra gången, så här är samma lyft med hantlar. Vikten är per hand.",
+		EASY_ELSEWHERE: "Lite mer: rörelsen kändes lätt på förra passet.",
+		HARD_ELSEWHERE: "Lite lugnare: rörelsen kändes tung på förra passet.",
 	},
 	effort: {
 		q: "Hur kändes det?",

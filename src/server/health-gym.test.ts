@@ -1330,6 +1330,140 @@ describe("a rating in reps left counts like the old one per exercise", () => {
 	});
 });
 
+describe("how a movement felt in one workout steers the same one in the others", () => {
+	const SAT = MON - 2 * DAY;
+	/** The plan's next home exercise for a movement, dumbbells at home. */
+	const home = (u: RequestUser, p: string, now = MON) => {
+		const e = Object.values(today(u, now).sessions)
+			.flatMap((x) => x.full?.exercises ?? [])
+			.find((x) => x.slot === `${p}@db`);
+		if (!e) throw new Error(`no ${p} at home`);
+		return e;
+	};
+	const press = (u: RequestUser, o: Partial<Done>) =>
+		log(u, SAT, [
+			{ ex: "Leg_Press", slot: "squat@gym", reps: 10, kg: 30, ...o },
+		]);
+	/** Goblet squats at home before the gym day, as good as `reps`. */
+	const squats = (u: RequestUser, reps: number, times = 1, effort = "good") => {
+		for (let n = times; n > 0; n--)
+			log(u, SAT - n * 2 * DAY, [
+				{ ex: "Goblet_Squat", slot: "squat@db", reps, kg: 6, effort },
+			]);
+	};
+	const level = (e: PlannedExercise) => [e.exerciseId, e.loadKg, e.target];
+
+	test("easy at the gym: a rep more at home, or the next weight when the reps were there", () => {
+		const u = user();
+		squats(u, 9, 2);
+		const before = home(u, "squat");
+		press(u, { rir: [4, 4] });
+		const after = home(u, "squat");
+		expect(level(after)).toEqual([
+			"Goblet_Squat",
+			6,
+			(before.target as number) + 1,
+		]);
+		expect(after.reason).toBe("EASY_ELSEWHERE");
+
+		const top = user();
+		squats(top, 9);
+		log(top, SAT - DAY, [
+			{ ex: "Goblet_Squat", slot: "squat@db", reps: 15, kg: 6, effort: "good" },
+		]);
+		const waiting = home(top, "squat");
+		expect([waiting.exerciseId, waiting.loadKg]).toEqual(["Goblet_Squat", 6]);
+		press(top, { rir: [4, 4] });
+		const next = home(top, "squat");
+		expect([next.exerciseId, next.loadKg]).not.toEqual(["Goblet_Squat", 6]);
+	});
+
+	test("hard at the gym: no step up at home, once", () => {
+		const u = user();
+		squats(u, 15, 3);
+		const up = home(u, "squat");
+		expect([up.exerciseId, up.loadKg]).not.toEqual(["Goblet_Squat", 6]);
+		press(u, { rpe: 9.5 });
+		const kept = home(u, "squat");
+		expect([kept.exerciseId, kept.loadKg]).toEqual(["Goblet_Squat", 6]);
+		expect(kept.reason).toBe("HARD_ELSEWHERE");
+		// Done at home after it: the home ratings decide again.
+		log(u, MON, [
+			{ ex: "Goblet_Squat", slot: "squat@db", reps: 15, kg: 6, effort: "easy" },
+		]);
+		const again = home(u, "squat", MON + DAY);
+		expect([again.exerciseId, again.loadKg]).not.toEqual(["Goblet_Squat", 6]);
+	});
+
+	test("never done at home: it starts one step up, or with fewer reps", () => {
+		const start = (o: Partial<Done> | null) => {
+			const u = user();
+			if (o) press(u, o);
+			return home(u, "squat");
+		};
+		const plain = start(null);
+		expect(level(plain)).toEqual(["Goblet_Squat", 6, 15]);
+		expect(level(start({ rir: [2, 2] }))).toEqual(level(plain));
+		const [easy, hard] = [start({ rir: [4, 4] }), start({ rir: [0, 0] })];
+		expect(easy.reason).toBe("EASY_ELSEWHERE");
+		expect(level(easy)).toEqual(["Dumbbell_Squat", 6, 15]);
+		expect(hard.reason).toBe("HARD_ELSEWHERE");
+		expect(level(hard)).toEqual(["Goblet_Squat", 6, 10]);
+	});
+
+	test("exercises she adds herself count by their main muscle, an old rating doesn't", () => {
+		const u = user();
+		squats(u, 15, 3);
+		const up = level(home(u, "squat"));
+		log(u, SAT, [{ ex: "Leg_Extensions", reps: 12, kg: 20, rir: [1, 1] }]);
+		expect(home(u, "squat").reason).toBe("HARD_ELSEWHERE");
+		const other = user();
+		squats(other, 15, 3);
+		log(other, SAT, [
+			{ ex: "Machine_Bench_Press", reps: 12, kg: 20, rir: [1, 1] },
+		]);
+		expect(level(home(other, "squat"))).toEqual(up);
+	});
+
+	test("home to the gym: easy adds a rep, hard keeps the next weight a small step", () => {
+		const gym = (effort: string, reps: number, feel: string | null) => {
+			const u = user();
+			log(u, GYM - 7 * DAY, [
+				{ ex: "Leg_Press", slot: "squat@gym", reps, kg: 50, effort },
+			]);
+			if (feel)
+				log(u, GYM - 2 * DAY, [
+					{
+						ex: "Goblet_Squat",
+						slot: "squat@db",
+						reps: 10,
+						kg: 6,
+						effort: feel,
+					},
+				]);
+			const s = slotOf(u, GYM, "squat");
+			return [s?.loadKg as number, s?.target as number];
+		};
+		const [kg, reps] = gym("good", 8, null) as [number, number];
+		expect(gym("good", 8, "easy")).toEqual([kg, reps + 1]);
+		expect(gym("good", 8, "good")).toEqual([kg, reps]);
+		const [big] = gym("easy", 12, null) as [number, number];
+		const [small] = gym("easy", 12, "hard") as [number, number];
+		expect(small).toBeGreaterThan(50);
+		expect(small).toBeLessThan(big);
+	});
+
+	test("kept light: easy elsewhere changes nothing", () => {
+		const plan = (o: Partial<Done>) => {
+			const u = user({ screen: lightScreen() });
+			squats(u, 9, 2);
+			press(u, o);
+			return level(home(u, "squat"));
+		};
+		expect(plan({ rir: [4, 4] })).toEqual(plan({ rir: [2, 2] }));
+	});
+});
+
 describe("whose turn it is", () => {
 	const ROW = "Seated_Cable_Rows";
 	const PULLDOWN = "Wide-Grip_Lat_Pulldown";
