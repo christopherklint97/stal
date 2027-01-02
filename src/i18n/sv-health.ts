@@ -142,7 +142,8 @@ export const health: Messages["health"] = {
 			},
 			focusQ: "Vad ska styrkepassen lägga mest tid på?",
 			focus: { whole: "Hela kroppen", glutes: "Ben och rumpa först" },
-			focusHint: "Rygg, bröst och mage är med varje vecka oavsett.",
+			focusHint:
+				"Ben och rumpa hör till kroppens största muskler och gör mycket av jobbet i trappor, när du lyfter och när du går. Regelbunden träning ger mer energi, vilket du än väljer. Rygg och bröst är med varje vecka.",
 			careful:
 				"Vid graviditet, tiden efter en förlossning, smärta eller en lätt plan börjar allt försiktigt ändå.",
 		},
@@ -234,7 +235,7 @@ export const health: Messages["health"] = {
 		keepSome:
 			"Sluta varje set när du orkar 2–3 till. Du ska ha krafter kvar efter passet.",
 		gymWhy:
-			"De stora musklerna i ben och höfter gör det mesta av jobbet i trappor, när du lyfter och när du går. Därför kommer de först.",
+			"De stora musklerna i ben och höfter gör mycket av jobbet i trappor, när du lyfter och när du går. Därför kommer de först.",
 		restDay:
 			"Benen fick jobba hårt i går, så i dag är det vila. En promenad eller lite rörlighet går bra.",
 		suggested: "Förslag: {day}",

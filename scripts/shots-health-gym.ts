@@ -1,4 +1,4 @@
-// Screenshots of a gym day at iPhone size: the schedule step without and with a gym day, what Today
+// Screenshots of a gym day at iPhone size: the focus question, the schedule step without and with a gym day, what Today
 // plans when today is the gym day, the workout it starts and the week. Run via scripts/shots.sh
 // with SHOTS_SCRIPT=scripts/shots-health-gym.ts. LANGS=sv limits it to one language.
 import { mkdirSync } from "node:fs";
@@ -101,6 +101,12 @@ for (const lang of LANGS) {
 	await saveGoal({ gymDays: [] });
 	// Today first: the form starts from the browser's own copy of her answers.
 	await today();
+	await page.goto("/onboarding?step=6");
+	await page
+		.getByText(m.health.onboarding.start.focusHint)
+		.first()
+		.waitFor({ timeout: 120_000 });
+	await shot("gym-00-focus", true);
 	await page.goto("/onboarding?step=7");
 	await page
 		.getByText(m.health.onboarding.schedule.gymNoDay)
@@ -115,6 +121,8 @@ for (const lang of LANGS) {
 		.first()
 		.waitFor({ timeout: 60_000 });
 	await shot("gym-02-today", true);
+	// The workout is then open, so only the first language starts it.
+	if (lang !== LANGS[0]) continue;
 	await page
 		.getByRole("button", { name: m.health.today.start })
 		.first()

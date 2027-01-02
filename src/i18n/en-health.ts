@@ -142,7 +142,8 @@ export const health = {
 			},
 			focusQ: "What should strength sessions spend most time on?",
 			focus: { whole: "Whole body", glutes: "Legs and glutes first" },
-			focusHint: "Back, chest and core are in every week either way.",
+			focusHint:
+				"Your legs and glutes are among your biggest muscles and do much of the work on stairs, when you lift and when you walk. Regular training gives you more energy, whichever you choose. Back and chest are in every week.",
 			careful:
 				"In pregnancy, after a birth, with pain or on a light plan, everything still starts gently.",
 		},
@@ -234,7 +235,7 @@ export const health = {
 		keepSome:
 			"Stop each set when you could do 2–3 more. You should have energy left afterwards.",
 		gymWhy:
-			"The big leg and hip muscles do most of the work on stairs, when you lift and when you walk, so they come first.",
+			"The big leg and hip muscles do much of the work on stairs, when you lift and when you walk, so they come first.",
 		restDay:
 			"Your legs worked hard yesterday, so today is for rest. A walk or some mobility is fine.",
 		suggested: "Suggested {day}",
