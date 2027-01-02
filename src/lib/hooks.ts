@@ -5,7 +5,11 @@ import type { SessionPlan } from "#/engine/health/session.ts";
 import type { Checkin } from "#/engine/readiness.ts";
 import { DEFAULT_UI, type UiPrefs } from "#/engine/settings.ts";
 import { api } from "./api.ts";
-import type { ExerciseSummary, RoutineDto } from "./api-types.ts";
+import type {
+	ActiveSession,
+	ExerciseSummary,
+	RoutineDto,
+} from "./api-types.ts";
 import {
 	commit,
 	flush,
@@ -14,7 +18,12 @@ import {
 	useApp,
 	workoutCtx,
 } from "./app-store.ts";
-import { readinessOf, startPlanned, startSession } from "./workout.ts";
+import {
+	neverBegun,
+	readinessOf,
+	startPlanned,
+	startSession,
+} from "./workout.ts";
 
 /** The show/hide switches from Settings (all shown until the account says otherwise). */
 export function useUi(): UiPrefs {
@@ -24,6 +33,18 @@ export function useUi(): UiPrefs {
 export function useExerciseMap(): Map<string, ExerciseSummary> {
 	const list = useApp((s) => s.boot?.exercises);
 	return useMemo(() => new Map((list ?? []).map((e) => [e.id, e])), [list]);
+}
+
+/**
+ * The workout in progress. On Health & energy, one from an earlier day with nothing done in it
+ * doesn't count: starting another lets go of it.
+ */
+export function useUnfinished(now: number): ActiveSession | null {
+	const active = useApp((s) => s.active);
+	const boot = useApp((s) => s.boot);
+	return boot?.goal === "health" && neverBegun(active, boot.activeSession, now)
+		? null
+		: active;
 }
 
 /**
@@ -39,6 +60,7 @@ export function useStartWorkout() {
 		/** An extra workout on top of the plan: its plan item (src/lib/extra.ts). */
 		planItem: string | null = null,
 	) => {
+		if (getState().boot?.goal === "health") await letGoOfOld();
 		if (getState().active) {
 			await navigate({ to: "/workout" });
 			return;

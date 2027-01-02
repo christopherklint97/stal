@@ -57,15 +57,10 @@ import {
 	useFetch,
 	useStartWorkout,
 	useUi,
+	useUnfinished,
 } from "#/lib/hooks.ts";
 import { loadText } from "#/lib/set-view.ts";
-import {
-	ctxFor,
-	isTimedIn,
-	neverBegun,
-	plannedSets,
-	timedSets,
-} from "#/lib/workout.ts";
+import { ctxFor, isTimedIn, plannedSets, timedSets } from "#/lib/workout.ts";
 
 export const Route = createFileRoute("/")({ component: Today });
 
@@ -73,15 +68,10 @@ function Today() {
 	const t = useT();
 	const ready = useApp((s) => s.ready);
 	const boot = useApp((s) => s.boot);
-	const unfinished = useApp((s) => s.active);
 	const ui = useUi();
 	const start = useStartWorkout();
 	const now = useNow(30_000);
-	// A health workout from an earlier day with nothing done in it gives way to today's plan.
-	const active =
-		boot?.goal === "health" && neverBegun(unfinished, boot.activeSession, now)
-			? null
-			: unfinished;
+	const active = useUnfinished(now);
 	// The run plan, for today's run and the week strip.
 	const running = useFetch<RunningDto>(
 		ui.running && boot && boot.goal !== "health" ? "/api/running" : null,
