@@ -8,45 +8,50 @@ import {
 	sessions,
 	setLogs,
 } from "#/db/schema/index.ts";
+import { hasHarder } from "#/engine/health/ladders.ts";
 import {
 	CAN_DO,
 	defaultHealthProfile,
 	type HealthProfile,
 	packScreen,
 } from "#/engine/health/profile.ts";
-import type { PlannedExercise } from "#/engine/health/session.ts";
+import { legsLead, type PlannedExercise } from "#/engine/health/session.ts";
 import type { Region } from "#/engine/red-flags.ts";
+import { en } from "#/i18n/en.ts";
+import { sv } from "#/i18n/sv.ts";
 import { asUser, createTestUser } from "#/test/users.ts";
 import type { RequestUser } from "./context.ts";
 import { ensureExercises } from "./exercise-seed.ts";
 import { healthToday, logActivity, saveGoal, setOverride } from "./health.ts";
+import { harderVersion } from "./health-drafts.ts";
 
 beforeAll(() => ensureExercises(db));
 
 const DAY = 86_400_000;
 const MON = Date.parse("2026-11-30T09:00:00Z");
-const SAT = MON + 5 * DAY;
+/** The gym day of the general answers below: Friday. */
+const GYM = MON + 4 * DAY;
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-/** Made-up answers: dumbbells 3/5/10 at home, the gym on Saturdays, 30 minutes. */
+/** Made-up answers: dumbbells 4/6/12 at home, the gym on Fridays, 30 minutes. */
 function answers(over: Partial<HealthProfile> = {}) {
 	const { onboardedAt: _o, ...rest } = {
 		...defaultHealthProfile(MON),
 		equipment: {
 			items: ["dumbbells", "mat"] as HealthProfile["equipment"]["items"],
 			bands: [],
-			dumbbellsKg: [3, 5, 10],
+			dumbbellsKg: [4, 6, 12],
 			kettlebellsKg: [],
 			gym: "occasionally" as const,
 		} as HealthProfile["equipment"],
-		days: [2, 4, 5, 6] as HealthProfile["days"],
-		gymDays: [5] as HealthProfile["gymDays"],
+		days: [1, 3, 4, 5] as HealthProfile["days"],
+		gymDays: [4] as HealthProfile["gymDays"],
 		minutes: 30 as HealthProfile["minutes"],
-		canDo: ["squat", "push", "hinge", "pull"] as HealthProfile["canDo"],
+		canDo: [...CAN_DO],
 		focus: "glutes" as const,
 		activity: {
-			days: 2,
-			minutes: 20,
+			days: 3,
+			minutes: 15,
 			strengthDays: 0 as const,
 			walk30: "yes" as const,
 		},
@@ -244,6 +249,16 @@ const kgOf = (ss: Trained[], exercise: string) =>
 const rising = (kg: number[]) =>
 	kg.every((k, i) => i === 0 || k >= (kg[i - 1] as number));
 
+const slotOf = (u: RequestUser, now: number, p: string) =>
+	strength(u, now).full.exercises.find((e) => pattern(e) === p);
+/** The second version's leg exercise, so that the first version is next. */
+const stepUps = (u: RequestUser, at: number) =>
+	log(u, at, [{ ex: "Dumbbell_Step_Ups", slot: "lunge@gym", reps: 10, kg: 4 }]);
+const lightScreen = () => {
+	const { screen } = defaultHealthProfile(MON);
+	return { ...screen, ...packScreen({ chronic: true }, screen) };
+};
+
 /** A saved workout at the gym: no slots, so nothing says it was the plan's. */
 const SAVED: Done[] = [
 	{ ex: "Barbell_Hip_Thrust", reps: 10, kg: 25 },
@@ -256,8 +271,8 @@ const SAVED: Done[] = [
 
 describe("one gym day a week, the rest at home", () => {
 	test("the first gym day: version 1 in straight sets on her first weights", () => {
-		const { q, full } = strength(user(), SAT);
-		expect(q.day).toBe(5);
+		const { q, full } = strength(user(), GYM);
+		expect(q.day).toBe(4);
 		expect(table(full.exercises)).toEqual([
 			["Barbell_Hip_Thrust", 20, 2, 10],
 			["Leg_Press", 30, 2, 10],
@@ -277,22 +292,22 @@ describe("one gym day a week, the rest at home", () => {
 
 	test("the home session keeps her own dumbbells and its circuit", () => {
 		const { q, full } = strength(user(), MON, false);
-		expect(q.day).toBe(2);
+		expect(q.day).toBe(1);
 		expect(full.format).toBe("circuit");
 		expect(full.rounds).toBe(2);
 		expect(full.exercises.map((e) => [e.exerciseId, e.loadKg])).toEqual([
-			["stal-dumbbell-hip-thrust", 10],
-			["One-Arm_Dumbbell_Row", 10],
-			["Goblet_Squat", 10],
-			["Dumbbell_Floor_Press", 5],
-			["Stiff-Legged_Dumbbell_Deadlift", 10],
-			["Dead_Bug", null],
+			["stal-dumbbell-hip-thrust", 6],
+			["One-Arm_Dumbbell_Row", 6],
+			["Goblet_Squat", 6],
+			["Dumbbell_Floor_Press", 4],
+			["Stiff-Legged_Dumbbell_Deadlift", 6],
+			["Plank", null],
 		]);
 	});
 
 	test("the two versions take turns; hip thrust and deadlift are in both", () => {
 		const gym = live(user(), 4, "good").filter((s) => s.gym);
-		expect(gym.map((s) => s.day)).toEqual(["Sat", "Sat", "Sat", "Sat"]);
+		expect(gym.map((s) => s.day)).toEqual(["Fri", "Fri", "Fri", "Fri"]);
 		const second = [
 			"Barbell_Hip_Thrust",
 			"Dumbbell_Step_Ups",
@@ -314,7 +329,7 @@ describe("one gym day a week, the rest at home", () => {
 
 	test("a version she missed comes the next time", () => {
 		const u = user();
-		const gym = live(u, 3, "good", { skip: (w, d) => w === 1 && d === 5 });
+		const gym = live(u, 3, "good", { skip: (w, d) => w === 1 && d === 4 });
 		expect(
 			gym.filter((s) => s.gym).map((s) => (of(s, "squat") ? 1 : 2)),
 		).toEqual([1, 2]);
@@ -376,7 +391,7 @@ describe("one gym day a week, the rest at home", () => {
 
 	test("walks she doesn't log hold no weight back; low energy would", () => {
 		const u = user();
-		const ss = live(u, 4, "good", { skip: (_w, d) => d !== 5 });
+		const ss = live(u, 4, "good", { skip: (_w, d) => d !== 4 });
 		expect(kgOf(ss, "Barbell_Hip_Thrust").at(-1)).toBeGreaterThan(20);
 		// A week with nothing in between is no time away either: the whole session.
 		for (const s of ss) expect(s.ex.length).toBeGreaterThanOrEqual(5);
@@ -399,48 +414,47 @@ describe("the day after the gym", () => {
 			(q) => q.kind === "strength" && !q.done && !q.dropped && q.day === day,
 		);
 
-	test("no strength on Sunday after the plan's gym session", () => {
+	test("no strength the day after the plan's gym session", () => {
 		const u = user();
 		const ss = live(u, 3, "good");
-		expect(ss.some((s) => s.day === "Sun")).toBe(false);
+		expect(ss.some((s) => s.day === "Sat")).toBe(false);
 		expect(ss.filter((s) => s.week === 1).map((s) => s.day)).toEqual([
-			"Wed",
-			"Sat",
+			"Tue",
+			"Fri",
 		]);
 	});
 
 	test("nor after a saved workout with the legs in it, and Today offers something else", () => {
 		const u = user();
-		log(u, SAT, SAVED);
-		const sun = SAT + DAY;
-		expect(strengthOn(u, sun, 6)).toEqual([]);
-		const h = today(u, sun);
-		const next = h.queue.find((q) => q.id === h.nextUp);
-		expect(next?.kind).not.toBe("strength");
+		log(u, GYM, SAVED);
+		const next = GYM + DAY;
+		expect(strengthOn(u, next, 5)).toEqual([]);
+		const h = today(u, next);
+		const up = h.queue.find((q) => q.id === h.nextUp);
+		expect(up?.kind).not.toBe("strength");
 	});
 
 	test("a saved workout for the arms leaves the next day as it is", () => {
 		const arms = ["Seated_Cable_Rows", "Leverage_Chest_Press"];
 		const legs = user();
 		const other = user();
-		const tue = MON + DAY;
-		log(legs, tue, SAVED);
+		log(legs, MON, SAVED);
 		log(
 			other,
-			tue,
+			MON,
 			[...arms, ...arms].map((ex) => ({ ex, reps: 10, kg: 10 })),
 		);
-		const wed = tue + DAY;
-		expect(strengthOn(legs, wed, 2)).toEqual([]);
-		expect(strengthOn(other, wed, 2).length).toBe(1);
+		const tue = MON + DAY;
+		expect(strengthOn(legs, tue, 1)).toEqual([]);
+		expect(strengthOn(other, tue, 1).length).toBe(1);
 	});
 });
 
 describe("the first weight comes from what she has lifted", () => {
 	test("the same exercise in a saved workout sets it, in both directions", () => {
 		const u = user();
-		log(u, SAT - 3 * DAY, SAVED);
-		const { full } = strength(u, SAT);
+		log(u, GYM - 3 * DAY, SAVED);
+		const { full } = strength(u, GYM);
 		expect(full.exercises.map((e) => e.loadKg)).toEqual([
 			25, 45, 8, 20, 12.5, 25,
 		]);
@@ -449,12 +463,12 @@ describe("the first weight comes from what she has lifted", () => {
 
 	test("never another exercise's, and not from long ago", () => {
 		const u = user();
-		log(u, SAT - 3 * DAY, [
+		log(u, GYM - 3 * DAY, [
 			{ ex: "Barbell_Squat", reps: 10, kg: 50 },
 			{ ex: "Romanian_Deadlift", reps: 10, kg: 50 },
 		]);
-		log(u, SAT - 50 * DAY, [{ ex: "Leg_Press", reps: 10, kg: 90 }]);
-		const { full } = strength(u, SAT);
+		log(u, GYM - 50 * DAY, [{ ex: "Leg_Press", reps: 10, kg: 90 }]);
+		const { full } = strength(u, GYM);
 		expect(of({ ex: full.exercises } as Trained, "squat")?.loadKg).toBe(30);
 		expect(of({ ex: full.exercises } as Trained, "hinge")?.loadKg).toBe(8);
 	});
@@ -463,20 +477,16 @@ describe("the first weight comes from what she has lifted", () => {
 		const ss = live(user(), 3, "good");
 		const deadlift = (gym: boolean) =>
 			ss.filter((s) => s.gym === gym).map((s) => of(s, "hinge")?.loadKg);
-		expect(deadlift(true)[0]).toBe(10);
-		expect(new Set(deadlift(false))).toEqual(new Set([10]));
+		expect(deadlift(true)[0]).toBe(6);
+		expect(new Set(deadlift(false))).toEqual(new Set([6]));
 	});
 });
 
 describe("who the gym is kept light for", () => {
-	const screen = defaultHealthProfile(MON).screen;
 	const cases: [string, Partial<HealthProfile>, Region?][] = [
 		["a sore knee", {}, "knee"],
 		["a sore back", {}, "back"],
-		[
-			"light mode",
-			{ screen: { ...screen, ...packScreen({ chronic: true }, screen) } },
-		],
+		["light mode", { screen: lightScreen() }],
 		[
 			"pregnancy",
 			{ pregnancy: { status: "pregnant", since: "2026-10-01", due: null } },
@@ -502,8 +512,8 @@ describe("who the gym is kept light for", () => {
 			const u = user(over);
 			if (region) flag(u, region);
 			// At 65+ what she lifts counts; nothing logged, so the lightest.
-			if (name !== "65+") log(u, SAT - 3 * DAY, SAVED);
-			const { full } = strength(u, SAT);
+			if (name !== "65+") log(u, GYM - 3 * DAY, SAVED);
+			const { full } = strength(u, GYM);
 			const at = full.exercises.filter((e) => e.slot.endsWith("@gym"));
 			expect(at.length).toBeGreaterThan(1);
 			for (const e of at)
@@ -524,7 +534,7 @@ describe("other gym weeks", () => {
 				for (const minutes of [20, 30, 45, 60] as const) {
 					const { full, short } = strength(
 						user({ focus, canDo, minutes }),
-						SAT,
+						GYM,
 					);
 					const at = full.exercises;
 					expect(at.length).toBeGreaterThanOrEqual(4);
@@ -578,9 +588,9 @@ describe("other gym weeks", () => {
 
 	test("only the gym session is marked as one, also seen from the day before", () => {
 		const u = user();
-		const fri = today(u, SAT - DAY);
+		const fri = today(u, GYM - DAY);
 		const marked = fri.queue.filter((q) => q.gym);
-		expect(marked.map((q) => [q.kind, q.day])).toEqual([["strength", 5]]);
+		expect(marked.map((q) => [q.kind, q.day])).toEqual([["strength", 4]]);
 		expect(fri.sessions[marked[0]?.id as string]?.full.exercises[0]?.slot).toBe(
 			"glute@gym",
 		);
@@ -590,8 +600,8 @@ describe("other gym weeks", () => {
 		const u = user();
 		live(u, 1, "good");
 		for (const days of [
-			[2, 4, 5, 6],
-			[2, 4, 5],
+			[1, 3, 4, 5],
+			[1, 3, 4],
 		] as const) {
 			asUser(u, () =>
 				saveGoal(
@@ -599,10 +609,10 @@ describe("other gym weeks", () => {
 					MON + 7 * DAY,
 				),
 			);
-			const { q, full } = strength(u, SAT + 7 * DAY);
-			expect([q.day, q.version, q.minutes]).toEqual([5, "full", 30]);
+			const { q, full } = strength(u, GYM + 7 * DAY);
+			expect([q.day, q.version, q.minutes]).toEqual([4, "full", 30]);
 			expect(full.exercises.length).toBeGreaterThanOrEqual(5);
-			const h = today(u, SAT + 7 * DAY);
+			const h = today(u, GYM + 7 * DAY);
 			expect(h.nextUp).toBe(q.id);
 			expect(
 				h.queue.filter((x) => x.kind === "strength" && !x.dropped).length,
@@ -612,45 +622,41 @@ describe("other gym weeks", () => {
 
 	test("old gym logs load and jump nowhere", () => {
 		const u = user();
-		log(u, SAT - 4 * DAY, [
-			{
-				ex: "Goblet_Squat",
-				slot: "squat@gym",
-				reps: 15,
-				kg: 8,
-				effort: "good",
-			},
-			{ ex: "Butt_Lift_Bridge", slot: "glute@gym", reps: 15, effort: "good" },
-			{
-				ex: "Seated_Cable_Rows",
-				slot: "pull@gym",
-				reps: 12,
-				kg: 10,
-				effort: "good",
-			},
-		]);
-		const ctx = asUser(u, () => healthToday(SAT));
-		expect(ctx).not.toBeNull();
+		const old = (squat: number | null, row: number | null): Done[] => [
+			{ ex: "Goblet_Squat", slot: "squat@gym", reps: 12, kg: squat },
+			{ ex: "Butt_Lift_Bridge", slot: "glute@gym", reps: 15 },
+			{ ex: "Seated_Cable_Rows", slot: "pull@gym", reps: 12, kg: row },
+		];
+		log(u, GYM - 10 * DAY, old(8, 10));
+		log(u, GYM - 3 * DAY, old(8, 10));
 		// A bridge without weight is no level: the hip thrust starts on its first weight.
-		const { full } = strength(u, SAT);
-		expect(of({ ex: full.exercises } as Trained, "glute")?.loadKg).toBe(20);
+		expect(slotOf(u, GYM, "glute")?.loadKg).toBe(20);
 		// The goblet squat came before the step-ups, so this is the second version.
-		expect(of({ ex: full.exercises } as Trained, "pull")?.exerciseId).toBe(
-			"Wide-Grip_Lat_Pulldown",
-		);
-		log(u, SAT, [
-			{ ex: "Dumbbell_Step_Ups", slot: "lunge@gym", reps: 10, kg: 4 },
-		]);
-		const first = strength(u, SAT + 7 * DAY).full.exercises;
-		const by = (p: string) => of({ ex: first } as Trained, p);
-		expect(by("squat")).toMatchObject({
+		expect(slotOf(u, GYM, "pull")?.exerciseId).toBe("Wide-Grip_Lat_Pulldown");
+		stepUps(u, GYM);
+		const next = GYM + 7 * DAY;
+		expect(slotOf(u, next, "squat")).toMatchObject({
 			exerciseId: "Goblet_Squat",
 			loadKg: 10,
 		});
-		expect(by("pull")).toMatchObject({
+		expect(slotOf(u, next, "pull")).toMatchObject({
 			exerciseId: "Seated_Cable_Rows",
 			loadKg: 12.5,
 		});
+	});
+
+	test("old logs without a weight are no step up from the suggested one", () => {
+		const u = user();
+		log(u, GYM - 7 * DAY, [
+			{ ex: "Leg_Press", slot: "squat@gym", reps: 12, effort: "good" },
+			{ ex: "Seated_Cable_Rows", slot: "pull@gym", reps: 15, effort: "easy" },
+		]);
+		stepUps(u, GYM - 6 * DAY);
+		expect(slotOf(u, GYM, "squat")).toMatchObject({
+			loadKg: 30,
+			reason: "FIND_WEIGHT",
+		});
+		expect(slotOf(u, GYM, "pull")?.loadKg).toBe(15);
 	});
 
 	test("a swap she chose stays, with its own weights", () => {
@@ -665,24 +671,263 @@ describe("other gym weeks", () => {
 		expect(rising(thrust.map((e) => e?.loadKg as number))).toBe(true);
 	});
 
-	test("another exercise she logs in the slot is her choice until she goes back", () => {
-		const u = user();
-		const squat = (kg: number, ex: string, at: number) =>
-			log(u, at, [{ ex, slot: "squat@gym", reps: 10, kg, effort: "good" }]);
-		const lunge = (at: number) =>
-			log(u, at, [
-				{ ex: "Dumbbell_Step_Ups", slot: "lunge@gym", reps: 10, kg: 4 },
+	describe("another exercise in the workout", () => {
+		const squat = (u: RequestUser, week: number, kg: number, ex: string) => {
+			log(u, GYM + week * 7 * DAY, [
+				{ ex, slot: "squat@gym", reps: 10, kg, effort: "good" },
 			]);
-		squat(20, "Smith_Machine_Squat", SAT);
-		lunge(SAT + 7 * DAY);
-		const at = (now: number) =>
-			of({ ex: strength(u, now).full.exercises } as Trained, "squat");
-		expect(at(SAT + 14 * DAY)?.exerciseId).toBe("Smith_Machine_Squat");
-		squat(40, "Leg_Press", SAT + 14 * DAY);
-		lunge(SAT + 21 * DAY);
-		expect(at(SAT + 28 * DAY)).toMatchObject({
-			exerciseId: "Leg_Press",
-			loadKg: 40,
+			stepUps(u, GYM + (week + 1) * 7 * DAY);
+		};
+		const ex = (u: RequestUser, week: number) =>
+			slotOf(u, GYM + week * 7 * DAY, "squat")?.exerciseId;
+
+		test("once is a busy machine, twice in a row is her choice", () => {
+			const u = user();
+			squat(u, 0, 20, "Smith_Machine_Squat");
+			expect(ex(u, 2)).toBe("Leg_Press");
+			squat(u, 2, 20, "Smith_Machine_Squat");
+			expect(ex(u, 4)).toBe("Smith_Machine_Squat");
+			squat(u, 4, 40, "Leg_Press");
+			expect(ex(u, 6)).toBe("Smith_Machine_Squat");
+			squat(u, 6, 40, "Leg_Press");
+			expect(ex(u, 8)).toBe("Leg_Press");
+		});
+
+		test("with the plan's own in between it is never two in a row", () => {
+			const u = user();
+			squat(u, 0, 20, "Smith_Machine_Squat");
+			squat(u, 2, 30, "Leg_Press");
+			squat(u, 4, 20, "Smith_Machine_Squat");
+			expect(ex(u, 6)).toBe("Leg_Press");
+		});
+
+		test("begun on the one and finished on the other is that day only", () => {
+			const u = user();
+			for (const week of [0, 2]) {
+				log(u, GYM + week * 7 * DAY, [
+					{ ex: "Leg_Press", slot: "squat@gym", reps: 10, kg: 30, sets: 1 },
+					{ ex: "Goblet_Squat", slot: "squat@gym", reps: 10, kg: 10, sets: 1 },
+				]);
+				stepUps(u, GYM + (week + 1) * 7 * DAY);
+			}
+			expect(ex(u, 4)).toBe("Leg_Press");
+		});
+
+		test("chosen in the plan it counts at once", () => {
+			const u = user();
+			asUser(u, () =>
+				harderVersion({ slot: "squat@gym", apply: true }, GYM - DAY),
+			);
+			expect(ex(u, 0)).toBe("Smith_Machine_Squat");
 		});
 	});
+
+	test("the harder version is never just another exercise", () => {
+		const u = user();
+		const ask = (p: string, now: number) =>
+			asUser(u, () => harderVersion({ slot: `${p}@gym` }, now));
+		for (const now of [GYM, GYM + 7 * DAY]) {
+			for (const p of ["pull", "push", "abduct"]) {
+				const r = ask(p, now);
+				expect([p, r.ok]).toEqual([p, false]);
+				expect(
+					hasHarder(`${p}@gym`, slotOf(u, now, p)?.exerciseId as string),
+				).toBe(false);
+			}
+			if (now === GYM) live(u, 1, "good");
+		}
+		expect(ask("squat", GYM)).toMatchObject({ to: "Smith_Machine_Squat" });
+		expect(hasHarder("squat@gym", "Leg_Press")).toBe(true);
+	});
+});
+
+describe("what moves a gym weight, and what doesn't", () => {
+	const SLOT: Record<string, string> = {
+		Barbell_Hip_Thrust: "glute@gym",
+		Leg_Press: "squat@gym",
+		"Stiff-Legged_Dumbbell_Deadlift": "hinge@gym",
+	};
+	const ROWS = Object.entries(SLOT);
+	/** A gym session of the plan: hip thrust, leg press, deadlift. */
+	const gymDay = (
+		u: RequestUser,
+		at: number,
+		kg: [number, number, number],
+		o: Partial<Done> = {},
+	) =>
+		log(
+			u,
+			at,
+			ROWS.map(([ex, slot], i) => ({
+				ex,
+				slot,
+				reps: 12,
+				kg: kg[i],
+				effort: "good",
+				...o,
+			})),
+		);
+
+	test("a saved workout that was too hard gives less weight, not the same", () => {
+		const u = user();
+		log(u, GYM - 3 * DAY, [
+			{ ex: "Barbell_Hip_Thrust", reps: 2, kg: 60, effort: "couldnt_finish" },
+			{ ex: "Leg_Press", reps: 5, kg: 30, effort: "hard" },
+			{ ex: "Seated_Cable_Rows", reps: 10, kg: 20, effort: "hard" },
+			{ ex: "Leverage_Chest_Press", reps: 10, kg: 12.5 },
+		]);
+		expect(slotOf(u, GYM, "glute")).toMatchObject({
+			loadKg: 45,
+			reason: "LESS_LOAD",
+		});
+		expect(slotOf(u, GYM, "squat")).toMatchObject({
+			loadKg: 20,
+			reason: "LESS_LOAD",
+		});
+		// Hard, but all the reps: that is her weight.
+		expect(slotOf(u, GYM, "pull")?.loadKg).toBe(20);
+	});
+
+	test("a lighter workout at home doesn't pull the gym weight down; a heavier one lifts it", () => {
+		const deadlift = (reps: number, kg: number, effort = "good") => {
+			const u = user();
+			gymDay(u, GYM, [40, 60, 16], { reps: 10 });
+			log(u, GYM + 4 * DAY, [
+				{ ex: "Stiff-Legged_Dumbbell_Deadlift", reps, kg, effort },
+			]);
+			return slotOf(u, GYM + 7 * DAY, "hinge")?.loadKg;
+		};
+		expect(deadlift(12, 5)).toBe(16);
+		expect(deadlift(10, 20)).toBe(20);
+		// Too heavy at more than the plan's weight says nothing; at that weight it does.
+		expect(deadlift(3, 24, "couldnt_finish")).toBe(16);
+		expect(deadlift(3, 16, "couldnt_finish")).toBe(14);
+	});
+
+	test("away: two missed gym days keep the weight, longer is lighter, twelve weeks start over", () => {
+		const thrust = (days: number, over: Partial<HealthProfile> = {}) => {
+			const u = user(over);
+			for (let w = 0; w < 4; w++) gymDay(u, GYM + w * 7 * DAY, [60, 100, 20]);
+			const e = slotOf(u, GYM + (21 + days) * DAY, "glute");
+			return [e?.loadKg, e?.reason];
+		};
+		expect(thrust(7)).toEqual([65, "ADD_LOAD"]);
+		expect(thrust(21)).toEqual([60, "REENTRY"]);
+		expect(thrust(42)).toEqual([45, "REENTRY"]);
+		for (const weeks of [12, 26, 52])
+			expect(thrust(weeks * 7)).toEqual([20, "REENTRY"]);
+	});
+
+	test("away and then a light plan: the first weight again", () => {
+		const back = GYM + 36 * 7 * DAY;
+		const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
+		for (const [weeks, over] of [
+			[
+				36,
+				{
+					pregnancy: {
+						status: "postpartum" as const,
+						since: iso(back - 42 * DAY),
+						due: null,
+					},
+				},
+			],
+			[7, { screen: lightScreen() }],
+		] as const) {
+			const u = user(over);
+			const last = back - weeks * 7 * DAY;
+			gymDay(u, last - 7 * DAY, [60, 100, 20]);
+			gymDay(u, last, [60, 100, 20]);
+			stepUps(u, last + DAY);
+			expect(slotOf(u, back, "squat")?.loadKg).toBe(15);
+		}
+	});
+
+	test("two missed gym days never give a higher weight, whatever the hour or a day early", () => {
+		for (const off of [21 * DAY - 3_600_000, 21 * DAY + 3_600_000]) {
+			const u = user();
+			gymDay(u, GYM, [40, 60, 16]);
+			// Home goes on in between, so only the gym was away.
+			log(u, GYM + 18 * DAY, [
+				{ ex: "Goblet_Squat", slot: "squat@db", reps: 10, kg: 6 },
+			]);
+			expect(slotOf(u, GYM + off, "glute")).toMatchObject({
+				loadKg: 40,
+				reason: "REENTRY",
+			});
+		}
+		const early = user({ days: [1, 3, 5], gymDays: [3] });
+		gymDay(early, GYM, [40, 60, 16]);
+		log(early, GYM + 15 * DAY, [
+			{ ex: "Goblet_Squat", slot: "squat@db", reps: 10, kg: 6 },
+		]);
+		expect(slotOf(early, GYM + 20 * DAY, "glute")?.loadKg).toBe(40);
+	});
+
+	test("pain anywhere: no heavier weight and no third set, also on the other lifts", () => {
+		const next = (region?: Region) => {
+			const u = user();
+			for (let w = 0; w < 3; w++) gymDay(u, GYM + w * 7 * DAY, [40, 60, 16]);
+			if (region) flag(u, region);
+			return strength(u, GYM + 21 * DAY).full.exercises;
+		};
+		const at = (ex: PlannedExercise[], p: string) =>
+			ex.find((e) => pattern(e) === p);
+		expect(at(next(), "hinge")?.loadKg).toBe(18);
+		expect(at(next(), "glute")).toMatchObject({ loadKg: 45, sets: 3 });
+		for (const region of ["knee", "shoulder", "wrist"] as const) {
+			const ex = next(region);
+			expect(at(ex, "hinge")).toMatchObject({ loadKg: 16, reason: "HOLD" });
+			for (const e of ex) {
+				expect(e.sets).toBeLessThanOrEqual(2);
+				expect(e.reason).not.toBe("ADD_LOAD");
+			}
+		}
+	});
+
+	test("the third set waits for a last time that went well", () => {
+		const sets = (effort: string) => {
+			const u = user();
+			for (let w = 0; w < 3; w++) gymDay(u, GYM + w * 7 * DAY, [40, 60, 16]);
+			gymDay(u, GYM + 21 * DAY, [40, 60, 16], { effort });
+			return slotOf(u, GYM + 28 * DAY, "glute")?.sets;
+		};
+		expect(sets("good")).toBe(3);
+		expect(sets("easy")).toBe(3);
+		expect(sets("hard")).toBe(2);
+		expect(sets("couldnt_finish")).toBe(2);
+	});
+});
+
+test("the focus hint promises the same energy from either focus", () => {
+	const hint = (t: typeof sv | typeof en) =>
+		t.health.onboarding.start.focusHint;
+	expect(hint(sv)).toContain("vilket du än väljer");
+	expect(hint(en)).toContain("whichever you choose");
+});
+
+describe("the reason line", () => {
+	test("legs come first only where the session has them first", () => {
+		const plan = (...red: Region[]) => {
+			const u = user();
+			for (const region of red) flag(u, region, "red");
+			return strength(u, GYM).full;
+		};
+		expect(legsLead(plan())).toBe(true);
+		const without = plan("knee", "hip", "back");
+		expect(without.exercises.some((e) => e.slot.endsWith("@gym"))).toBe(true);
+		expect(legsLead(without)).toBe(false);
+		expect(legsLead(strength(user(), MON, false).full)).toBe(false);
+	});
+});
+
+test("a week with the gym on Saturday only", () => {
+	const u = user({ days: [2, 4, 5, 6], gymDays: [5] });
+	const ss = live(u, 2, "good");
+	expect(ss.map((s) => [s.week, s.day, s.gym])).toEqual([
+		[1, "Wed", false],
+		[1, "Sat", true],
+		[2, "Wed", false],
+		[2, "Sat", true],
+	]);
 });

@@ -143,7 +143,7 @@ export const health: Messages["health"] = {
 			focusQ: "Vad ska styrkepassen lägga mest tid på?",
 			focus: { whole: "Hela kroppen", glutes: "Ben och rumpa först" },
 			focusHint:
-				"Ben och rumpa hör till kroppens största muskler och gör mycket av jobbet i trappor, när du lyfter och när du går. Regelbunden träning ger mer energi, vilket du än väljer. Rygg och bröst är med varje vecka.",
+				"Ben och rumpa hör till kroppens största muskler och gör mycket av jobbet i trappor, när du lyfter och när du går. Regelbunden träning ger ofta mer energi, vilket du än väljer. Rygg och bröst är med varje vecka.",
 			careful:
 				"Vid graviditet, tiden efter en förlossning, smärta eller en lätt plan börjar allt försiktigt ändå.",
 		},

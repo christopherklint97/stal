@@ -21,8 +21,9 @@ import {
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import type { DailyCheckin, DayOption } from "#/engine/health/checkin.ts";
+import { hasHarder } from "#/engine/health/ladders.ts";
 import { modeNotes, type Weekday } from "#/engine/health/profile.ts";
-import type { SessionPlan } from "#/engine/health/session.ts";
+import { legsLead, type SessionPlan } from "#/engine/health/session.ts";
 import {
 	ACTIVITY_KINDS,
 	type ActivityKind,
@@ -398,7 +399,7 @@ function NextUp({
 				exerciseId={howTo?.id ?? null}
 				onOpenChange={(o) => !o && setHowTo(null)}
 			>
-				{howTo?.slot.includes("@") && (
+				{howTo?.slot.includes("@") && hasHarder(howTo.slot, howTo.id) && (
 					<HarderButton
 						onClick={() => {
 							setHarder(howTo.slot);
@@ -425,8 +426,7 @@ function NextUp({
 			{plan && item.kind === "strength" && h.mode === "normal" && (
 				<p className="mt-2 text-sm">
 					{t.health.today.keepSome}
-					{plan.exercises.some((e) => e.slot.endsWith("@gym")) &&
-						` ${t.health.today.gymWhy}`}
+					{legsLead(plan) && ` ${t.health.today.gymWhy}`}
 				</p>
 			)}
 			{plan && (

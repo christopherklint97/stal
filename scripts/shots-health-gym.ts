@@ -5,6 +5,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
 import {
+	CAN_DO,
 	defaultHealthProfile,
 	type HealthProfile,
 } from "../src/engine/health/profile.ts";
@@ -47,7 +48,7 @@ async function put(url: string, data: unknown) {
 	if (!r.ok()) throw new Error(`${url}: ${r.status()} ${await r.text()}`);
 }
 
-/** Made-up answers: the gym today and home days around it, dumbbells 3/5/10 kg, 30 minutes. */
+/** Made-up answers: the gym today and home days around it, dumbbells 4/6/12 kg, 45 minutes. */
 const weekday = (new Date().getDay() + 6) % 7;
 const days = [-3, -1, 0, 1].map((n) => (weekday + n + 7) % 7).sort();
 
@@ -59,13 +60,13 @@ function saveGoal(over: Partial<HealthProfile> = {}) {
 		equipment: {
 			...p.equipment,
 			items: ["dumbbells", "mat"],
-			dumbbellsKg: [3, 5, 10],
+			dumbbellsKg: [4, 6, 12],
 			gym: "occasionally",
 		},
 		days,
 		gymDays: [weekday],
-		minutes: 30,
-		canDo: ["squat", "push", "hinge", "pull"],
+		minutes: 45,
+		canDo: [...CAN_DO],
 		focus: "glutes",
 		tz: TZ,
 		...over,

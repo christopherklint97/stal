@@ -49,6 +49,7 @@ export type Rung = {
 	 * A variation between the basic movement and its dumbbell version. With dumbbells that fit,
 	 * progress passes it by (`nextStep`); it stays on the ladder as an easier version to choose
 	 * and so that what was logged on it still counts where it was. Without them it is a step.
+	 * At the gym: another exercise for the same muscles, not a harder one.
 	 */
 	alt?: true;
 	/**
@@ -161,8 +162,14 @@ export const LADDERS: Record<Pattern, Ladder> = {
 		db: [{ ex: "Dumbbell_Floor_Press", floor: true, supine: true }],
 		gym: [
 			{ ex: "Incline_Dumbbell_Press", turn: true, kg: [2, 4] },
-			{ ex: "Dumbbell_Bench_Press", supine: true, kg: [2, 4] },
-			{ ex: "Leverage_Chest_Press", main: true, kg: [5, 10], step: 2.5 },
+			{ ex: "Dumbbell_Bench_Press", supine: true, alt: true, kg: [2, 4] },
+			{
+				ex: "Leverage_Chest_Press",
+				main: true,
+				alt: true,
+				kg: [5, 10],
+				step: 2.5,
+			},
 		],
 	},
 	pull: {
@@ -185,8 +192,8 @@ export const LADDERS: Record<Pattern, Ladder> = {
 		],
 		gym: [
 			{ ex: "Face_Pull", kg: [5, 7.5] },
-			{ ex: "Wide-Grip_Lat_Pulldown", turn: true, kg: [7.5, 15] },
-			{ ex: "Seated_Cable_Rows", main: true, kg: [7.5, 15] },
+			{ ex: "Wide-Grip_Lat_Pulldown", turn: true, alt: true, kg: [7.5, 15] },
+			{ ex: "Seated_Cable_Rows", main: true, alt: true, kg: [7.5, 15] },
 		],
 	},
 	lunge: {
@@ -274,13 +281,13 @@ export const LADDERS: Record<Pattern, Ladder> = {
 				turn: true,
 				kg: [2.5, 5],
 			},
-			{ ex: "Thigh_Abductor", main: true, kg: [10, 20] },
+			{ ex: "Thigh_Abductor", main: true, alt: true, kg: [10, 20] },
 		],
 	},
 	legcurl: {
 		gym: [
 			{ ex: "Lying_Leg_Curls", kg: [5, 15], step: 2.5 },
-			{ ex: "Seated_Leg_Curl", main: true, kg: [10, 20], step: 2.5 },
+			{ ex: "Seated_Leg_Curl", main: true, alt: true, kg: [10, 20], step: 2.5 },
 		],
 	},
 };
@@ -442,7 +449,8 @@ export function ladderFor(
 	const last = ok.findLastIndex((r) => db.has(r.ex));
 	const passBy =
 		level === "db" && last >= 0 && dumbbellsFit(pattern, f.kg ?? []);
-	if (!passBy) ok = ok.map(({ alt: _, ...r }) => r);
+	if (!passBy && !(level === "gym" && L.gym))
+		ok = ok.map(({ alt: _, ...r }) => r);
 	return ok.length > 0
 		? ok
 		: (STANDING[pattern] ?? []).filter((r) => rungAllowed(r, f));
@@ -468,6 +476,15 @@ export function nextStep(ladder: readonly Rung[], rank: number): number {
 	let i = rank + 1;
 	while (ladder[i]?.alt) i += 1;
 	return i;
+}
+
+/** Whether "Harder version" has anything to offer: at the gym it is often only more weight. */
+export function hasHarder(slot: string, exerciseId: string): boolean {
+	const [pattern, level] = slot.split("@") as [Pattern, EquipLevel];
+	const ladder = LADDERS[pattern]?.gym;
+	if (level !== "gym" || !ladder) return true;
+	const at = ladder.findIndex((r) => r.ex === exerciseId);
+	return nextStep(ladder, at) < ladder.length;
 }
 
 /** The step below a rung. */

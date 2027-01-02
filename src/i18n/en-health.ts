@@ -143,7 +143,7 @@ export const health = {
 			focusQ: "What should strength sessions spend most time on?",
 			focus: { whole: "Whole body", glutes: "Legs and glutes first" },
 			focusHint:
-				"Your legs and glutes are among your biggest muscles and do much of the work on stairs, when you lift and when you walk. Regular training gives you more energy, whichever you choose. Back and chest are in every week.",
+				"Your legs and glutes are among your biggest muscles and do much of the work on stairs, when you lift and when you walk. Regular training often gives you more energy, whichever you choose. Back and chest are in every week.",
 			careful:
 				"In pregnancy, after a birth, with pain or on a light plan, everything still starts gently.",
 		},

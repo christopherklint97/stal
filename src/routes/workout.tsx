@@ -23,6 +23,7 @@ import { SetMenu } from "#/components/workout/set-menu.tsx";
 import { WarmupSheet } from "#/components/workout/warmup-sheet.tsx";
 import type { Group } from "#/engine/comeback.ts";
 import { groupOf } from "#/engine/groups.ts";
+import { hasHarder } from "#/engine/health/ladders.ts";
 import type { PlannedExercise } from "#/engine/health/session.ts";
 import { headline } from "#/engine/records.ts";
 import { addedKg, isBodyweightLoad } from "#/engine/settings.ts";
@@ -162,10 +163,14 @@ function WorkoutPage() {
 	const selectedEntry = active.entries.find((e) => e.id === entryMenu) ?? null;
 	const warmupEntry = active.entries.find((e) => e.id === warmupFor) ?? null;
 	const generalWarmup = generalWarmupEntry(active);
-	// A Health & energy strength slot (`pattern@level`) can go one rung up.
+	// A Health & energy strength slot (`pattern@level`) can go one rung up, where there is one.
 	const harderSlot = (entryId: string | null) => {
 		const e = active.entries.find((x) => x.id === entryId);
-		return e?.progression === "health" && e.slot?.includes("@") ? e.slot : null;
+		return e?.progression === "health" &&
+			e.slot?.includes("@") &&
+			hasHarder(e.slot, e.exerciseId)
+			? e.slot
+			: null;
 	};
 	const profile = boot.health?.profile;
 	const plain = !profile?.detailed;

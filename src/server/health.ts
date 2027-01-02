@@ -1255,7 +1255,9 @@ export function patternStates(
 			startRank: began ? placed : untested,
 			startSets: two ? Math.max(sets, HEALTH.setsTested) : sets,
 			conservative,
-			hold: gymAt >= 0 ? (c.gymHold ?? c.hold) : c.hold,
+			// At the gym pain anywhere also keeps the weights where they are.
+			hold: gymAt >= 0 ? (c.gymHold ?? c.hold) || flags.length > 0 : c.hold,
+			tz: c.p.tz,
 			second,
 			trainedAt,
 			// Placed at the bottom by her answers: an easy first time moves two rungs. Not at

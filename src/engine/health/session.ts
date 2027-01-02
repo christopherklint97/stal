@@ -5,6 +5,7 @@
 import {
 	BALANCE,
 	BAR_KG,
+	isLower,
 	type LadderFilter,
 	MOBILITY,
 	type Pattern,
@@ -400,6 +401,12 @@ function gymSession(input: {
 		exercises: ex,
 	};
 }
+
+/** A gym session that leads with the legs and hips (pain can take them out of it). */
+export const legsLead = (plan: SessionPlan): boolean => {
+	const [pattern, level] = (plan.exercises[0]?.slot ?? "").split("@");
+	return level === "gym" && isLower(pattern as Pattern);
+};
 
 /** A 5–10 minute mobility routine (two alternate); balance work is added at 65+. */
 export function mobilitySession(input: {
