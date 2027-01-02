@@ -53,7 +53,7 @@ function answers(over: Partial<HealthProfile> = {}) {
 			gym: "occasionally" as const,
 		},
 		days: [0, 2, 4, 5] as HealthProfile["days"],
-		gymDays: [2] as HealthProfile["gymDays"],
+		gymDays: [4] as HealthProfile["gymDays"],
 		minutes: 45 as const,
 		activity: {
 			days: 2,
@@ -277,7 +277,7 @@ describe("the week", () => {
 		const a = h.sessions["S-A"];
 		expect(a?.short.exercises.length).toBe(4);
 		expect(a?.short.rounds).toBe(2);
-		// Monday is a home day: dumbbell-level ladders; Wednesday is the gym.
+		// Monday is a home day: dumbbell-level ladders; Friday is the gym.
 		expect(a?.full.exercises[0]?.slot).toBe("squat@db");
 		// New rungs start on her lightest band and, at home, her lightest dumbbells.
 		const loadType = new Map(

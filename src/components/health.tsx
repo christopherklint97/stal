@@ -56,7 +56,9 @@ type Messages = ReturnType<typeof useT>;
 
 export function itemTitle(t: Messages, q: HealthQueueItem): string {
 	if (q.kind === "strength")
-		return format(t.health.today.strengthTitle, { label: q.label ?? "A" });
+		return q.gym
+			? t.health.today.gymTitle
+			: format(t.health.today.strengthTitle, { label: q.label ?? "A" });
 	if (q.kind === "mobility") return t.health.today.mobilityTitle;
 	return t.health.activity.kinds[q.modality ?? "brisk_walk"];
 }
@@ -185,7 +187,19 @@ export function HealthToday({
 				h.mode !== "blocked" &&
 				h.queue.length > 0 && (
 					<Card>
-						<p className="font-semibold">{t.health.today.allDone}</p>
+						<p className="font-semibold">
+							{/* Something is left, just not today: a heavy leg day yesterday. */}
+							{h.queue.some(
+								(q) =>
+									q.kind === "strength" &&
+									!q.extra &&
+									!q.done &&
+									!q.dropped &&
+									q.status === "planned",
+							)
+								? t.health.today.restDay
+								: t.health.today.allDone}
+						</p>
 					</Card>
 				)
 			)}
@@ -409,7 +423,11 @@ function NextUp({
 				<p className="mt-2 text-muted-foreground text-sm">{item.run.note}</p>
 			)}
 			{plan && item.kind === "strength" && h.mode === "normal" && (
-				<p className="mt-2 text-sm">{t.health.today.keepSome}</p>
+				<p className="mt-2 text-sm">
+					{t.health.today.keepSome}
+					{plan.exercises.some((e) => e.slot.endsWith("@gym")) &&
+						` ${t.health.today.gymWhy}`}
+				</p>
 			)}
 			{plan && (
 				<ul className="mt-2">

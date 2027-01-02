@@ -19,6 +19,7 @@ import { db } from "#/db/index.ts";
 import {
 	activities,
 	dailyCheckins,
+	exerciseMuscles,
 	exercises,
 	planWeeks,
 	runs,
@@ -36,6 +37,7 @@ import {
 } from "#/engine/health/checkin.ts";
 import {
 	filterOf,
+	gymStart,
 	isGluteExercise,
 	isLower,
 	type LadderFilter,
@@ -79,6 +81,7 @@ import {
 	replay,
 	startRank,
 	swapTo,
+	swapTop,
 } from "#/engine/health/progression.ts";
 import {
 	mobilitySession,
@@ -509,6 +512,75 @@ function weekDone(weekStart: string, tz: string): Week {
 	return w;
 }
 
+const LEG_MUSCLES = ["quadriceps", "hamstrings", "glutes"];
+
+/**
+ * Today and yesterday, where she did a heavy leg session: two or more leg exercises with weight,
+ * on a gym day of the plan or in a workout of her own with four exercises or more.
+ */
+function heavyLegDays(today: number, tz: string): Set<number> {
+	const rows = db
+		.select({
+			session: sessions.id,
+			at: sessions.startedAt,
+			tz: sessions.tz,
+			entry: sessionExercises.id,
+			slot: sessionExercises.slot,
+			kg: setLogs.weightKg,
+			muscle: exerciseMuscles.muscle,
+		})
+		.from(sessions)
+		.innerJoin(sessionExercises, eq(sessionExercises.sessionId, sessions.id))
+		.innerJoin(setLogs, eq(setLogs.sessionExerciseId, sessionExercises.id))
+		.leftJoin(
+			exerciseMuscles,
+			and(
+				eq(exerciseMuscles.exerciseId, sessionExercises.exerciseId),
+				eq(exerciseMuscles.role, "primary"),
+				inArray(exerciseMuscles.muscle, LEG_MUSCLES),
+			),
+		)
+		.where(
+			and(
+				mine(sessions),
+				isNull(sessions.deletedAt),
+				isNotNull(sessions.endedAt),
+				isNull(sessionExercises.deletedAt),
+				isNull(setLogs.deletedAt),
+				isNotNull(setLogs.completedAt),
+				ne(setLogs.setType, "warmup"),
+				gte(sessions.startedAt, (today - 2) * 86_400_000),
+			),
+		)
+		.all();
+	const done = new Map<
+		string,
+		{ day: number; all: Set<string>; legs: Set<string>; gym: boolean }
+	>();
+	for (const r of rows) {
+		const day = localDay(r.at, r.tz || tz);
+		if (day !== today && day !== today - 1) continue;
+		const s = done.get(r.session) ?? {
+			day,
+			all: new Set(),
+			legs: new Set(),
+			gym: false,
+		};
+		// A home session of the plan is not the heavy one.
+		const gym = r.slot?.endsWith("@gym") === true;
+		s.gym ||= gym;
+		s.all.add(r.entry);
+		if ((gym || !r.slot) && (r.kg ?? 0) > 0 && r.muscle != null)
+			s.legs.add(r.entry);
+		done.set(r.session, s);
+	}
+	return new Set(
+		[...done.values()]
+			.filter((s) => s.legs.size >= 2 && (s.gym || s.all.size >= 4))
+			.map((s) => s.day),
+	);
+}
+
 function historyOf(weekStart: string, tz: string): WeekHistory | null {
 	const row = db
 		.select()
@@ -844,7 +916,13 @@ export function removeExtraItem(id: string, now = Date.now()): void {
 
 // --- pattern states and sessions ---
 
-function exposures(): Map<string, Exposure[]> {
+/** Her logged exercises: by health slot, and by exercise wherever they were done. */
+type Logged = {
+	slots: ReadonlyMap<string, Exposure[]>;
+	exercises: ReadonlyMap<string, { slot: string | null; e: Exposure }[]>;
+};
+
+function exposures(): Logged {
 	const rows = db
 		.select({
 			entry: sessionExercises.id,
@@ -863,7 +941,6 @@ function exposures(): Map<string, Exposure[]> {
 		.where(
 			and(
 				mine(sessionExercises),
-				isNotNull(sessionExercises.slot),
 				isNull(sessionExercises.deletedAt),
 				isNull(sessions.deletedAt),
 				isNotNull(sessions.endedAt),
@@ -874,10 +951,10 @@ function exposures(): Map<string, Exposure[]> {
 		)
 		.orderBy(asc(sessions.startedAt), asc(setLogs.position))
 		.all();
-	const byEntry = new Map<string, { slot: string; e: Exposure }>();
+	const byEntry = new Map<string, { slot: string | null; e: Exposure }>();
 	for (const r of rows) {
 		const cur = byEntry.get(r.entry) ?? {
-			slot: r.slot as string,
+			slot: r.slot,
 			e: {
 				at: r.at,
 				exerciseId: r.exerciseId,
@@ -896,10 +973,50 @@ function exposures(): Map<string, Exposure[]> {
 		if (r.band) cur.e.band = r.band;
 		byEntry.set(r.entry, cur);
 	}
-	const out = new Map<string, Exposure[]>();
-	for (const { slot, e } of byEntry.values())
-		out.set(slot, [...(out.get(slot) ?? []), e]);
-	return out;
+	const slots = new Map<string, Exposure[]>();
+	const exercisesDone = new Map<
+		string,
+		{ slot: string | null; e: Exposure }[]
+	>();
+	const push = <T>(m: Map<string, T[]>, k: string, x: T) => {
+		const list = m.get(k);
+		if (list) list.push(x);
+		else m.set(k, [x]);
+	};
+	for (const x of byEntry.values()) {
+		if (x.slot) push(slots, x.slot, x.e);
+		push(exercisesDone, x.e.exerciseId, x);
+	}
+	return { slots, exercises: exercisesDone };
+}
+
+/** How far back a weight she lifted outside the gym slot still says what to start with. */
+const KNOWN_WEIGHT_DAYS = 42;
+
+/**
+ * A gym slot's logs with what she has done on the same exercises elsewhere: a saved workout at
+ * the gym, or a home day until she has done it at the gym. Never from another exercise.
+ */
+function withOutside(
+	own: readonly Exposure[],
+	ladder: readonly { ex: string }[],
+	logged: Logged,
+	now: number,
+): Exposure[] {
+	const counted = new Set(own);
+	const more = ladder.flatMap(({ ex }) => {
+		const first = own.find((e) => e.exerciseId === ex)?.at ?? now;
+		return (logged.exercises.get(ex) ?? [])
+			.filter(
+				({ slot, e }) =>
+					!counted.has(e) &&
+					e.kg != null &&
+					e.at >= first - KNOWN_WEIGHT_DAYS * 86_400_000 &&
+					(slot == null || e.at < first),
+			)
+			.map(({ e }) => ({ ...e, outside: true }));
+	});
+	return [...own, ...more].sort((a, b) => a.at - b.at);
 }
 
 const LOAD_STEP: Record<string, number> = {
@@ -983,8 +1100,21 @@ export type StatesCtx = {
 	p: HealthProfile;
 	mode: HealthMode;
 	hold: boolean;
+	/**
+	 * At the gym only low energy holds the weights: what she did there says how it went, and with
+	 * one gym day a week a few missed walks would otherwise stop them for good.
+	 */
+	gymHold?: boolean;
+	/** Which of the two gym versions (default: the one after the last she did). */
+	turn?: "A" | "B";
 	now: number;
 };
+
+/** The gym version that is next: they take turns, the one with the leg press first. */
+function gymTurn(logged: Logged): "A" | "B" {
+	const last = (p: Pattern) => logged.slots.get(`${p}@gym`)?.at(-1)?.at ?? 0;
+	return last("squat") > last("lunge") ? "B" : "A";
+}
 
 /**
  * Patterns kept on reps only: light, pregnancy or postpartum mode, or an amber flag (or a joint
@@ -1041,7 +1171,7 @@ export const ladderFilter = (
 function loggedIn(
 	pattern: Pattern,
 	level: EquipLevel,
-	logged: ReadonlyMap<string, Exposure[]>,
+	{ slots: logged }: Logged,
 	glutes: boolean,
 ): Exposure[] {
 	const own = logged.get(`${pattern}@${level}`) ?? [];
@@ -1081,6 +1211,11 @@ export function patternStates(
 		PATTERNS.map((p) => [p, ladderFor(p, level, filter)]),
 	);
 	const loadOf = loadKinds([...ladders.values()].flat().map((r) => r.ex));
+	const second = (c.turn ?? gymTurn(logged)) === "B";
+	const trainedAt = Math.max(
+		0,
+		...[...logged.exercises.values()].map((xs) => xs.at(-1)?.e.at ?? 0),
+	);
 	const out = new Map<Pattern, PatternState>();
 	for (const pattern of PATTERNS) {
 		const regions = PATTERN_REGIONS[pattern];
@@ -1098,11 +1233,15 @@ export function patternStates(
 		const placed = tested
 			? startOn(pattern, level, filter, from, { older })
 			: untested;
-		const own = loggedIn(pattern, level, logged, filter.glutes === true);
+		const gymAt = gymStart(level, ladder);
+		const inSlot = loggedIn(pattern, level, logged, filter.glutes === true);
+		const own =
+			gymAt >= 0 ? withOutside(inSlot, ladder, logged, c.now) : inSlot;
 		// A tick made after she began lower down moves nothing: there the logs decide.
 		const first = own[0];
 		const began =
 			!first ||
+			gymAt >= 0 ||
 			ladder.findLastIndex((r) => r.ex === first.exerciseId) >= placed;
 		const sets = c.p.activity.strengthDays === 0 ? 1 : HEALTH.setsStart[tier];
 		// What she has shown she can do starts at two sets, like somebody who trains.
@@ -1116,11 +1255,13 @@ export function patternStates(
 			startRank: began ? placed : untested,
 			startSets: two ? Math.max(sets, HEALTH.setsTested) : sets,
 			conservative,
-			hold: c.hold,
+			hold: gymAt >= 0 ? (c.gymHold ?? c.hold) : c.hold,
+			second,
+			trainedAt,
 			// Placed at the bottom by her answers: an easy first time moves two rungs. Not at
 			// 65+ on the legs and hips, which already start one easier for a reason.
 			fastStart: !easiest && tier === "inactive" && !(older && lower),
-			tested: tested && !(older && lower),
+			tested: tested && !(older && (lower || gymAt >= 0)),
 			lightest: sore,
 			bands: c.p.equipment.bands,
 			dumbbellsKg: kg,
@@ -1130,7 +1271,8 @@ export function patternStates(
 		let s = replay(ctx, own, bumps[slot] ?? []);
 		const swap = swaps?.[slot];
 		const at = swap ? ladder.findIndex((r) => r.ex === swap) : -1;
-		if (at >= 0 && at <= s.rank) s = swapTo(ctx, s, at);
+		if (at >= 0 && at <= swapTop(level, ladder, s.rank))
+			s = swapTo(ctx, s, at, own);
 		out.set(pattern, s);
 	}
 	return out;
@@ -1155,36 +1297,68 @@ export function healthToday(now = Date.now()): HealthDto | null {
 	const glutes = legsFirst({ p, mode, now });
 	const row = glutes ? stored : withoutThird(stored, done.done, now);
 	const strengthToday = done.strengthDays.has(today);
-	const shuffled = reshuffle(row.queue, done.done, wd, p, strengthToday);
+	// The day after a heavy leg day is no strength day: today after yesterday's, tomorrow after
+	// today's.
+	const legDays = heavyLegDays(todayN, p.tz);
+	const legsRest = legDays.has(todayN - 1);
+	const shuffled = reshuffle(
+		row.queue,
+		done.done,
+		wd,
+		p,
+		strengthToday,
+		new Set([...legDays].map((d) => wd + d + 1 - todayN)),
+	);
 	const runs = runItems(run, row.weekStart, wd, done.done);
 	for (const r of runs) if (r.done) done.done.add(r.id);
 	const queue = sortQueue([...shuffled.queue, ...runs]);
 	const runOf = new Map(runs.map((r) => [r.id, r.run]));
 	const next =
-		mode === "blocked" ? null : nextUp(queue, done.done, strengthToday, wd);
+		mode === "blocked"
+			? null
+			: nextUp(queue, done.done, strengthToday, wd, legsRest);
 	const checkin = checkins.find((c) => c.date === today) ?? null;
 	const earlier = checkins.filter((c) => c.date !== today);
 	const off = daysOff(todayN, p.tz);
-	const welcomeBack = off != null && off >= HEALTH.welcomeBackDays;
 	const last = historyOf(isoOf(weekOf(todayN) - 7), p.tz);
-	const hold =
-		well.flags.includes("ENERGY_TREND_LOW") ||
-		(last != null && last.completion < 0.7);
+	const lowEnergy = well.flags.includes("ENERGY_TREND_LOW");
+	const hold = lowEnergy || (last != null && last.completion < 0.7);
 	const logged = exposures();
 	const easy = conservativeMode(mode);
 	const glutesRest = !glutes && mode === "normal" && p.focus === "glutes";
 	const sessionsOut: HealthDto["sessions"] = {};
 	const ovr = overrides();
+	const onGymDay = (q: QueueItem) => levelForDay(p, q.day) === "gym";
+	// A session planned for the gym stays the gym one, also when she looks at it the day before.
+	const levelOf = (q: QueueItem) =>
+		levelForDay(p, q.id === next?.id && !onGymDay(q) ? wd : q.day);
+	// From one weekly gym day to the next is no time away.
+	const welcomeBack =
+		off != null &&
+		off >=
+			(next?.kind === "strength" && levelOf(next) === "gym"
+				? HEALTH.reentryDays
+				: HEALTH.welcomeBackDays);
+	// The two gym versions take turns, from the one she did last.
+	let turn = gymTurn(logged);
 	let mobilityN = 0;
 	for (const q of queue) {
 		if (q.kind === "mobility") mobilityN += 1;
 		if (done.done.has(q.id) || q.status !== "planned" || q.dropped) continue;
 		if (q.kind === "strength" && q.label) {
-			const level = levelForDay(p, q.id === next?.id ? wd : q.day);
-			const states = patternStates({ p, mode, hold, now }, level, logged, ovr);
+			const level = levelOf(q);
+			const gym = level === "gym";
+			const states = patternStates(
+				{ p, mode, hold, gymHold: lowEnergy, turn, now },
+				level,
+				logged,
+				ovr,
+			);
+			const label = gym ? turn : q.label;
+			if (gym) turn = turn === "A" ? "B" : "A";
 			const build = (version: "full" | "short", e: boolean): SessionPlan =>
 				strengthSession({
-					label: q.label ?? "A",
+					label,
 					minutes: q.minutes,
 					version,
 					states,
@@ -1235,6 +1409,7 @@ export function healthToday(now = Date.now()): HealthDto | null {
 		queue: queue.map((q) => ({
 			...q,
 			done: done.done.has(q.id),
+			gym: q.kind === "strength" && levelOf(q) === "gym",
 			date: isoOf(dayOf(row.weekStart) + q.day),
 			...(runOf.has(q.id) ? { run: runOf.get(q.id) } : {}),
 		})),

@@ -1,12 +1,18 @@
 // Coach tools for the Health & energy goal (research 05 §6.5): the week, check-in summaries and
 // their movement patterns, in plain words rather than training numbers, plus the drafts this
 // profile allows. The strength-only tools (e1RM trends, volume, the programme) aren't offered.
-import { nextStep, PATTERNS, type Pattern } from "#/engine/health/ladders.ts";
+import {
+	LADDERS,
+	nextStep,
+	PATTERNS,
+	type Pattern,
+} from "#/engine/health/ladders.ts";
 import {
 	type EquipLevel,
 	levelForDay,
 	type Weekday,
 } from "#/engine/health/profile.ts";
+import { swapTop } from "#/engine/health/progression.ts";
 import { ACTIVITY_KINDS } from "#/engine/health/week.ts";
 import type { HealthDto } from "#/lib/api-types.ts";
 import { legsFirst, overrides, patternStates } from "../health.ts";
@@ -51,6 +57,8 @@ export const WEEK_WHY: Record<string, string> = {
 	STRENGTH_TO_SHORT: "a strength session became the 10-minute version to fit",
 	DROP_AEROBIC: "a cardio session was left out because the week got short",
 	DROP_STRENGTH: "a strength session was left out because the week got short",
+	REST_AFTER_LEGS:
+		"no strength the day after a heavy leg day: a walk, mobility or rest instead",
 };
 
 /** Progression reason codes, in plain words. */
@@ -73,6 +81,10 @@ export const STEP_WHY: Record<string, string> = {
 	REENTRY: "easier after a break",
 	HOLD: "holding steady this week",
 	SWAPPED: "the version they chose instead",
+	FIND_WEIGHT:
+		"first time on it at the gym: a cautious suggestion, they find the weight themselves",
+	MORE_REPS: "the same weight for a rep or two more",
+	LESS_LOAD: "a little lighter, the last time was too heavy",
 };
 
 const MOVEMENT: Record<Pattern, string> = {
@@ -84,6 +96,8 @@ const MOVEMENT: Record<Pattern, string> = {
 	core: "core",
 	carry: "carry",
 	glute: "glutes (bridge or hip thrust)",
+	abduct: "side of the hips (small machine)",
+	legcurl: "back of the thighs (small machine)",
 };
 
 function week(h: HealthDto, data: CoachData) {
@@ -109,7 +123,9 @@ function week(h: HealthDto, data: CoachData) {
 			kind: q.kind,
 			what:
 				q.kind === "strength"
-					? `strength ${q.label ?? ""}`.trim()
+					? q.gym
+						? "gym full body"
+						: `strength ${q.label ?? ""}`.trim()
 					: q.kind === "mobility"
 						? "mobility"
 						: (q.modality ?? "brisk_walk"),
@@ -204,8 +220,10 @@ function patterns(h: HealthDto, data: CoachData) {
 		for (const pattern of PATTERNS) {
 			const slot = `${pattern}@${level}`;
 			const s = states.get(pattern);
-			// Only sessions led by legs and glutes have the glute slot.
-			if (pattern === "glute" && !legsFirst(c)) continue;
+			// Only sessions led by legs and glutes have the glute slot and its small extras.
+			if (["glute", "abduct", "legcurl"].includes(pattern) && !legsFirst(c))
+				continue;
+			if (level !== "gym" && !LADDERS[pattern].none) continue;
 			if (!s) {
 				out.push({ slot, movement: MOVEMENT[pattern], paused: true });
 				continue;
@@ -227,14 +245,14 @@ function patterns(h: HealthDto, data: CoachData) {
 				kg: e.loadKg,
 				nextTime: STEP_WHY[e.reason] ?? e.reason,
 				sameOrEasierOptions: ladder
-					.slice(0, s.rank + 1)
+					.slice(0, swapTop(level, ladder, s.rank) + 1)
 					.map((r) => ({ exerciseId: r.ex, name: data.name(r.ex) })),
 				nextHarderVersion: harder ? data.name(harder.ex) : null,
 			});
 		}
 	}
 	return {
-		note: "Swaps may only go to the current or an easier option in the same slot. Harder versions come from the plan, never from a swap.",
+		note: "Swaps may only go to the current or an easier option in the same slot. Harder versions come from the plan, never from a swap. At the gym progress is more weight on the same exercise; another exercise is only ever the user's own choice.",
 		patterns: out,
 	};
 }

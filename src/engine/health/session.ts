@@ -1,8 +1,10 @@
 // Session builder (research 05 §3.1, §6.2): full-body strength in three formats by the time she
 // has (circuit up to 20 min, paired sets up to 30, full session beyond), every session with a
-// 10-minute version (4 patterns × 2 rounds), and short mobility routines.
+// 10-minute version (4 patterns × 2 rounds), and short mobility routines. Gym days are straight
+// sets, one machine at a time.
 import {
 	BALANCE,
+	BAR_KG,
 	type LadderFilter,
 	MOBILITY,
 	type Pattern,
@@ -43,6 +45,8 @@ export type PlannedExercise = {
 	restS: number;
 	supersetGroup: string | null;
 	reason: Reason | null;
+	/** Lighter sets before the first one (the first lift of a gym session). */
+	warmup?: { kg: number; reps: number }[];
 };
 
 export type SessionFormat = "circuit" | "pairs" | "full" | "mobility";
@@ -117,6 +121,8 @@ export function strengthSession(input: {
 	/** The focus is chosen but rests (pain): nothing gets more sets than it had with it. */
 	glutesRest?: boolean;
 }): SessionPlan {
+	if ([...input.states.values()].some((s) => s.level === "gym"))
+		return gymSession(input);
 	if (input.glutes) return legsFirstSession(input);
 	const had = input.glutesRest ? legsFirstSession(input) : null;
 	const order = ORDERS[input.label].filter((p) => input.states.has(p));
@@ -277,6 +283,119 @@ function legsFirstSession(input: {
 	return {
 		format: pairs ? "pairs" : "full",
 		minutes: shownMinutes(ex, input.minutes),
+		rounds: 1,
+		exercises: ex,
+	};
+}
+
+/** Walking to the next machine, setting it and loading it. */
+const GYM_CHANGE_S = 45;
+const GYM_REST = { lift: 90, small: 60, warmup: 45 };
+const LIFTS: readonly Pattern[] = ["glute", "squat", "lunge", "hinge"];
+
+const gymTotal = (es: PlannedExercise[]) =>
+	total(es) +
+	es.reduce(
+		(n, e) =>
+			n +
+			GYM_CHANGE_S +
+			(e.warmup ?? []).reduce((m, w) => m + w.reps * 3 + GYM_REST.warmup, 0),
+		0,
+	);
+
+/** One or two lighter sets up to the first weight; a bare bar is preceded by no weight at all. */
+function gymWarmup(s: PatternState): { kg: number; reps: number }[] {
+	const kg = s.loadKg;
+	if (kg == null) return [];
+	const step = s.rung.step ?? 5;
+	const at = (part: number) => {
+		const w = Math.floor((kg * part) / step) * step;
+		return s.rung.bar && w < BAR_KG ? (kg > BAR_KG ? BAR_KG : 0) : w;
+	};
+	const first = { kg: at(0.5), reps: 10 };
+	const second = { kg: at(0.75), reps: 5 };
+	return kg >= 40 && second.kg > first.kg ? [first, second] : [first];
+}
+
+/**
+ * A gym day: straight sets on one exercise after another, the heavy legs and hips while she is
+ * fresh, then one pull and one push, then the small things if the minutes allow. Two sets each;
+ * the first lift gets a third once she has worked up to it, and the small machines one until then.
+ * Two versions take turns (label A and B): leg press or step-ups, row or pulldown, and so on.
+ */
+function gymSession(input: {
+	label: "A" | "B" | "C";
+	minutes: number;
+	version: "full" | "short";
+	states: ReadonlyMap<Pattern, PatternState>;
+	easy: boolean;
+	glutes?: boolean;
+	glutesRest?: boolean;
+}): SessionPlan {
+	const { minutes, easy } = input;
+	const short = input.version === "short";
+	const has = (p: Pattern) => input.states.has(p);
+	const st = (p: Pattern) => input.states.get(p) as PatternState;
+	const leg = input.label === "B" ? "lunge" : "squat";
+	const legs: Pattern[] = (
+		input.glutes ? LEGS_FIRST[input.label] : ([leg, "hinge"] as Pattern[])
+	).filter(has);
+	const upper = (["pull", "push"] as Pattern[]).filter(has);
+	const small: Pattern[] = input.glutes
+		? ["abduct", "legcurl", "core"]
+		: ["core", "carry"];
+	const most = short
+		? 3
+		: minutes <= 20
+			? 4
+			: minutes <= 30
+				? input.glutes
+					? 6
+					: 5
+				: minutes <= 40
+					? 6
+					: 8;
+	// Short on time the deadlift waits for the longer session before the pull or the push does.
+	const order = [
+		...legs.slice(0, Math.max(1, most - upper.length)),
+		...upper,
+		...small.filter(has),
+	].slice(0, most);
+	let ex = order.map((p, i): PlannedExercise => {
+		const s = st(p);
+		const third = i === 0 && s.workedUp && !short && !input.glutesRest;
+		const sets = third
+			? 3
+			: i < 2
+				? 2
+				: small.includes(p) && !s.workedUp
+					? 1
+					: Math.min(s.sets, 2);
+		const e = planned(
+			s,
+			short && i > 0 ? 1 : easy ? Math.max(1, sets - 1) : sets,
+			LIFTS.includes(p) ? GYM_REST.lift : GYM_REST.small,
+			easy,
+		);
+		return i === 0 ? { ...e, warmup: gymWarmup(s) } : e;
+	});
+	// A couple of minutes over is no reason to leave something out.
+	const budget = (minutes + 2) * 60;
+	while (!short && gymTotal(ex) > budget) {
+		// The small things go first, then a set at a time from the end, never an exercise.
+		if (ex.length > legs.length + upper.length && ex.length > 4) {
+			ex = ex.slice(0, -1);
+			continue;
+		}
+		const less = ex.findLast((e) => e.sets > 1);
+		if (!less) break;
+		less.sets -= 1;
+	}
+	const est = Math.round(gymTotal(ex) / 60);
+	return {
+		format: "full",
+		minutes:
+			short || Math.abs(est - minutes) >= SHOW_ESTIMATE_MIN ? est : minutes,
 		rounds: 1,
 		exercises: ex,
 	};

@@ -16,6 +16,7 @@ import {
 	runPathAllowed,
 	type Weekday,
 } from "#/engine/health/profile.ts";
+import { swapTop } from "#/engine/health/progression.ts";
 import { planned } from "#/engine/health/session.ts";
 import { tr } from "#/engine/text.ts";
 import type { HarderDto } from "#/lib/api-types.ts";
@@ -75,7 +76,10 @@ export function healthCtx(now = Date.now()): HealthCtx | null {
 		},
 		rank: (slot) => {
 			const { pattern, level } = parseSlot(slot);
-			return statesAt(level).get(pattern)?.rank ?? null;
+			const s = statesAt(level).get(pattern);
+			return s
+				? swapTop(level, ladderFor(pattern, level, filter), s.rank)
+				: null;
 		},
 		current: (slot) => {
 			const { pattern, level } = parseSlot(slot);
@@ -177,10 +181,17 @@ export function harderVersion(
 	if (rank != null && from >= 0 && !next)
 		return {
 			ok: false,
-			message: tr({
-				en: "This is already the hardest version for your equipment. More reps, slower lowering or an extra set come next.",
-				sv: "Det här är redan den svåraste varianten för din utrustning. Fler repetitioner, långsammare sänkning eller ett extra set kommer härnäst.",
-			}),
+			message: tr(
+				slot.endsWith("@gym")
+					? {
+							en: "There's no harder version here. At the gym more weight is the next step, and it comes when you reach the top of the reps.",
+							sv: "Det finns ingen svårare variant här. På gymmet är nästa steg mer vikt, och det kommer när du når det högsta antalet repetitioner.",
+						}
+					: {
+							en: "This is already the hardest version for your equipment. More reps, slower lowering or an extra set come next.",
+							sv: "Det här är redan den svåraste varianten för din utrustning. Fler repetitioner, långsammare sänkning eller ett extra set kommer härnäst.",
+						},
+			),
 		};
 	const payload = {
 		kind: "health_swap" as const,

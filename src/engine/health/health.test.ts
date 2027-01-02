@@ -51,7 +51,7 @@ function secondUser(): HealthProfile {
 			gym: "occasionally",
 		},
 		days: [0, 2, 4, 5],
-		gymDays: [2],
+		gymDays: [4],
 		minutes: 45,
 		activity: { days: 2, minutes: 40, strengthDays: 1, walk30: "yes" },
 	};
@@ -167,7 +167,7 @@ describe("profile", () => {
 	test("equipment level per day: gym days use the gym, home days her kit", () => {
 		const p = secondUser();
 		expect(homeLevel(p)).toBe("db");
-		expect(levelForDay(p, 2)).toBe("gym");
+		expect(levelForDay(p, 4)).toBe("gym");
 		expect(levelForDay(p, 0)).toBe("db");
 	});
 });
@@ -215,7 +215,9 @@ describe("ladders", () => {
 		).toBe(true);
 	});
 	test("gym days have their own column", () => {
-		expect(ladderFor("pull", "gym", f)[0]?.ex).toBe("Seated_Cable_Rows");
+		expect(ladderFor("pull", "gym", f).find((r) => r.main)?.ex).toBe(
+			"Seated_Cable_Rows",
+		);
 		expect(ladderFor("core", "gym", f)[0]?.ex).toBe("Dead_Bug");
 	});
 });
@@ -574,16 +576,22 @@ describe("week", () => {
 		expect(w.reasons).toEqual(["SCREEN_BLOCKED"]);
 	});
 
-	test("after a week off the strength sessions start short", () => {
+	test("after a week off strength at home starts short, after two also the gym", () => {
 		const targets = { aerobicMin: 90, strengthN: 2, mobilityN: 2, balanceN: 0 };
-		const w = planWeek(
-			input({ last: { targets, movementMin: 0, completion: 0 }, daysOff: 9 }),
-		);
-		expect(
-			w.queue
-				.filter((q) => q.kind === "strength")
-				.every((q) => q.version === "short"),
-		).toBe(true);
+		const versions = (daysOff: number) =>
+			planWeek(
+				input({ last: { targets, movementMin: 0, completion: 0 }, daysOff }),
+			)
+				.queue.filter((q) => q.kind === "strength")
+				.map((q) => [q.day === 4 ? "gym" : "home", q.version]);
+		expect(versions(9)).toEqual([
+			["home", "short"],
+			["gym", "full"],
+		]);
+		expect(versions(14)).toEqual([
+			["home", "short"],
+			["gym", "short"],
+		]);
 	});
 
 	test("missed sessions reshuffle into the days left; nothing doubles up", () => {

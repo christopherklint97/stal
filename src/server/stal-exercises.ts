@@ -6,7 +6,7 @@ import type { DatasetExercise } from "./exercise-seed.ts";
 
 export const STAL_SOURCE = "stal";
 /** Bump when the entries or overrides below change, so the seed reruns on start. */
-export const STAL_REF = "1";
+export const STAL_REF = "2";
 
 export type CuratedExercise = DatasetExercise & {
 	nameSv: string;
@@ -818,6 +818,31 @@ export const STAL_EXERCISES: CuratedExercise[] = [
 		],
 	},
 	{
+		id: "stal-hip-thrust-machine",
+		name: "Hip Thrust Machine",
+		nameSv: "Höftlyft i maskin",
+		force: "push",
+		level: "beginner",
+		mechanic: "compound",
+		equipment: "machine",
+		loadType: "machine",
+		primaryMuscles: ["glutes"],
+		secondaryMuscles: ["hamstrings", "quadriceps"],
+		category: "strength",
+		instructions: [
+			"Use a hip thrust or glute bridge machine, or a bench in front of a Smith machine with a pad on the bar.",
+			"Rest your upper back against the pad, place the belt or the bar across your hip crease and set your feet flat, hip-width apart.",
+			"Press through your heels and lift your hips until your body is straight from shoulders to knees.",
+			"Squeeze your glutes at the top without arching your lower back, then lower slowly.",
+		],
+		instructionsSv: [
+			"Använd en maskin för höftlyft, eller en bänk framför en Smithmaskin med skydd på stången.",
+			"Vila övre delen av ryggen mot dynan, lägg bältet eller stången över höftvecket och ställ fötterna plant, höftbrett isär.",
+			"Tryck ifrån med hälarna och lyft höften tills kroppen är rak från axlar till knän.",
+			"Spänn sätet i toppläget utan att svanka i ländryggen, och sänk sedan långsamt.",
+		],
+	},
+	{
 		id: "stal-kettlebell-swing",
 		name: "Two-Hand Kettlebell Swing",
 		nameSv: "Kettlebellsving",
@@ -1263,6 +1288,34 @@ export const DATASET_OVERRIDES: Record<string, DatasetOverride> = {
 			"Sänk plattan långsamt tills knäna är böjda ungefär 90 grader.",
 			"Pressa tillbaka med hela foten, med tyngden mot hälarna.",
 			"Fäll tillbaka säkerhetsspärrarna ordentligt när du är klar.",
+		],
+	},
+	Smith_Machine_Squat: {
+		nameSv: "Knäböj i Smithmaskin",
+		instructionsSv: [
+			"Ställ in stången i axelhöjd. Gå in under den och lägg den över baksidan av axlarna, strax under nacken.",
+			"Greppa stången på båda sidor, vrid loss den och lyft av den genom att sträcka på benen.",
+			"Stå med fötterna axelbrett isär och tårna lätt utåt. Håll blicken framåt och ryggen rak.",
+			"Böj knäna och sänk dig långsamt så djupt du kan med kontroll. Andas in på vägen ner.",
+			"Tryck ifrån med hela foten och res dig medan du andas ut. Vrid fast stången när du är klar.",
+		],
+	},
+	Thigh_Abductor: {
+		nameSv: "Höftabduktion i maskin",
+		instructionsSv: [
+			"Sätt dig i maskinen med utsidan av låren mot dynorna och håll i handtagen.",
+			"Pressa långsamt isär benen medan du andas ut. Håll överkroppen stilla.",
+			"Stanna en sekund i ytterläget och gå sedan långsamt tillbaka medan du andas in.",
+		],
+	},
+	"One-Legged_Cable_Kickback": {
+		nameSv: "Bensparkar bakåt i kabel",
+		instructionsSv: [
+			"Fäst en fotrem i den nedre kabeln och sätt den runt vristen.",
+			"Stå vänd mot viktmagasinet, ungefär en halv meter bort, och håll i ställningen.",
+			"Håll knän och höfter lätt böjda och magen spänd. För benet bakåt i en båge så högt det känns bekvämt.",
+			"Spänn sätet en sekund och för sedan benet långsamt fram igen.",
+			"Gör alla repetitioner och byt sedan ben.",
 		],
 	},
 	Barbell_Squat: {

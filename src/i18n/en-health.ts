@@ -152,6 +152,7 @@ export const health = {
 			minutesQ: "Minutes per session",
 			minutes: { 20: "10–20", 30: "20–30", 45: "30–45", 60: "45+" },
 			gymDaysQ: "Which days are gym days?",
+			gymNoDay: "No gym day is chosen, so every session is planned for home.",
 			tenMinuteQ: "On busy days, would a 10-minute version help?",
 		},
 		prefs: {
@@ -225,12 +226,17 @@ export const health = {
 		unskip: "Put it back",
 		allDone: "That's the week done. Anything extra is a bonus.",
 		strengthTitle: "Strength {label}",
+		gymTitle: "Gym full body",
 		mobilityTitle: "Mobility",
 		minutes: "{n} min",
 		exercises: "{n|# exercise|# exercises}",
 		circuit: "Circuit · {n|# round|# rounds}",
 		keepSome:
 			"Stop each set when you could do 2–3 more. You should have energy left afterwards.",
+		gymWhy:
+			"The big leg and hip muscles do most of the work on stairs, when you lift and when you walk, so they come first.",
+		restDay:
+			"Your legs worked hard yesterday, so today is for rest. A walk or some mobility is fine.",
 		suggested: "Suggested {day}",
 		today: "Today",
 		why: "Why this",
@@ -410,6 +416,8 @@ export const health = {
 		STRENGTH_TO_SHORT: "Strength switched to the 10-minute version to fit.",
 		DROP_AEROBIC: "A walk dropped to fit the days left.",
 		DROP_STRENGTH: "One strength session dropped; one is still a good week.",
+		REST_AFTER_LEGS:
+			"No strength the day after a heavy leg day: a walk, some mobility or rest.",
 		NO_DAYS: "No training days left this week.",
 		SCREEN_BLOCKED: "No plan until you've talked to a doctor.",
 		MODE_LIGHT: "Light plan until you've had the go-ahead.",
@@ -436,6 +444,10 @@ export const health = {
 		HOLD: "Holding steady this week.",
 		SWAPPED: "The version you chose instead.",
 		HARDER: "The harder version you asked for: find your level first.",
+		FIND_WEIGHT:
+			"The first time is for finding the weight. Machines differ, so change it freely.",
+		MORE_REPS: "Same weight, a rep or two more.",
+		LESS_LOAD: "A little lighter after last time.",
 	} as Record<string, string>,
 	effort: {
 		q: "How did it feel?",
