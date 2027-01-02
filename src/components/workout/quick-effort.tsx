@@ -36,6 +36,8 @@ export function QuickEffort({
 	if (dismissed || done.length === 0) return null;
 	if (!early && done.length < work.length) return null;
 	if (picked == null && unrated.length === 0) return null;
+	// A set ticked after the answer waits for its own: nothing is picked until it has one.
+	const waiting = unrated.length > 0 && unrated.length < done.length;
 	return (
 		<fieldset className="relative mx-2 mt-2 rounded-xl bg-muted/60 px-2.5 pt-2.5 pb-2.5">
 			<legend className="float-left mb-1.5 w-full pr-11 font-semibold text-sm">
@@ -53,7 +55,7 @@ export function QuickEffort({
 				{QUICK_EFFORT.map((q) => (
 					<Chip
 						key={q.key}
-						active={picked === q.rir}
+						active={!waiting && picked === q.rir}
 						className="px-3"
 						onClick={() => {
 							onRate(q.rir, picked);

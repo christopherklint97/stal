@@ -1285,6 +1285,7 @@ describe("a rating in reps left counts like the old one per exercise", () => {
 		const three = (o: Partial<Done>) => next({ sets: 3, ...o });
 		expect(three({ rir: [3, 2, 1] })).toEqual(three({ effort: "good" }));
 		expect(three({ rir: [2, 1, 0] })).toEqual(three({ effort: "hard" }));
+		expect(three({ rir: [4, 4, 0] })).toEqual(three({ effort: "good" }));
 		expect(next({ rir: [4, null] })).toEqual(good);
 		expect(next({ rir: [null, 1] })).toEqual(hard);
 		expect(next({ rir: [1, 1], effort: "easy" })).toEqual(hard);
@@ -1324,6 +1325,8 @@ describe("a rating in reps left counts like the old one per exercise", () => {
 		expect(after({ reps: 6, rpe: 8 })).toBe(50);
 		expect(after({ reps: 6, rpe: 9 })).toBeLessThan(50);
 		expect(after({ reps: 12, rpe: 9 })).toBe(50);
+		// A set without a rating: only its reps are known.
+		expect(after({ reps: 6, rir: [3, null] })).toBeLessThan(50);
 	});
 });
 
