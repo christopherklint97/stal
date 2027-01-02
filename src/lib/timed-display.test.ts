@@ -24,7 +24,7 @@ import type {
 import { exposureOf } from "./lift-state.ts";
 import { prescriptionText, setShort, setView } from "./set-view.ts";
 import type { EntryRow, SetRow } from "./sync-ops.ts";
-import { effortUiOf, rateEntry, setModeOf, unratedDone } from "./workout.ts";
+import { canRate, rateEntry, setModeOf, unratedDone } from "./workout.ts";
 
 const ex = (id: string, timed: boolean): ExerciseSummary => ({
 	id,
@@ -85,8 +85,6 @@ const set = (id: string, e: EntryRow, over: Partial<SetRow> = {}): SetRow => ({
 	deletedAt: null,
 	...over,
 });
-
-const STRENGTH = { healthGoal: false, plain: false };
 
 describe("the shared helper and formatter", () => {
 	test("a set is timed by its seconds, its target seconds or its exercise", () => {
@@ -328,21 +326,10 @@ describe("no rating for timed sets", () => {
 
 	test("no RPE/RIR scale and no quick rating for a hold, in the logger and history", () => {
 		// Even when the entry wasn't planned as timed (older rows), the exercise or a set says so.
-		expect(effortUiOf(plankEntry, plankSets, PLANK, STRENGTH)).toEqual({
-			scale: false,
-			quick: false,
-		});
-		expect(effortUiOf(plankEntry, plankSets, undefined, STRENGTH)).toEqual({
-			scale: false,
-			quick: false,
-		});
-		expect(
-			effortUiOf({ progression: "timed" }, [], undefined, STRENGTH),
-		).toEqual({ scale: false, quick: false });
-		expect(effortUiOf(benchEntry, benchSets, BENCH, STRENGTH)).toEqual({
-			scale: true,
-			quick: true,
-		});
+		expect(canRate(plankEntry, plankSets, PLANK)).toBe(false);
+		expect(canRate(plankEntry, plankSets, undefined)).toBe(false);
+		expect(canRate({ progression: "timed" }, [], undefined)).toBe(false);
+		expect(canRate(benchEntry, benchSets, BENCH)).toBe(true);
 		expect(setModeOf(plankSets, undefined, false)).toBe("time");
 	});
 

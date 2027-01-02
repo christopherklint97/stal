@@ -3,7 +3,6 @@ import { emptyBests } from "#/engine/records.ts";
 import { DEFAULT_SETTINGS } from "#/engine/settings.ts";
 import type {
 	ActiveSession,
-	Bootstrap,
 	ExerciseSummary,
 	RoutineDto,
 } from "./api-types.ts";
@@ -13,9 +12,8 @@ import {
 	addSet,
 	addWarmups,
 	type Ctx,
-	canQuickRate,
+	canRate,
 	discardSession,
-	effortUserOf,
 	finishSession,
 	foldSession,
 	letGo,
@@ -24,7 +22,6 @@ import {
 	rateEntry,
 	restAfter,
 	setsOf,
-	showsEffortScale,
 	startPlanned,
 	startSession,
 	swapExercise,
@@ -715,7 +712,7 @@ describe("workout", () => {
 		expect(edit.changes[0].row.updatedAt).toBe(ahead + 2);
 	});
 
-	test("the Health & energy goal never sees the RIR scale or the quick row, added or swapped exercises included", () => {
+	test("the Health & energy goal is rated the same way, added and swapped exercises included", () => {
 		const health = ctx({ healthGoal: true });
 		let { state } = startSession(health, {
 			routine,
@@ -724,43 +721,31 @@ describe("workout", () => {
 		});
 		state = addExercise(state, health, "DB_Press").state;
 		state = swapExercise(state, health, state.entries[0].id, "Pushdown").state;
-		const added = state.entries.find((e) => e.exerciseId === "DB_Press");
-		const swapped = state.entries.find((e) => e.exerciseId === "Pushdown");
-		// Exercises she adds or swaps in don't get the "health" mode...
-		expect(added?.progression).not.toBe("health");
-		expect(swapped?.progression).not.toBe("health");
-		const her = effortUserOf({
-			goal: "health",
-			health: { profile: { detailed: false } } as Bootstrap["health"],
-		});
-		// ...and still show no scale, no "RIR?" hint (plainEffort) and no quick row.
-		for (const e of state.entries) {
-			expect(showsEffortScale(e, her)).toBe(false);
-			expect(canQuickRate(e, her)).toBe(false);
-		}
-		// Detailed mode on her goal: the scale, still no quick row.
-		const detailed = { healthGoal: true, plain: false };
-		expect(showsEffortScale(state.entries[0], detailed)).toBe(true);
-		expect(canQuickRate(state.entries[0], detailed)).toBe(false);
-		// The strength goal: both.
-		const strength = effortUserOf({ goal: "strength", health: null });
-		expect(showsEffortScale(state.entries[0], strength)).toBe(true);
-		expect(canQuickRate(state.entries[0], strength)).toBe(true);
-		// A Health & energy entry can't be rated even if asked.
-		let planned: ActiveSession = {
+		state = {
 			...state,
-			entries: state.entries.map((e) => ({
-				...e,
-				progression: "health" as const,
-			})),
+			entries: state.entries.map((e, i) =>
+				i === 1 ? { ...e, progression: "health" as const } : e,
+			),
 		};
-		const first = planned.entries[0].id;
-		for (const x of setsOf(planned, first))
-			planned = toggleComplete(planned, x.id, tick()).state;
-		expect(unratedDone(planned, first).length).toBeGreaterThan(0);
-		const step = rateEntry(planned, first, 0, tick());
-		expect(step.changes).toEqual([]);
-		expect(step.state).toBe(planned);
+		for (const e of state.entries) {
+			const sets = setsOf(state, e.id);
+			expect(canRate(e, sets, health.exercises.get(e.exerciseId))).toBe(true);
+			for (const x of sets) {
+				state = updateSet(
+					state,
+					x.id,
+					{ weightKg: 20, reps: 10 },
+					tick(),
+				).state;
+				state = toggleComplete(state, x.id, tick()).state;
+			}
+			const open = unratedDone(state, e.id);
+			expect(open.length).toBeGreaterThan(0);
+			state = rateEntry(state, e.id, 2.5, tick()).state;
+			expect(unratedDone(state, e.id)).toEqual([]);
+			for (const x of open)
+				expect(setsOf(state, e.id).find((r) => r.id === x.id)?.rir).toBe(2.5);
+		}
 	});
 });
 

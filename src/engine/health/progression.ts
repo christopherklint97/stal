@@ -26,6 +26,8 @@ export type Exposure = {
 	kg: number | null;
 	band: string | null;
 	effort: Effort | null;
+	/** Reps the hardest rated set had in it: those done and those left. */
+	most?: number | null;
 	/** Done outside this slot (a saved workout, a home day): it only tells what she lifts. */
 	outside?: boolean;
 	/** `outside` and too long ago to say what weight to start with. */
@@ -547,15 +549,17 @@ const wentWell = (e: Exposure) =>
 	(e.effort ?? "good") === "good" || e.effort === "easy";
 
 /**
- * Too few reps, or under the range and not easy: the weight was too much. A saved workout doesn't
- * ask how it felt, so there the reps alone say it.
+ * Too few reps, or under the range and not easy: the weight was too much. A saved workout has its
+ * own rep range, so there it is too much when the reps done and left don't reach the range here
+ * (without a rating: the reps done).
  */
 const tooHardIn = (e: Exposure, lo: number) => {
 	const weakest = Math.min(...e.reps);
 	return (
 		weakest < 5 ||
 		(weakest < lo && !wentWell(e)) ||
-		(weakest < GYM.reps[0] && e.outside === true && e.effort == null)
+		(e.outside === true &&
+			(e.most ?? (e.effort == null ? weakest : Infinity)) < GYM.reps[0])
 	);
 };
 

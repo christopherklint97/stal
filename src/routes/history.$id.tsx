@@ -8,6 +8,7 @@ import { NumInput } from "#/components/workout/num-input.tsx";
 import { QuickEffort } from "#/components/workout/quick-effort.tsx";
 import { SetMenu } from "#/components/workout/set-menu.tsx";
 import { lastSetAt, workoutMs } from "#/engine/duration.ts";
+import { EFFORT_TO_RIR } from "#/engine/health/profile.ts";
 import { PR_PRIORITY } from "#/engine/records.ts";
 import { isBodyweightLoad } from "#/engine/settings.ts";
 import { isTimedEntry, isTimedSet, tonnageOf } from "#/engine/timed.ts";
@@ -25,9 +26,8 @@ import { useExerciseMap, useFetch } from "#/lib/hooks.ts";
 import { setView } from "#/lib/set-view.ts";
 import type { SetRow } from "#/lib/sync-ops.ts";
 import {
+	canRate,
 	deleteSet,
-	effortUiOf,
-	effortUserOf,
 	rateEntry,
 	type Step,
 	setModeOf,
@@ -56,7 +56,6 @@ function SessionPage() {
 	);
 	const exercises = useExerciseMap();
 	const boot = useApp((s) => s.boot);
-	const effortUser = effortUserOf(boot ?? { goal: null, health: null });
 	// Editing a finished workout: the same set transitions and outbox as the logger. The draft
 	// stays on screen until the server has the edits (offline: until they sync).
 	const [editing, setEditing] = useState(false);
@@ -85,7 +84,7 @@ function SessionPage() {
 	if (!data) return null;
 	const { session, decision, previous } = data;
 	// No record chasing on the Health & energy goal.
-	const prs = effortUser.healthGoal ? [] : data.prs;
+	const prs = boot?.goal === "health" ? [] : data.prs;
 	const names = new Map(data.entries.map((e) => [e.id, e.name]));
 	const shown = draft ?? asSession(data);
 	const entries = [...shown.entries]
@@ -103,9 +102,9 @@ function SessionPage() {
 		: undefined;
 	const timedEntry = (e: (typeof entries)[number]) =>
 		isTimedEntry(e.sets, exercises.get(e.exerciseId), e);
-	// RPE/RIR scale and quick rating per exercise: none for holds and carries (effortUiOf).
-	const effortUi = (e: (typeof entries)[number]) =>
-		effortUiOf(e, e.sets, exercises.get(e.exerciseId), effortUser);
+	// RPE/RIR scale and quick rating per exercise: none for holds and carries.
+	const rates = (e: (typeof entries)[number]) =>
+		canRate(e, e.sets, exercises.get(e.exerciseId));
 
 	function edit(fn: (s: ActiveSession) => Step) {
 		const cur = draftRef.current;
@@ -255,9 +254,10 @@ function SessionPage() {
 									edit((s) => updateSet(s, setId, patch, Date.now()))
 								}
 								onMenu={setMenuSet}
-								plainEffort={!effortUi(e).scale}
+								rated={e.effort ? EFFORT_TO_RIR[e.effort] : null}
+								early={e.progression === "health"}
 								onRate={
-									effortUi(e).quick
+									rates(e)
 										? (rir, last) =>
 												edit((s) => rateEntry(s, e.id, rir, Date.now(), last))
 										: undefined
@@ -292,7 +292,7 @@ function SessionPage() {
 													{t.setTypeShort[s.setType] || i + 1}
 												</span>
 												<span className="font-medium">{view.value}</span>
-												{effortUi(e).scale &&
+												{rates(e) &&
 													view.effort.map((x) => (
 														<span key={x} className="text-muted-foreground">
 															{x}
@@ -340,8 +340,7 @@ function SessionPage() {
 			<SetMenu
 				key={selectedSet?.id ?? "none"}
 				set={selectedSet}
-				// Health & energy in plain words: her effort chips, no RPE/RIR scale.
-				plain={selectedEntry != null && !effortUi(selectedEntry).scale}
+				unrated={selectedEntry != null && !rates(selectedEntry)}
 				open={editing && selectedSet != null}
 				onOpenChange={(o) => !o && setMenuSet(null)}
 				onChange={(patch) =>
@@ -365,7 +364,8 @@ function EditEntry({
 	mode,
 	onSet,
 	onMenu,
-	plainEffort,
+	rated,
+	early,
 	onRate,
 }: {
 	name: string;
@@ -376,8 +376,9 @@ function EditEntry({
 		patch: Partial<Pick<SetRow, "weightKg" | "reps" | "seconds">>,
 	) => void;
 	onMenu: (setId: string) => void;
-	/** No RPE/RIR scale (src/lib/workout.ts showsEffortScale). */
-	plainEffort: boolean;
+	/** The answer given for the whole exercise before sets were rated, in reps left. */
+	rated: number | null;
+	early: boolean;
 	onRate?: (rir: number, last: number | null) => void;
 }) {
 	const t = useT();
@@ -390,7 +391,7 @@ function EditEntry({
 					const warm = s.setType === "warmup";
 					if (!warm) n++;
 					const index = warm ? 0 : n;
-					const effort = plainEffort
+					const effort = !onRate
 						? null
 						: s.rir != null
 							? format(t.common.rir, { n: s.rir })
@@ -411,7 +412,7 @@ function EditEntry({
 								<span className="leading-none">
 									{t.setTypeShort[s.setType] || index}
 								</span>
-								{!plainEffort && (
+								{onRate && (
 									<span
 										className={
 											effort
@@ -470,7 +471,14 @@ function EditEntry({
 					);
 				})}
 			</ul>
-			{onRate && <QuickEffort sets={sets} onRate={onRate} />}
+			{onRate && (
+				<QuickEffort
+					sets={sets}
+					initial={rated}
+					early={early}
+					onRate={onRate}
+				/>
+			)}
 		</Card>
 	);
 }
