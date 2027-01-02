@@ -660,7 +660,11 @@ describe("other gym weeks", () => {
 			exerciseId: "Leg_Press",
 			loadKg: 30,
 		});
-		expect(slotOf(u, GYM, "pull")).toMatchObject({
+		// The row was last, so it is the pulldown's turn; the row goes on from its weight.
+		const pulldown = "Wide-Grip_Lat_Pulldown";
+		expect(slotOf(u, GYM, "pull")?.exerciseId).toBe(pulldown);
+		log(u, GYM, [{ ex: pulldown, slot: "pull@gym", reps: 10, kg: 15 }]);
+		expect(slotOf(u, GYM + 7 * DAY, "pull")).toMatchObject({
 			exerciseId: "Seated_Cable_Rows",
 			loadKg: 12.5,
 		});
@@ -1075,6 +1079,201 @@ describe("the deadlift with the barbell", () => {
 		expect(next(u, 2)?.exerciseId).toBe(DUMBBELLS);
 		day(u, 2, { ex: DUMBBELLS, kg: 20, reps: 12 });
 		expect(next(u, 3)?.exerciseId).toBe(DUMBBELLS);
+	});
+
+	const light = (
+		u: RequestUser,
+		w: number,
+		kg: number,
+		o: Partial<Done> = {},
+	) => day(u, w, { ex: DUMBBELLS, kg, ...o });
+	const bar = (u: RequestUser, w: number, kg: number, reps: number) =>
+		log(u, week(w), [{ ex: BAR, reps, kg }]);
+
+	test("too heavy in a saved workout is remembered for as long as it takes", () => {
+		const u = user();
+		bar(u, 0, 20, 3);
+		for (let w = 1; w <= 12; w++) {
+			expect(next(u, w)?.exerciseId).toBe(DUMBBELLS);
+			light(u, w, 8, { reps: 8, effort: "hard" });
+		}
+		// The weight of an old one still isn't used.
+		const old = user();
+		bar(old, -8, 40, 10);
+		log(old, week(-1), [{ ex: "Leg_Press", reps: 10, kg: 30 }]);
+		expect(next(old, 0)?.loadKg).toBe(20);
+	});
+
+	test("the dumbbells after a bar that was too heavy are lighter than it", () => {
+		for (const [kg, hand] of [
+			[20, 8],
+			[15, 6],
+			[10, 4],
+		] as const)
+			for (const saved of [true, false]) {
+				const u = user();
+				if (saved) bar(u, 0, kg, 3);
+				else day(u, 0, { ...FAILED, kg });
+				expect(next(u, 1)).toMatchObject({
+					exerciseId: DUMBBELLS,
+					loadKg: hand,
+					reason: "BAR_TOO_HEAVY",
+				});
+			}
+		// Also when heavier dumbbells were fine before, and the lightest bar counts.
+		const u = user();
+		log(u, week(-1), [{ ex: DUMBBELLS, reps: 10, kg: 12 }]);
+		bar(u, 0, 10, 3);
+		bar(u, 1, 20, 3);
+		expect(next(u, 2)?.loadKg).toBe(4);
+	});
+
+	test("the text says the bar, whatever it weighed, and that dumbbells are per hand", () => {
+		const [e, s] = [en, sv].map((t) => t.health.progress.BAR_TOO_HEAVY);
+		expect(e).toContain("per hand");
+		expect(s).toContain("per hand");
+		expect(e).not.toContain("empty");
+		expect(s).not.toContain("tomma");
+	});
+
+	/** New answers from this week on. */
+	const answer = (u: RequestUser, w: number, over: Partial<HealthProfile>) =>
+		asUser(u, () =>
+			saveGoal({ goal: "health", health: answers(over) }, week(w) - 3 * DAY),
+		);
+	for (const [name, over] of [
+		["light mode", { screen: lightScreen() }],
+		["the time after a birth", since("postpartum", "2026-11-20")],
+	] as [string, Partial<HealthProfile>][])
+		test(`${name} is over: on with the light dumbbells until they have grown`, () => {
+			for (const before of [false, true]) {
+				const u = user(over);
+				if (before) day(u, -12, { kg: 30 });
+				for (const w of [0, 1, 2]) light(u, w, 4);
+				answer(u, 3, {});
+				expect(next(u, 3)).toMatchObject({ exerciseId: DUMBBELLS });
+				expect(next(u, 3)?.loadKg).toBeLessThanOrEqual(6);
+				let w = 3;
+				for (; w < 30 && next(u, w)?.exerciseId === DUMBBELLS; w++) {
+					const e = next(u, w) as PlannedExercise;
+					light(u, w, e.loadKg as number, { reps: e.target });
+				}
+				expect(w).toBeGreaterThan(6);
+				expect(next(u, w)).toMatchObject({
+					exerciseId: BAR,
+					loadKg: 20,
+					reason: "NEXT_VARIATION",
+				});
+			}
+			// Or at once, when they ask for it.
+			const u = user(over);
+			light(u, 0, 4);
+			answer(u, 1, {});
+			asUser(u, () =>
+				harderVersion({ slot: "hinge@gym", apply: true }, week(1) - DAY),
+			);
+			expect(next(u, 1)?.exerciseId).toBe(BAR);
+		});
+
+	test("a long pain is over: on with the light dumbbells", () => {
+		const u = user();
+		day(u, 0, { kg: 30 });
+		for (let w = 1; w <= 5; w++) light(u, w, 4);
+		// Five weeks is a short break, seven isn't.
+		expect(next(u, 5)).toMatchObject({ exerciseId: BAR });
+		light(u, 6, 4);
+		expect(next(u, 7)?.exerciseId).toBe(DUMBBELLS);
+	});
+
+	test("the plan's dumbbells from before it had the bar: at 8 per hand they hold nobody", () => {
+		const after = (...kg: number[]) => {
+			const u = user();
+			for (const [w, x] of kg.entries()) light(u, w - kg.length, x);
+			return next(u, 0)?.exerciseId;
+		};
+		expect(after(8)).toBe(BAR);
+		expect(after(14, 14)).toBe(BAR);
+		expect(after(6, 8, 10)).toBe(BAR);
+		expect(after(6)).toBe(DUMBBELLS);
+		expect(after(4, 4)).toBe(DUMBBELLS);
+	});
+
+	test("no harder version is offered while it can't be had, and the answer says why", () => {
+		const ask = (u: RequestUser) =>
+			asUser(u, () =>
+				harderVersion({ slot: "hinge@gym", apply: false }, GYM - DAY),
+			);
+		const fine = user({ canDo: [] });
+		expect(today(fine, GYM).noBarbell).toBe(false);
+		expect(hasHarder("hinge@gym", DUMBBELLS)).toBe(true);
+		expect(ask(fine)).toMatchObject({ ok: true });
+		const sore = user({ canDo: [] });
+		flag(sore, "wrist");
+		for (const u of [sore, user({ screen: lightScreen() })]) {
+			expect(today(u, GYM).noBarbell).toBe(true);
+			expect(hasHarder("hinge@gym", DUMBBELLS, true)).toBe(false);
+			expect(hasHarder("squat@gym", "Leg_Press", true)).toBe(true);
+		}
+		const no = ask(sore);
+		expect(no.ok).toBe(false);
+		expect("message" in no && no.message).toMatch(/hurts|ont/);
+	});
+});
+
+test("a saved workout without the effort buttons: under 8 reps was too heavy", () => {
+	const lifts = [
+		[MACHINE, "glute", 30],
+		["Leg_Press", "squat", 50],
+		["Leverage_Chest_Press", "push", 20],
+		["Thigh_Abductor", "abduct", 30],
+	] as const;
+	const after = (reps: number, effort: string | null = null) => {
+		const u = user();
+		log(
+			u,
+			GYM - 7 * DAY,
+			lifts.map(([ex, , kg]) => ({ ex, kg, reps, effort })),
+		);
+		return lifts.map(([, p]) => slotOf(u, GYM, p)?.loadKg as number);
+	};
+	for (const [n, [, , kg]] of lifts.entries()) {
+		expect(after(6)[n]).toBeLessThan(kg);
+		expect(after(8)[n]).toBe(kg);
+		expect(after(6, "good")[n]).toBe(kg);
+	}
+});
+
+describe("whose turn it is", () => {
+	const ROW = "Seated_Cable_Rows";
+	const PULLDOWN = "Wide-Grip_Lat_Pulldown";
+	const pull = (u: RequestUser, at: number, ex: string, instead?: string) =>
+		log(u, at, [{ ex, slot: "pull@gym", reps: 10, kg: 15, instead }]);
+	const next = (u: RequestUser) => slotOf(u, GYM, "pull")?.exerciseId;
+
+	test("deleting an old gym workout doesn't change it", () => {
+		const u = user();
+		for (const [n, ex] of [ROW, PULLDOWN, ROW].entries())
+			pull(u, GYM - (21 - n * 7) * DAY, ex);
+		expect(next(u)).toBe(PULLDOWN);
+		db.update(sessions)
+			.set({ deletedAt: GYM })
+			.where(eq(sessions.startedAt, GYM - 21 * DAY))
+			.run();
+		expect(next(u)).toBe(PULLDOWN);
+	});
+
+	test("a swap keeps it; without a pull the small machine tells", () => {
+		const swapped = user();
+		pull(swapped, GYM - 14 * DAY, ROW);
+		pull(swapped, GYM - 7 * DAY, ROW, PULLDOWN);
+		expect(next(swapped)).toBe(ROW);
+		const none = user();
+		pull(none, GYM - 14 * DAY, PULLDOWN);
+		log(none, GYM - 7 * DAY, [
+			{ ex: "Thigh_Abductor", slot: "abduct@gym", reps: 12, kg: 20 },
+		]);
+		expect(next(none)).toBe(PULLDOWN);
+		expect(next(user())).toBe(ROW);
 	});
 });
 

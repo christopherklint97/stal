@@ -87,7 +87,7 @@ export const STEP_WHY: Record<string, string> = {
 	LESS_LOAD: "a little lighter, the last time was too heavy",
 	EMPTY_BAR: "first time on the barbell deadlift: the empty bar, 20 kg",
 	BAR_TOO_HEAVY:
-		"the empty bar was too heavy last time, so the deadlift is with dumbbells until they have grown to the bar, or they choose the harder version",
+		"the bar was too heavy last time, so the deadlift is with dumbbells (weight per hand) until they have grown to the bar, or they choose the harder version",
 };
 
 const MOVEMENT: Record<Pattern, string> = {

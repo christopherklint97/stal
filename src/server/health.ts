@@ -40,6 +40,7 @@ import {
 	gymStart,
 	isGluteExercise,
 	isLower,
+	LADDERS,
 	type LadderFilter,
 	ladderFor,
 	PATTERN_REGIONS,
@@ -966,7 +967,7 @@ function exposures(): Logged {
 				effort: (EFFORTS as readonly string[]).includes(r.effort ?? "")
 					? (r.effort as Exposure["effort"])
 					: null,
-				swapped: r.replaced != null,
+				replaced: r.replaced,
 			},
 		};
 		if (r.reps != null) cur.e.reps.push(r.reps);
@@ -1011,12 +1012,13 @@ function withOutside(
 		return (logged.exercises.get(ex) ?? [])
 			.filter(
 				({ slot, e }) =>
-					!counted.has(e) &&
-					e.kg != null &&
-					e.at >= first - KNOWN_WEIGHT_DAYS * 86_400_000 &&
-					(slot == null || e.at < first),
+					!counted.has(e) && e.kg != null && (slot == null || e.at < first),
 			)
-			.map(({ e }) => ({ ...e, outside: true }));
+			.map(({ e }) => ({
+				...e,
+				outside: true,
+				old: e.at < first - KNOWN_WEIGHT_DAYS * 86_400_000,
+			}));
 	});
 	return [...own, ...more].sort((a, b) => a.at - b.at);
 }
@@ -1112,12 +1114,26 @@ export type StatesCtx = {
 	now: number;
 };
 
-/** The gym version that is next: they take turns, one for every gym session done. */
+/**
+ * The gym version that is next: not the one of the last session, which its pull tells, or else
+ * its small machine. A swap in the workout doesn't change whose turn it was, and an exercise
+ * pinned in the plan says nothing.
+ */
 function gymTurn(logged: Logged): "A" | "B" {
-	const done = new Set<number>();
-	for (const [slot, es] of logged.slots)
-		if (slot.endsWith("@gym")) for (const e of es) done.add(e.at);
-	return done.size % 2 === 1 ? "B" : "A";
+	const pinned = overrides();
+	let next: "A" | "B" = "A";
+	let at = 0;
+	for (const p of ["abduct", "pull"] as const) {
+		if (pinned[`${p}@gym`]) continue;
+		for (const e of logged.slots.get(`${p}@gym`) ?? []) {
+			const ex = e.replaced ?? e.exerciseId;
+			const rung = LADDERS[p].gym?.find((r) => r.ex === ex);
+			if (e.at < at || !(rung?.main || rung?.turn)) continue;
+			at = e.at;
+			next = rung.turn ? "A" : "B";
+		}
+	}
+	return next;
 }
 
 /**
@@ -1419,6 +1435,7 @@ export function healthToday(now = Date.now()): HealthDto | null {
 		weekday: wd,
 		weekStart: row.weekStart,
 		targets: row.targets,
+		noBarbell: ladderFilter({ p, mode, now }).noBarbell === true,
 		reasons: [...row.reasons, ...shuffled.reasons],
 		queue: queue.map((q) => ({
 			...q,

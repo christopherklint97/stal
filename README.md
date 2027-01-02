@@ -69,6 +69,7 @@ behind a Cloudflare tunnel, and speaks English and Swedish.
     from what was lifted on the same exercise in the last six weeks, else a cautious suggestion.
     The deadlift is with the empty bar (20 kg) when its start test is ticked, else with dumbbells:
     without the tick, at 65+, in a light plan, with pain anywhere, or when the bar was too heavy.
+    After a light plan or a long pain it goes on with the light dumbbells until they have grown.
     Two versions of the workout take turns with the row or the pulldown and one small machine; the
     big lifts are in both, so they get heavier week by week. With one gym day it is the heavy leg
     day: home strength is planned around it, never the day after.

@@ -482,13 +482,21 @@ export function nextStep(ladder: readonly Rung[], rank: number): number {
 	return i;
 }
 
-/** Whether "Harder version" has anything to offer: at the gym it is often only more weight. */
-export function hasHarder(slot: string, exerciseId: string): boolean {
+/**
+ * Whether "Harder version" has anything to offer: at the gym it is often only more weight, and
+ * the barbell not while something hurts or the plan is kept light.
+ */
+export function hasHarder(
+	slot: string,
+	exerciseId: string,
+	noBarbell = false,
+): boolean {
 	const [pattern, level] = slot.split("@") as [Pattern, EquipLevel];
 	const ladder = LADDERS[pattern]?.gym;
 	if (level !== "gym" || !ladder) return true;
 	const at = ladder.findIndex((r) => r.ex === exerciseId);
-	return nextStep(ladder, at) < ladder.length;
+	const next = ladder[nextStep(ladder, at)];
+	return next != null && !(noBarbell && next.ticked);
 }
 
 /** The step below a rung. */

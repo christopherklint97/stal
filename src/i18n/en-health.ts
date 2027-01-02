@@ -452,7 +452,7 @@ export const health = {
 		EMPTY_BAR:
 			"20 kg is the empty bar, no plates. Start there and see how it feels.",
 		BAR_TOO_HEAVY:
-			"The empty bar was too heavy last time, so here is the same lift with dumbbells.",
+			"The bar was too heavy last time, so here is the same lift with dumbbells. The weight is per hand.",
 	} as Record<string, string>,
 	effort: {
 		q: "How did it feel?",
