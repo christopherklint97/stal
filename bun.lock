@@ -13,7 +13,7 @@
         "@tanstack/router-plugin": "^1.170.1",
         "clsx": "^2.1.1",
         "drizzle-orm": "^0.45.4",
-        "fit-file-parser": "6.2.12",
+        "fit-file-parser": "7.2.0",
         "lucide-react": "^1.91.0",
         "nitro": "^3.0.261211-rc",
         "react": "^19.3.1",
@@ -764,7 +764,7 @@
 
     "filelist": ["filelist@1.0.6", "", { "dependencies": { "minimatch": "^5.0.1" } }, "sha512-5giy2PkLYY1cP39p17Ech+2xlpTRL9HLspOfEgm0L6CwBXBTgsK5ou0JtzYuepxkaQ/tvhCFIJ5uXo0OrM2DxA=="],
 
-    "fit-file-parser": ["fit-file-parser@6.2.12", "", { "dependencies": { "buffer": "^6.0.3" } }, "sha512-ABR6JfmgN7eecjVHt36k+hdXiWznP0dtHyePJ9F41StNGl7/mCfDz/KTWRS4jnF/dVGAZelQpDJJ5Ly65F3DnQ=="],
+    "fit-file-parser": ["fit-file-parser@7.2.0", "", { "dependencies": { "buffer": "^6.0.3" } }, "sha512-wSX6lOClUbBIzNsmGqmtwUfd7sU8DJPc9Ehzzknmld5CSqqHwxFRxX1GVVNwUBJ1C+f4ttbAYbvAU1hQCRVMyg=="],
 
     "for-each": ["for-each@0.3.5", "", { "dependencies": { "is-callable": "^1.2.7" } }, "sha512-dKx12eRCVIzqCxFGplyFKJMPvLEWgmNtUrpTiJIR5u97zEhRG8ySrtboPHZXx7daLxQVrl643cTzbab2tkQjxg=="],
 
