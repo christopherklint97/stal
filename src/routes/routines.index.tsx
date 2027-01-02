@@ -1,9 +1,10 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ListChecks, Play, Plus } from "lucide-react";
 import { buttonClass, Card, EmptyState, PageHeader } from "#/components/ui.tsx";
+import { useNow } from "#/hooks/use-now.ts";
 import { format, useT } from "#/i18n/index.ts";
 import { NONE, useApp } from "#/lib/app-store.ts";
-import { useExerciseMap, useStartWorkout } from "#/lib/hooks.ts";
+import { useExerciseMap, useStartWorkout, useUnfinished } from "#/lib/hooks.ts";
 
 export const Route = createFileRoute("/routines/")({ component: Routines });
 
@@ -11,7 +12,7 @@ function Routines() {
 	const t = useT();
 	const routines = useApp((s) => s.boot?.routines ?? NONE);
 	const programme = useApp((s) => s.boot?.programme ?? null);
-	const active = useApp((s) => Boolean(s.active));
+	const active = useUnfinished(useNow(30_000));
 	const exercises = useExerciseMap();
 	const start = useStartWorkout();
 	return (
