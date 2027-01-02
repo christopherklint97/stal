@@ -62,13 +62,17 @@ behind a Cloudflare tunnel, and speaks English and Swedish.
   - **The week is a queue, not a calendar:** "Next up" is the next open item; missed sessions
     reshuffle into the days left (shorter first, then dropped) instead of piling up. Every
     strength session has a 10-minute version (four exercises, two rounds).
-  - **Gym days** have one main exercise per movement (hip thrust, leg press, deadlift with
-    dumbbells, seated row, chest press) in straight sets, legs and hips first, and progress is
-    more weight on that exercise; another exercise is only ever the user's choice, made in the
-    plan or by doing it twice in a row. With pain anywhere no weight goes up. The first weight
-    comes from what was lifted on the same exercise in the last six weeks, else a cautious
-    suggestion. Two versions of the workout take turns; the hip thrust and the deadlift are in
-    both, so they get heavier week by week. With one gym day it is the heavy leg day: home
+  - **Gym days** have one main exercise per movement in straight sets, legs and hips first, and
+    progress is more weight on that exercise. Each start test the user has ticked gives the
+    barbell version from the empty bar (20 kg): squat, Romanian deadlift, bench press. Without the
+    tick, at 65+, in a light plan or with pain anywhere it is the leg press, the deadlift with
+    dumbbells and the chest press machine; the hip thrust and the seated row are in both. When the
+    empty bar is too heavy, the next session has the lighter version, until that has clearly grown
+    to the bar or the user picks the bar again. Another exercise is only ever the user's choice,
+    made in the plan or by putting it in twice in a row. With pain anywhere no weight goes up. The
+    first weight comes from what was lifted on the same exercise in the last six weeks, else a
+    cautious suggestion. Two versions of the workout take turns; the hip thrust and the deadlift
+    are in both, so they get heavier week by week. With one gym day it is the heavy leg day: home
     strength is planned around it, never the day after.
   - **Progression ladders** per movement pattern and equipment (body weight, bands, dumbbells,
     gym), with Stål's own entries for the gaps (band rows, chair and wall variations, carries).

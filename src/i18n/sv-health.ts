@@ -451,6 +451,10 @@ export const health: Messages["health"] = {
 			"Första gången handlar om att hitta vikten. Maskiner skiljer sig åt, så ändra fritt.",
 		MORE_REPS: "Samma vikt, någon repetition till.",
 		LESS_LOAD: "Lite lättare vikt efter förra gången.",
+		EMPTY_BAR:
+			"20 kg är den tomma stången. Börja där och känn efter. Ställ in säkerhetsstöden först när du kör knäböj eller bänkpress.",
+		BAR_TOO_HEAVY:
+			"Den tomma stången var för tung förra gången, så här är en lättare variant av samma rörelse.",
 	},
 	effort: {
 		q: "Hur kändes det?",

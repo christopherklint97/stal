@@ -1320,8 +1320,15 @@ export const DATASET_OVERRIDES: Record<string, DatasetOverride> = {
 	},
 	Barbell_Squat: {
 		nameSv: "Knäböj med skivstång",
+		instructions: [
+			"Set the bar in a squat rack just below shoulder height and the safety bars just below your lowest position. An ordinary bar weighs 20 kg with no plates on. Step under the bar and place it across the back of your shoulders, slightly below the neck.",
+			"Hold the bar on both sides, lift it off the rack by straightening your legs and take a couple of steps back.",
+			"Stand with your feet shoulder-width apart and your toes slightly out. Look ahead and keep your back straight.",
+			"Bend your knees and hips and lower yourself until your knees are bent a little more than 90 degrees. Breathe in on the way down.",
+			"Push through your heels and stand back up as you breathe out.",
+		],
 		instructionsSv: [
-			"Ställ stången i ett knäböjsställ strax under axelhöjd. Gå in under den och lägg den över baksidan av axlarna, strax under nacken.",
+			"Ställ stången i ett knäböjsställ strax under axelhöjd och ställ in säkerhetsstöden strax under ditt lägsta läge. En vanlig stång väger 20 kg utan vikter. Gå in under den och lägg den över baksidan av axlarna, strax under nacken.",
 			"Greppa stången på båda sidor, lyft den ur stället genom att sträcka på benen och ta ett par steg bakåt.",
 			"Stå med fötterna axelbrett isär och tårna lätt utåt. Håll blicken framåt och ryggen rak.",
 			"Böj knän och höfter och sänk dig tills knäna är böjda lite mer än 90 grader. Andas in på vägen ner.",
@@ -1516,6 +1523,49 @@ export const DATASET_OVERRIDES: Record<string, DatasetOverride> = {
 			"Ligg på rygg på golvet med en hantel i varje hand och knäna böjda. Börja med armarna sträckta ovanför dig.",
 			"Sänk hantlarna tills överarmarna nuddar golvet. Håll armbågarna nära kroppen för mer triceps, eller lite ut åt sidorna för mer bröst.",
 			"Stanna kort och pressa sedan upp hantlarna igen.",
+		],
+	},
+	"Barbell_Bench_Press_-_Medium_Grip": {
+		nameSv: "Bänkpress med skivstång",
+		instructions: [
+			"Set the safety bars just below chest height. An ordinary bar weighs 20 kg with no plates on.",
+			"Lie on a flat bench. Take a medium grip, so that your elbows are bent about 90 degrees halfway down. Lift the bar out of the rack and hold it straight above you with straight arms.",
+			"Breathe in and lower the bar slowly until it touches the middle of your chest.",
+			"Pause briefly and press the bar up as you breathe out. The way down can take twice as long as the way up.",
+			"Put the bar back in the rack when you are done.",
+		],
+		instructionsSv: [
+			"Ställ in säkerhetsstöden strax under brösthöjd. En vanlig stång väger 20 kg utan vikter.",
+			"Lägg dig på en plan bänk. Ta ett medelbrett grepp, så att armbågarna är böjda ungefär 90 grader halvvägs ner. Lyft stången ur ställningen och håll den rakt ovanför dig med raka armar.",
+			"Andas in och sänk stången långsamt tills den nuddar mitten av bröstet.",
+			"Stanna kort och pressa upp stången medan du andas ut. Nedgången får gärna ta dubbelt så lång tid som uppgången.",
+			"Lägg tillbaka stången i ställningen när du är klar.",
+		],
+	},
+	"Barbell_Incline_Bench_Press_-_Medium_Grip": {
+		nameSv: "Lutande bänkpress med skivstång",
+		instructions: [
+			"Set the safety bars just below chest height. An ordinary bar weighs 20 kg with no plates on.",
+			"Lie on an incline bench. Take a medium grip, so that your elbows are bent about 90 degrees halfway down. Lift the bar out of the rack and hold it straight above you with straight arms.",
+			"Breathe in and lower the bar slowly until you feel it on your upper chest.",
+			"Pause briefly and press the bar up as you breathe out. The way down can take twice as long as the way up.",
+			"Put the bar back in the rack when you are done.",
+		],
+		instructionsSv: [
+			"Ställ in säkerhetsstöden strax under brösthöjd. En vanlig stång väger 20 kg utan vikter.",
+			"Lägg dig på en lutande bänk. Ta ett medelbrett grepp, så att armbågarna är böjda ungefär 90 grader halvvägs ner. Lyft stången ur ställningen och håll den rakt ovanför dig med raka armar.",
+			"Andas in och sänk stången långsamt tills du känner den mot övre delen av bröstet.",
+			"Stanna kort och pressa upp stången medan du andas ut. Nedgången får gärna ta dubbelt så lång tid som uppgången.",
+			"Lägg tillbaka stången i ställningen när du är klar.",
+		],
+	},
+	Bent_Over_Barbell_Row: {
+		nameSv: "Framåtlutad rodd med skivstång",
+		instructionsSv: [
+			"Håll en skivstång med överhandsgrepp. Böj knäna lätt och fäll överkroppen framåt från höften med rak rygg, tills den är nästan parallell med golvet. Låt stången hänga rakt ner.",
+			"Håll överkroppen stilla, andas ut och dra stången mot dig med armbågarna nära kroppen.",
+			"Kläm ihop ryggmusklerna och stanna kort i toppen.",
+			"Andas in och sänk stången långsamt till start.",
 		],
 	},
 	Dumbbell_Bench_Press: {

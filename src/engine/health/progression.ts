@@ -28,6 +28,8 @@ export type Exposure = {
 	effort: Effort | null;
 	/** Done outside this slot (a saved workout, a home day): it only tells what she lifts. */
 	outside?: boolean;
+	/** She put it in herself, in place of what the workout had. */
+	swapped?: boolean;
 };
 
 export type Reason =
@@ -53,7 +55,9 @@ export type Reason =
 	// At the gym
 	| "FIND_WEIGHT"
 	| "MORE_REPS"
-	| "LESS_LOAD";
+	| "LESS_LOAD"
+	| "EMPTY_BAR"
+	| "BAR_TOO_HEAVY";
 
 /**
  * She asked for the harder version of a slot (one rung up): from `at` the slot is on that rung,
@@ -89,6 +93,8 @@ export type PatternState = {
 	exposures: number;
 	/** Gym: a few sessions over two weeks or more, so the first lift can take a third set. */
 	workedUp?: boolean;
+	/** Gym: the highest rung they may swap to, above `rank` while they are off the barbell. */
+	top?: number;
 };
 
 export type ProgressCtx = {
@@ -516,18 +522,119 @@ const GYM = {
 	lighter: { exercise: 42, all: 28 },
 	/** Away from an exercise this long: back to its first weight. */
 	over: 84,
+	/** Flat bench with all the reps at this weight: the incline press can take the empty bar. */
+	inclineFrom: 27.5,
+	/** The bar was too heavy: that much more on the lighter version than they had lifted by then. */
+	readyAgain: 1.25,
 	/** Worked up: this many sessions over at least this many days. */
 	workedUp: { sessions: 3, days: 14 },
 };
 
 const isExtra = (p: Pattern) => p === "abduct" || p === "legcurl";
 
-/** The hardest rung a swap may go to: where she is, and at the gym always back to the main one. */
-export const swapTop = (
-	level: EquipLevel,
-	ladder: readonly Rung[],
-	rank: number,
-) => Math.max(rank, gymStart(level, ladder));
+/** The hardest rung a swap may go to: where they are, and at the gym always back to the plan's own. */
+export const swapTop = (s: PatternState) => Math.max(s.rank, s.top ?? -1);
+
+/** Too few reps, or under the range and not easy: the weight was too much. */
+const tooHardIn = (e: Exposure, lo: number) => {
+	const weakest = Math.min(...e.reps);
+	const fine = (e.effort ?? "good") === "good" || e.effort === "easy";
+	return weakest < 5 || (weakest < lo && !fine);
+};
+
+/** A version's own exercise, its barbell lift when they have one (-1: none), and which it is now. */
+type Own = {
+	light: number;
+	bar: number;
+	onBar: boolean;
+	/** The incline press is the weaker one: its bar waits until the flat bench says so. */
+	waits: boolean;
+	/** From this weight, all the reps done well, the lighter version goes back to the bar. */
+	ready: number;
+	/** The most they have lifted on the lighter version. */
+	had: number;
+	/** The same other one of the two this many sessions in a row. */
+	row: number;
+	/** When the empty bar was too heavy, or they had grown to it. */
+	out?: number;
+	back?: number;
+};
+
+function ownOf(ctx: ProgressCtx, second: boolean): Own {
+	const light = gymStart(ctx.level, ctx.ladder, second);
+	const kind = ctx.ladder[light]?.turn ? "turn" : "main";
+	return {
+		light,
+		bar: ctx.tested ? ctx.ladder.findIndex((r) => r.barbell === kind) : -1,
+		onBar: kind === "main",
+		waits: kind === "turn",
+		ready: Number.POSITIVE_INFINITY,
+		had: 0,
+		row: 0,
+	};
+}
+
+/**
+ * Bar or lighter version, after one more session. The empty bar too heavy: the lighter one from
+ * the next time. Back when that has clearly grown to it, or by their choice: the other one put in
+ * two sessions in a row (once is a busy rack, that day only).
+ */
+function follow(ctx: ProgressCtx, own: Own, es: readonly Exposure[]) {
+	if (own.bar < 0) return;
+	const [lo, hi] = GYM.reps;
+	const of = (rank: number) =>
+		es.filter(
+			(e) => e.exerciseId === ctx.ladder[rank]?.ex && e.reps.length > 0,
+		);
+	const well = (e: Exposure, kg: number) =>
+		(e.kg ?? 0) >= kg &&
+		Math.min(...e.reps) >= hi &&
+		((e.effort ?? "good") === "good" || e.effort === "easy");
+	const bar = of(own.bar);
+	const light = of(own.light).filter((e) => !e.outside);
+	const at = es[0]?.at ?? 0;
+	own.had = Math.max(own.had, ...of(own.light).map((e) => e.kg ?? 0));
+	if (bar.some((e) => tooHardIn(e, lo) && (e.kg || BAR_KG) <= BAR_KG)) {
+		// What they could lift already wasn't enough, so it takes clearly more than that.
+		const ready = ctx.ladder[own.light]?.ready ?? Number.POSITIVE_INFINITY;
+		own.ready = Math.max(ready, own.had * GYM.readyAgain);
+		Object.assign(own, {
+			onBar: false,
+			waits: false,
+			row: 0,
+			out: at,
+			back: undefined,
+		});
+	} else if (bar.length > 0 && light.length > 0) own.row = 0;
+	else if (bar.length > 0) {
+		own.row = own.onBar ? 0 : own.row + 1;
+		if (own.row >= 2) Object.assign(own, { onBar: true, waits: false, row: 0 });
+	} else if (light.length > 0 && own.onBar) {
+		// What the plan itself had before is no choice against the bar.
+		own.row = light.some((e) => e.swapped) ? own.row + 1 : 0;
+		if (own.row >= 2)
+			Object.assign(own, {
+				onBar: false,
+				row: 0,
+				out: undefined,
+				ready: Number.POSITIVE_INFINITY,
+			});
+	} else if (light.length > 0) {
+		own.row = 0;
+		if (light.some((e) => well(e, own.ready)))
+			Object.assign(own, { onBar: true, back: at });
+	}
+	// Flat bench at a good bit over the bar is about the incline press with the empty one.
+	const flat = ctx.ladder.find((r) => r.barbell === "main")?.ex;
+	if (
+		own.waits &&
+		es.some(
+			(e) =>
+				e.exerciseId === flat && e.reps.length > 0 && well(e, GYM.inclineFrom),
+		)
+	)
+		Object.assign(own, { onBar: true, waits: false });
+}
 
 /** The two versions' own exercises count as one here: doing either is following the plan. */
 const PLAN = -1;
@@ -541,22 +648,20 @@ function gymRank(
 	ctx: ProgressCtx,
 	exposures: readonly Exposure[],
 	bumps: readonly Bump[],
-): number {
-	const start = gymStart(ctx.level, ctx.ladder, ctx.second);
-	const top = gymStart(ctx.level, ctx.ladder);
+): { rank: number; own: Own; top: number } {
+	const first = ownOf(ctx, false);
+	const second = ownOf(ctx, true);
+	// An exercise both versions have is one and the same.
+	const owns = first.light === second.light ? [first] : [first, second];
+	const own = ctx.second ? (owns[1] ?? first) : first;
+	const top = Math.max(first.light, ...owns.map((o) => o.bar));
 	const keyOf = (ex: string) => {
 		const at = ctx.ladder.findIndex((r) => r.ex === ex);
-		const rung = ctx.ladder[at];
-		return rung?.main || rung?.turn ? PLAN : at;
+		return owns.some((o) => o.light === at || o.bar === at) ? PLAN : at;
 	};
-	/** What was done in the slot per session. */
-	const days = new Map<number, Set<number>>();
-	for (const e of exposures) {
-		// One without weight (a bridge on the floor) stands in for a day; it is no new level.
-		const rung = ctx.ladder.find((r) => r.ex === e.exerciseId);
-		if (e.outside || !rung?.kg) continue;
-		days.set(e.at, (days.get(e.at) ?? new Set()).add(keyOf(e.exerciseId)));
-	}
+	/** What was done per session. */
+	const days = new Map<number, Exposure[]>();
+	for (const e of exposures) days.set(e.at, [...(days.get(e.at) ?? []), e]);
 	let chosen = PLAN;
 	let row = null as { key: number; n: number } | null;
 	const events = [
@@ -568,15 +673,52 @@ function gymRank(
 	for (const ev of events) {
 		if (ev.ask != null) {
 			const at = ctx.ladder.findIndex((r) => r.ex === ev.ask);
-			const from = chosen === PLAN ? start : chosen;
-			if (ctx.conservative || at <= from || at > Math.max(from, top) + 1)
+			const from = chosen === PLAN ? own.light : chosen;
+			if (
+				ctx.conservative ||
+				at <= from ||
+				at > Math.max(from + 1, top, first.light + 1)
+			)
 				continue;
 			chosen = keyOf(ev.ask);
 			row = null;
+			for (const o of owns)
+				if (o.bar === at)
+					Object.assign(o, { onBar: true, waits: false, row: 0 });
 			continue;
 		}
-		const [key] = ev.did;
-		if (key == null || ev.did.size > 1 || key === chosen) {
+		for (const o of owns) follow(ctx, o, ev.did);
+		// A barbell they chose themselves gives way in the same manner.
+		const on = ctx.ladder[chosen];
+		if (
+			on?.barbell &&
+			ev.did.some(
+				(e) =>
+					e.exerciseId === on.ex &&
+					e.reps.length > 0 &&
+					tooHardIn(e, GYM.reps[0]) &&
+					(e.kg || BAR_KG) <= BAR_KG,
+			)
+		) {
+			chosen = PLAN;
+			row = null;
+			for (const o of owns) o.out = ev.at;
+			continue;
+		}
+		const keys = new Set<number>();
+		for (const e of ev.did) {
+			// One without weight (a bridge on the floor) stands in for a day; it is no new level.
+			const rung = ctx.ladder.find((r) => r.ex === e.exerciseId);
+			if (e.outside || !rung?.kg) continue;
+			const key = keyOf(e.exerciseId);
+			// Where the plan has a barbell now, what an older plan gave them is no choice against it.
+			if (own.bar >= 0 && key !== PLAN && key !== chosen && !e.swapped)
+				continue;
+			keys.add(key);
+		}
+		if (keys.size === 0) continue;
+		const [key] = keys;
+		if (key == null || keys.size > 1 || key === chosen) {
 			row = null;
 			continue;
 		}
@@ -586,7 +728,8 @@ function gymRank(
 			row = null;
 		}
 	}
-	return chosen === PLAN ? start : chosen;
+	const plan = own.bar >= 0 && own.onBar ? own.bar : own.light;
+	return { rank: chosen === PLAN ? plan : chosen, own, top };
 }
 
 /** One exercise at the gym, from what she has logged on it. */
@@ -628,7 +771,7 @@ function gymExercise(
 		tempo: null,
 		band: null,
 		loadKg: first,
-		reason: rung.kg ? "FIND_WEIGHT" : "CALIBRATE",
+		reason: rung.barbell ? "EMPTY_BAR" : rung.kg ? "FIND_WEIGHT" : "CALIBRATE",
 		calibrating: true,
 		atTop: 0,
 		misses: 0,
@@ -669,7 +812,7 @@ function gymExercise(
 		const weakest = Math.min(...e.reps);
 		const effort = e.effort ?? "good";
 		const fine = effort === "easy" || effort === "good";
-		const tooHard = weakest < 5 || (weakest < lo && !fine);
+		const tooHard = tooHardIn(e, lo);
 		const planned = s.loadKg;
 		const kg = e.kg || planned;
 		if (rung.kg && kg != null && planned != null) {
@@ -784,8 +927,18 @@ function replayGym(
 	exposures: readonly Exposure[],
 	bumps: readonly Bump[],
 ): PatternState {
-	const rank = gymRank(ctx, exposures, bumps);
-	const s = gymExercise(ctx, rank, exposures);
+	const { rank, own, top } = gymRank(ctx, exposures, bumps);
+	const s = { ...gymExercise(ctx, rank, exposures), top };
+	// Not done at the gym since then: a home day with the same dumbbells doesn't count.
+	const since = (at: number | undefined) =>
+		at != null &&
+		!exposures.some(
+			(e) => e.at > at && !e.outside && e.exerciseId === s.rung.ex,
+		);
+	if (rank === own.light && since(own.out))
+		return { ...s, reason: "BAR_TOO_HEAVY" };
+	if (rank === own.bar && since(own.back))
+		return { ...s, reason: "NEXT_VARIATION" };
 	const asked = bumps.some((b) => b.exerciseId === s.rung.ex);
 	return asked && s.exposures === 0 ? { ...s, reason: "HARDER" } : s;
 }

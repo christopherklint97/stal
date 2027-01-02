@@ -564,7 +564,7 @@ describe("legs and glutes first", () => {
 		expect(exercises(u).hinge).toBe("stal-dumbbell-hip-thrust");
 	});
 
-	test("gym days lead with the glutes and use the leg press for the squat", () => {
+	test("gym days lead with the glutes and squat with the barbell once the squat is ticked", () => {
 		const u = user({
 			focus: "glutes",
 			canDo: [...CAN_DO],
@@ -574,6 +574,6 @@ describe("legs and glutes first", () => {
 		});
 		const { a } = plan(u);
 		expect(a[0]?.p).toBe("glute");
-		expect(a.find((e) => e.p === "squat")?.ex).toBe("Leg_Press");
+		expect(a.find((e) => e.p === "squat")?.ex).toBe("Barbell_Squat");
 	});
 });

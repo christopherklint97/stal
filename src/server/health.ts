@@ -928,6 +928,7 @@ function exposures(): Logged {
 			entry: sessionExercises.id,
 			slot: sessionExercises.slot,
 			exerciseId: sessionExercises.exerciseId,
+			replaced: sessionExercises.replacedExerciseId,
 			effort: sessionExercises.effort,
 			at: sessions.startedAt,
 			reps: setLogs.reps,
@@ -965,6 +966,7 @@ function exposures(): Logged {
 				effort: (EFFORTS as readonly string[]).includes(r.effort ?? "")
 					? (r.effort as Exposure["effort"])
 					: null,
+				swapped: r.replaced != null,
 			},
 		};
 		if (r.reps != null) cur.e.reps.push(r.reps);
@@ -1161,7 +1163,15 @@ export function legsFirst(
 export const ladderFilter = (
 	c: LimitsCtx,
 	flags = activePainFlags(c.now),
-): LadderFilter => ({ ...filterOf(c.p), glutes: legsFirst(c, flags) });
+): LadderFilter => ({
+	...filterOf(c.p),
+	glutes: legsFirst(c, flags),
+	noBarbell: conservativeMode(c.mode) || isSore(c.p, flags),
+});
+
+/** Something hurts, or a joint they named in the screen does. */
+const isSore = (p: HealthProfile, flags: readonly unknown[]) =>
+	flags.length > 0 || p.screen.regions.length > 0;
 
 /**
  * What counts in a slot. Bridges and hip thrusts move between the hinge and the glute slot with
@@ -1203,7 +1213,7 @@ export function patternStates(
 	const kept = conservativePatterns(c, flags);
 	const filter = ladderFilter(c, flags);
 	const kg = filter.kg ?? [];
-	const sore = flags.length > 0 || c.p.screen.regions.length > 0;
+	const sore = isSore(c.p, flags);
 	const tier = activityTier(c.p);
 	const older = c.p.ageBand === "65+";
 	const easiest = c.mode === "light" || c.mode === "postpartum";
@@ -1273,8 +1283,7 @@ export function patternStates(
 		let s = replay(ctx, own, bumps[slot] ?? []);
 		const swap = swaps?.[slot];
 		const at = swap ? ladder.findIndex((r) => r.ex === swap) : -1;
-		if (at >= 0 && at <= swapTop(level, ladder, s.rank))
-			s = swapTo(ctx, s, at, own);
+		if (at >= 0 && at <= swapTop(s)) s = swapTo(ctx, s, at, own);
 		out.set(pattern, s);
 	}
 	return out;

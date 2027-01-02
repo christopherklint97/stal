@@ -6,6 +6,7 @@ import {
 	BALANCE,
 	BAR_KG,
 	isLower,
+	LADDERS,
 	type LadderFilter,
 	MOBILITY,
 	type Pattern,
@@ -289,8 +290,14 @@ function legsFirstSession(input: {
 	};
 }
 
-/** Walking to the next machine, setting it and loading it. */
+/** Walking to the next machine, setting it and loading it; a barbell and its rack take longer. */
 const GYM_CHANGE_S = 45;
+const GYM_BARBELL_S = 45;
+const BARBELLS = new Set(
+	Object.values(LADDERS).flatMap((l) =>
+		(l.gym ?? []).filter((r) => r.barbell).map((r) => r.ex),
+	),
+);
 const GYM_REST = { lift: 90, small: 60, warmup: 45 };
 const LIFTS: readonly Pattern[] = ["glute", "squat", "lunge", "hinge"];
 
@@ -300,6 +307,7 @@ const gymTotal = (es: PlannedExercise[]) =>
 		(n, e) =>
 			n +
 			GYM_CHANGE_S +
+			(BARBELLS.has(e.exerciseId) ? GYM_BARBELL_S : 0) +
 			(e.warmup ?? []).reduce((m, w) => m + w.reps * 3 + GYM_REST.warmup, 0),
 		0,
 	);

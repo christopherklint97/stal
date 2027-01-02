@@ -72,6 +72,18 @@ export type Rung = {
 	step?: number;
 	/** The empty bar is the lightest this gets. */
 	bar?: true;
+	/**
+	 * A free barbell, last in its column and never where the plan is kept light (`noBarbell`):
+	 * the empty bar is heavier than every careful start. With the start test ticked it is the
+	 * lift of the version whose own exercise is `main` or `turn`, and that one is its lighter
+	 * version; `swap`: only the user's to choose.
+	 */
+	barbell?: "main" | "turn" | "swap";
+	/**
+	 * Kilos at which the lighter version has clearly grown to the empty bar: about half as much
+	 * again as the same effort on it (estimate.ts RATIOS; two dumbbells of 10 kg are the bar).
+	 */
+	ready?: number;
 };
 
 /** Gym barbells and the Smith machine: the plan never goes under the empty bar. */
@@ -107,9 +119,15 @@ export const LADDERS: Record<Pattern, Ladder> = {
 		],
 		gym: [
 			{ ex: "Goblet_Squat", kg: [4, 10] },
-			{ ex: "Leg_Press", main: true, kg: [15, 30] },
+			{ ex: "Leg_Press", main: true, kg: [15, 30], ready: 50 },
 			{ ex: "Smith_Machine_Squat", kg: [20, 20], bar: true },
-			{ ex: "Barbell_Squat", kg: [20, 20], step: 5, bar: true },
+			{
+				ex: "Barbell_Squat",
+				barbell: "main",
+				kg: [20, 20],
+				step: 5,
+				bar: true,
+			},
 		],
 	},
 	hinge: {
@@ -143,8 +161,13 @@ export const LADDERS: Record<Pattern, Ladder> = {
 			{ ex: "Hyperextensions_Back_Extensions" },
 			{ ...HIP_THRUST },
 			// Lighter to begin with than the barbell, and the same movement as at home.
-			{ ex: "Stiff-Legged_Dumbbell_Deadlift", main: true, kg: [4, 8] },
-			{ ex: "Romanian_Deadlift", kg: [20, 20], bar: true },
+			{
+				ex: "Stiff-Legged_Dumbbell_Deadlift",
+				main: true,
+				kg: [4, 8],
+				ready: 12,
+			},
+			{ ex: "Romanian_Deadlift", barbell: "main", kg: [20, 20], bar: true },
 		],
 	},
 	push: {
@@ -161,7 +184,7 @@ export const LADDERS: Record<Pattern, Ladder> = {
 		],
 		db: [{ ex: "Dumbbell_Floor_Press", floor: true, supine: true }],
 		gym: [
-			{ ex: "Incline_Dumbbell_Press", turn: true, kg: [2, 4] },
+			{ ex: "Incline_Dumbbell_Press", turn: true, kg: [2, 4], ready: 12 },
 			{ ex: "Dumbbell_Bench_Press", supine: true, alt: true, kg: [2, 4] },
 			{
 				ex: "Leverage_Chest_Press",
@@ -169,6 +192,23 @@ export const LADDERS: Record<Pattern, Ladder> = {
 				alt: true,
 				kg: [5, 10],
 				step: 2.5,
+				ready: 25,
+			},
+			{
+				ex: "Barbell_Incline_Bench_Press_-_Medium_Grip",
+				barbell: "turn",
+				supine: true,
+				alt: true,
+				kg: [20, 20],
+				bar: true,
+			},
+			{
+				ex: "Barbell_Bench_Press_-_Medium_Grip",
+				barbell: "main",
+				supine: true,
+				alt: true,
+				kg: [20, 20],
+				bar: true,
 			},
 		],
 	},
@@ -194,6 +234,14 @@ export const LADDERS: Record<Pattern, Ladder> = {
 			{ ex: "Face_Pull", kg: [5, 7.5] },
 			{ ex: "Wide-Grip_Lat_Pulldown", turn: true, alt: true, kg: [7.5, 15] },
 			{ ex: "Seated_Cable_Rows", main: true, alt: true, kg: [7.5, 15] },
+			// The deadlift already loads the lower back, so this one is only a swap.
+			{
+				ex: "Bent_Over_Barbell_Row",
+				barbell: "swap",
+				alt: true,
+				kg: [20, 20],
+				bar: true,
+			},
 		],
 	},
 	lunge: {
@@ -389,6 +437,8 @@ export type LadderFilter = {
 	kg?: readonly number[];
 	/** "Legs and glutes first" is on: bridges and hip thrusts have their own slot. */
 	glutes?: boolean;
+	/** The plan is kept light, or something hurts: no free barbell. */
+	noBarbell?: boolean;
 };
 
 /**
@@ -412,6 +462,7 @@ export const rungAllowed = (r: Rung, f: LadderFilter) =>
 	(!r.needs || f.items.includes(r.needs)) &&
 	(f.floorOk || !r.floor) &&
 	(f.jumpOk || !r.jump) &&
+	!(f.noBarbell && r.barbell) &&
 	!(f.noSupine && r.supine);
 
 /**
