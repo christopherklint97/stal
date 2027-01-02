@@ -78,6 +78,7 @@ import {
 import {
 	type Bump,
 	type Exposure,
+	type Felt,
 	type LoadKind,
 	type PatternState,
 	type ProgressCtx,
@@ -1029,6 +1030,81 @@ function exposures(): Logged {
 	return { slots, exercises: exercisesDone };
 }
 
+/** The movement an exercise outside the plan belongs to: its ladder, else its main muscle. */
+const MUSCLE_PATTERN: Record<string, Pattern> = {
+	quadriceps: "squat",
+	hamstrings: "hinge",
+	glutes: "glute",
+	chest: "push",
+	shoulders: "push",
+	lats: "pull",
+	"middle back": "pull",
+	abdominals: "core",
+	abductors: "abduct",
+};
+
+function patternsOf(ids: string[]): (id: string) => Pattern | null {
+	const onLadder = new Map<string, Pattern>();
+	for (const p of PATTERNS)
+		for (const r of Object.values(LADDERS[p]).flat())
+			if (!onLadder.has(r.ex)) onLadder.set(r.ex, p);
+	const rest = ids.filter((id) => !onLadder.has(id));
+	const muscle = new Map(
+		db
+			.select({ id: exerciseMuscles.exerciseId, m: exerciseMuscles.muscle })
+			.from(exerciseMuscles)
+			.where(
+				and(
+					inArray(exerciseMuscles.exerciseId, rest.length ? rest : [""]),
+					eq(exerciseMuscles.role, "primary"),
+				),
+			)
+			.all()
+			.map((r) => [r.id, r.m]),
+	);
+	return (id) =>
+		onLadder.get(id) ?? MUSCLE_PATTERN[muscle.get(id) ?? ""] ?? null;
+}
+
+/**
+ * Her ratings of a movement in the workouts that don't count in the slot itself, oldest first.
+ * Squats and lunges are the same legs, between the gym and home; within one place they take turns
+ * and each goes by its own ratings. With `glutes`, hip thrusts are no hinge, whatever slot they
+ * were logged in.
+ */
+function feltElsewhere(
+	pattern: Pattern,
+	level: EquipLevel,
+	logged: Logged,
+	patternOf: (id: string) => Pattern | null,
+	glutes: boolean,
+): Felt[] {
+	const hips = (p: string | null | undefined, id: string) =>
+		p === "hinge" || p === "glute"
+			? glutes && (p === "glute" || isGluteExercise(id))
+				? "glute"
+				: "hinge"
+			: p;
+	const byTime = new Map<number, Felt>();
+	for (const { slot, e } of [...logged.exercises.values()].flat()) {
+		if (!e.effort) continue;
+		const [planned, where] = slot?.split("@") ?? [patternOf(e.exerciseId)];
+		const p = hips(planned, e.exerciseId);
+		if (where === level && p === pattern) continue;
+		const legs =
+			where !== level &&
+			((p === "squat" && pattern === "lunge") ||
+				(p === "lunge" && pattern === "squat"));
+		if (p !== pattern && !legs) continue;
+		// In one workout the harder one counts.
+		const known = byTime.get(e.at);
+		if (known && EFFORTS.indexOf(known.effort) >= EFFORTS.indexOf(e.effort))
+			continue;
+		byTime.set(e.at, { at: e.at, effort: e.effort });
+	}
+	return [...byTime.values()].sort((a, b) => a.at - b.at);
+}
+
 /** How far back a weight she lifted outside the gym slot still says what to start with. */
 const KNOWN_WEIGHT_DAYS = 42;
 
@@ -1276,6 +1352,7 @@ export function patternStates(
 	);
 	const loadOf = loadKinds([...ladders.values()].flat().map((r) => r.ex));
 	const second = (c.turn ?? gymTurn(logged)) === "B";
+	const patternOf = patternsOf([...logged.exercises.keys()]);
 	const trainedAt = Math.max(
 		0,
 		...[...logged.exercises.values()].map((xs) => xs.at(-1)?.e.at ?? 0),
@@ -1323,6 +1400,13 @@ export function patternStates(
 			hold: gymAt >= 0 ? (c.gymHold ?? c.hold) || flags.length > 0 : c.hold,
 			tz: c.p.tz,
 			second,
+			elsewhere: feltElsewhere(
+				pattern,
+				level,
+				logged,
+				patternOf,
+				filter.glutes === true,
+			),
 			trainedAt,
 			// Placed at the bottom by her answers: an easy first time moves two rungs. Not at
 			// 65+ on the legs and hips, which already start one easier for a reason.
