@@ -556,6 +556,59 @@ describe("workout", () => {
 		expect(band.sets.at(-1)?.band).toBe("medium");
 	});
 
+	test("a planned gym day: warm-up sets first, and a swap within the movement stays in the plan", () => {
+		const { state } = startPlanned(ctx(), {
+			title: "Gym full body",
+			planItem: "2026-11-30:S-B",
+			plan: {
+				format: "full",
+				minutes: 30,
+				rounds: 1,
+				exercises: [
+					{
+						exerciseId: "Barbell_Hip_Thrust",
+						slot: "glute@gym",
+						sets: 2,
+						repMin: 8,
+						repMax: 12,
+						target: 10,
+						timed: false,
+						uni: false,
+						tempo: null,
+						band: null,
+						loadKg: 30,
+						targetRir: 2.5,
+						restS: 90,
+						supersetGroup: null,
+						reason: null,
+						warmup: [{ kg: 20, reps: 10 }],
+					},
+				],
+			},
+		});
+		expect(
+			state.sets.map((s) => [s.setType, s.targetWeightKg, s.targetReps]),
+		).toEqual([
+			["warmup", 20, 10],
+			["working", 30, 10],
+			["working", 30, 10],
+		]);
+		const id = state.entries[0].id;
+		const same = swapExercise(
+			state,
+			ctx(),
+			id,
+			"stal-hip-thrust-machine",
+		).state;
+		expect(same.entries[0]).toMatchObject({
+			exerciseId: "stal-hip-thrust-machine",
+			slot: "glute@gym",
+			progression: "health",
+		});
+		const other = swapExercise(state, ctx(), id, "Leg_Press").state;
+		expect(other.entries[0].slot ?? null).toBeNull();
+	});
+
 	const benchDone = () => {
 		let { state } = startSession(ctx(), {
 			routine,

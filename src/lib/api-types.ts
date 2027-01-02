@@ -226,6 +226,8 @@ export type ActivityDto = {
 
 export type HealthQueueItem = QueueItem & {
 	done: boolean;
+	/** A strength session at the gym: one full-body workout, not A or B. */
+	gym?: boolean;
 	/** The day it is suggested for, as a date. */
 	date: string;
 	/**

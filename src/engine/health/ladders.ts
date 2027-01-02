@@ -20,6 +20,9 @@ export const PATTERNS = [
 	"carry",
 	// The extra glute slot of "Legs and glutes first" (session.ts); only used with that focus.
 	"glute",
+	// Small extras on the gym's machines, with that focus and when the minutes allow.
+	"abduct",
+	"legcurl",
 ] as const;
 export type Pattern = (typeof PATTERNS)[number];
 
@@ -46,11 +49,45 @@ export type Rung = {
 	 * A variation between the basic movement and its dumbbell version. With dumbbells that fit,
 	 * progress passes it by (`nextStep`); it stays on the ladder as an easier version to choose
 	 * and so that what was logged on it still counts where it was. Without them it is a step.
+	 * At the gym: another exercise for the same muscles, not a harder one.
 	 */
 	alt?: true;
+	/**
+	 * Gym rungs are different exercises, not harder versions of one another: she starts on `main`
+	 * and stays on it, and the weight is what grows. The ones below are easier or simply other
+	 * versions to swap to, the ones above are hers to ask for.
+	 */
+	main?: true;
+	/**
+	 * Gym sessions come in two versions that take turns: the second does this one instead. The hip
+	 * thrust and the deadlift are in both, so that two lifts get heavier week by week.
+	 */
+	turn?: true;
+	/**
+	 * First weight at the gym, kg: [lightest, with the start test ticked]; per hand for dumbbells,
+	 * the bar included for barbells. Cautious on purpose: the first time is for finding the weight.
+	 */
+	kg?: readonly [light: number, start: number];
+	/** Kilos to the next weight, where the kind of load alone doesn't say. */
+	step?: number;
+	/** The empty bar is the lightest this gets. */
+	bar?: true;
 };
 
+/** Gym barbells and the Smith machine: the plan never goes under the empty bar. */
+export const BAR_KG = 20;
+
 type Ladder = Partial<Record<EquipLevel, Rung[]>>;
+
+/** The heavy lift for the glutes at the gym: their own slot with the focus, else a swap. */
+const HIP_THRUST: Rung = {
+	ex: "Barbell_Hip_Thrust",
+	floor: true,
+	supine: true,
+	kg: [20, 20],
+	step: 5,
+	bar: true,
+};
 
 export const LADDERS: Record<Pattern, Ladder> = {
 	squat: {
@@ -68,7 +105,12 @@ export const LADDERS: Record<Pattern, Ladder> = {
 			{ ex: "Dumbbell_Squat" },
 			{ ex: "Front_Squats_With_Two_Kettlebells", needs: "kettlebell" },
 		],
-		gym: [{ ex: "Leg_Press" }, { ex: "Goblet_Squat" }, { ex: "Barbell_Squat" }],
+		gym: [
+			{ ex: "Goblet_Squat", kg: [4, 10] },
+			{ ex: "Leg_Press", main: true, kg: [15, 30] },
+			{ ex: "Smith_Machine_Squat", kg: [20, 20], bar: true },
+			{ ex: "Barbell_Squat", kg: [20, 20], step: 5, bar: true },
+		],
 	},
 	hinge: {
 		none: [
@@ -98,9 +140,11 @@ export const LADDERS: Record<Pattern, Ladder> = {
 			{ ex: "stal-kettlebell-swing", needs: "kettlebell" },
 		],
 		gym: [
-			{ ex: "Romanian_Deadlift" },
-			{ ex: "Barbell_Hip_Thrust", floor: true },
 			{ ex: "Hyperextensions_Back_Extensions" },
+			{ ...HIP_THRUST },
+			// Lighter to begin with than the barbell, and the same movement as at home.
+			{ ex: "Stiff-Legged_Dumbbell_Deadlift", main: true, kg: [4, 8] },
+			{ ex: "Romanian_Deadlift", kg: [20, 20], bar: true },
 		],
 	},
 	push: {
@@ -117,9 +161,15 @@ export const LADDERS: Record<Pattern, Ladder> = {
 		],
 		db: [{ ex: "Dumbbell_Floor_Press", floor: true, supine: true }],
 		gym: [
-			{ ex: "Leverage_Chest_Press" },
-			{ ex: "Dumbbell_Bench_Press", supine: true },
-			{ ex: "Incline_Dumbbell_Press" },
+			{ ex: "Incline_Dumbbell_Press", turn: true, kg: [2, 4] },
+			{ ex: "Dumbbell_Bench_Press", supine: true, alt: true, kg: [2, 4] },
+			{
+				ex: "Leverage_Chest_Press",
+				main: true,
+				alt: true,
+				kg: [5, 10],
+				step: 2.5,
+			},
 		],
 	},
 	pull: {
@@ -141,9 +191,9 @@ export const LADDERS: Record<Pattern, Ladder> = {
 			{ ex: "Bent_Over_Two-Dumbbell_Row" },
 		],
 		gym: [
-			{ ex: "Seated_Cable_Rows" },
-			{ ex: "Wide-Grip_Lat_Pulldown" },
-			{ ex: "Face_Pull" },
+			{ ex: "Face_Pull", kg: [5, 7.5] },
+			{ ex: "Wide-Grip_Lat_Pulldown", turn: true, alt: true, kg: [7.5, 15] },
+			{ ex: "Seated_Cable_Rows", main: true, alt: true, kg: [7.5, 15] },
 		],
 	},
 	lunge: {
@@ -162,10 +212,11 @@ export const LADDERS: Record<Pattern, Ladder> = {
 			{ ex: "Split_Squat_with_Dumbbells", uni: true },
 		],
 		gym: [
-			{ ex: "Dumbbell_Step_Ups", uni: true },
-			{ ex: "Dumbbell_Rear_Lunge", uni: true },
-			{ ex: "Dumbbell_Lunges", uni: true },
-			{ ex: "Split_Squat_with_Dumbbells", uni: true },
+			{ ex: "Dumbbell_Step_Ups", uni: true, main: true, kg: [4, 6] },
+			{ ex: "Dumbbell_Rear_Lunge", uni: true, kg: [4, 6] },
+			{ ex: "Dumbbell_Lunges", uni: true, kg: [4, 6] },
+			// The back foot on a bench: clearly harder than the others.
+			{ ex: "Split_Squat_with_Dumbbells", uni: true, kg: [2, 4] },
 		],
 	},
 	core: {
@@ -213,7 +264,30 @@ export const LADDERS: Record<Pattern, Ladder> = {
 		],
 		gym: [
 			{ ex: "Butt_Lift_Bridge", floor: true, supine: true },
-			{ ex: "Barbell_Hip_Thrust", floor: true },
+			{
+				ex: "stal-hip-thrust-machine",
+				supine: true,
+				kg: [10, 20],
+				step: 5,
+			},
+			{ ...HIP_THRUST, main: true },
+		],
+	},
+	abduct: {
+		gym: [
+			{
+				ex: "One-Legged_Cable_Kickback",
+				uni: true,
+				turn: true,
+				kg: [2.5, 5],
+			},
+			{ ex: "Thigh_Abductor", main: true, alt: true, kg: [10, 20] },
+		],
+	},
+	legcurl: {
+		gym: [
+			{ ex: "Lying_Leg_Curls", kg: [5, 15], step: 2.5 },
+			{ ex: "Seated_Leg_Curl", main: true, alt: true, kg: [10, 20], step: 2.5 },
 		],
 	},
 };
@@ -237,7 +311,7 @@ export const isLower = (p: Pattern) => LOWER.has(p);
  * Where a first dumbbell weight is looked for, kg per hand: the heaviest she has up to this.
  * Lifts that start with one dumbbell or from the hips take more than presses and lunges.
  */
-const START_KG: Record<Pattern, number> = {
+const START_KG: Partial<Record<Pattern, number>> = {
 	squat: 10,
 	hinge: 10,
 	glute: 10,
@@ -247,6 +321,7 @@ const START_KG: Record<Pattern, number> = {
 	lunge: 5,
 	core: 5,
 };
+const startMax = (p: Pattern) => START_KG[p] ?? START_KG_UNTESTED;
 /** A movement she hasn't said she can do with weight starts at or under this. */
 const START_KG_UNTESTED = 5;
 /** Heavier than the start weight by more than this is no first dumbbell. */
@@ -259,15 +334,15 @@ export function startKg(
 	tested: boolean,
 ): number {
 	const cap = tested
-		? START_KG[pattern]
-		: Math.min(START_KG[pattern], START_KG_UNTESTED);
+		? startMax(pattern)
+		: Math.min(startMax(pattern), START_KG_UNTESTED);
 	const fits = kg.filter((k) => k <= cap);
 	return fits.length > 0 ? Math.max(...fits) : Math.min(...kg);
 }
 
 /** Her lightest dumbbell is light enough to begin with (no list: she picks one herself). */
 const dumbbellsFit = (pattern: Pattern, kg: readonly number[]) =>
-	kg.length === 0 || Math.min(...kg) <= START_KG[pattern] + START_KG_OVER;
+	kg.length === 0 || Math.min(...kg) <= startMax(pattern) + START_KG_OVER;
 
 /** Floor-free fallback when every rung of a pattern needs the floor (§5.2 q10). */
 const STANDING: Partial<Record<Pattern, Rung[]>> = {
@@ -374,10 +449,26 @@ export function ladderFor(
 	const last = ok.findLastIndex((r) => db.has(r.ex));
 	const passBy =
 		level === "db" && last >= 0 && dumbbellsFit(pattern, f.kg ?? []);
-	if (!passBy) ok = ok.map(({ alt: _, ...r }) => r);
+	if (!passBy && !(level === "gym" && L.gym))
+		ok = ok.map(({ alt: _, ...r }) => r);
 	return ok.length > 0
 		? ok
 		: (STANDING[pattern] ?? []).filter((r) => rungAllowed(r, f));
+}
+
+/**
+ * Where a gym slot with its own exercises starts: the main one, else the nearest version below it
+ * that she can do; `second`: in the second of the two versions. -1: not such a slot (core and carry work as at home).
+ */
+export function gymStart(
+	level: EquipLevel,
+	ladder: readonly Rung[],
+	second = false,
+): number {
+	if (level !== "gym" || !ladder.some((r) => r.kg)) return -1;
+	const turn = second ? ladder.findIndex((r) => r.turn) : -1;
+	const main = turn >= 0 ? turn : ladder.findIndex((r) => r.main);
+	return main >= 0 ? main : ladder.findLastIndex((r) => r.kg);
 }
 
 /** The next step up from a rung (past the variations she doesn't need); none: past the end. */
@@ -385,6 +476,15 @@ export function nextStep(ladder: readonly Rung[], rank: number): number {
 	let i = rank + 1;
 	while (ladder[i]?.alt) i += 1;
 	return i;
+}
+
+/** Whether "Harder version" has anything to offer: at the gym it is often only more weight. */
+export function hasHarder(slot: string, exerciseId: string): boolean {
+	const [pattern, level] = slot.split("@") as [Pattern, EquipLevel];
+	const ladder = LADDERS[pattern]?.gym;
+	if (level !== "gym" || !ladder) return true;
+	const at = ladder.findIndex((r) => r.ex === exerciseId);
+	return nextStep(ladder, at) < ladder.length;
 }
 
 /** The step below a rung. */
@@ -419,8 +519,8 @@ const TESTED: Record<
 };
 
 /**
- * The single-leg bridge speaks for both the deadlift and the hip thrust; rowing 10 kg, for
- * walking with it in the hand.
+ * The single-leg bridge speaks for the deadlift, the hip thrust and the small hip and leg
+ * machines; rowing 10 kg, for walking with it in the hand.
  */
 export const passedTest = (
 	pattern: Pattern,
@@ -429,7 +529,10 @@ export const passedTest = (
 	(canDo ?? []).some(
 		(c) =>
 			c === pattern ||
-			(c === "hinge" && pattern === "glute") ||
+			(c === "hinge" &&
+				(pattern === "glute" ||
+					pattern === "abduct" ||
+					pattern === "legcurl")) ||
 			(c === "pull" && pattern === "carry"),
 	);
 
@@ -514,4 +617,6 @@ export const PATTERN_REGIONS: Record<Pattern, readonly string[]> = {
 	core: ["back", "whole_body"],
 	carry: ["back", "wrist", "whole_body"],
 	glute: ["back", "hip", "whole_body"],
+	abduct: ["hip", "whole_body"],
+	legcurl: ["knee", "whole_body"],
 };

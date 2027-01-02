@@ -8,6 +8,7 @@ import {
 	HEALTH,
 	type HealthMode,
 	type HealthProfile,
+	levelForDay,
 	type Modality,
 	modeNotes,
 	type Weekday,
@@ -186,6 +187,44 @@ function spread(days: Weekday[], n: number): Weekday[] {
 	return out;
 }
 
+type GymWeek = Pick<HealthProfile, "equipment" | "gymDays">;
+const isGymDay = (p: GymWeek, d: Weekday) => levelForDay(p, d) === "gym";
+
+/** Every way to pick `n` of the days, earliest first. */
+function choose(days: readonly Weekday[], n: number): Weekday[][] {
+	if (n === 0) return [[]];
+	return days.flatMap((d, i) =>
+		choose(days.slice(i + 1), n - 1).map((rest) => [d, ...rest]),
+	);
+}
+
+/**
+ * Strength days when some of her days are gym days. The gym day is the heavy one for the legs,
+ * so it is always used, and the day after it is never a strength day (weeks repeat: Monday comes
+ * after Sunday). Then: no two in a row, as many gym days as that leaves room for, and the days as
+ * far apart as they go. A third session only comes where all of them have a day between.
+ */
+function gymSpread(days: readonly Weekday[], p: GymWeek, n: number): Weekday[] {
+	const count = Math.min(n, days.length);
+	if (count <= 1) return days.filter((d) => isGymDay(p, d)).slice(0, 1);
+	let best: { days: Weekday[]; score: number[] } | null = null;
+	for (const c of choose(days, count)) {
+		const gaps = c.map(
+			(d, i) => ((c[(i + 1) % c.length] as number) - d + 7) % 7 || 7,
+		);
+		const gym = c.filter((d) => isGymDay(p, d)).length;
+		if (gym === 0) continue;
+		if (c.some((d, i) => isGymDay(p, d) && gaps[i] === 1)) continue;
+		const inRow = gaps.filter((g) => g === 1).length;
+		if (count > HEALTH.strengthN && inRow > 0) continue;
+		const score = [-inRow, gym, Math.min(...gaps)];
+		const at = score.findIndex((x, i) => x !== best?.score[i]);
+		if (!best || (at >= 0 && (score[at] ?? 0) > (best.score[at] ?? 0)))
+			best = { days: c, score };
+	}
+	return best?.days ?? gymSpread(days, p, count - 1);
+}
+
 /** `plan_week` (§6.2): targets from what she actually did, then the queue for her days. */
 export function planWeek(i: PlanInput): WeekPlan {
 	const { profile: p, mode } = i;
@@ -214,6 +253,11 @@ export function planWeek(i: PlanInput): WeekPlan {
 	)
 		strengthN = HEALTH.strengthNMax;
 	if (i.maintenance) strengthN = Math.min(strengthN, 2);
+	const withGym = days.some((d) => isGymDay(p, d));
+	const sDays = withGym
+		? gymSpread(days, p, strengthN)
+		: spread(days, strengthN);
+	if (withGym) strengthN = sDays.length;
 	const mobilityN = i.maintenance ? 0 : HEALTH.mobilityN;
 	const balanceN = balanceTarget(p);
 
@@ -221,13 +265,28 @@ export function planWeek(i: PlanInput): WeekPlan {
 	const short =
 		i.maintenance || (i.daysOff != null && i.daysOff >= HEALTH.welcomeBackDays);
 	// Room for a mobility cool-down on strength days when sessions are long (§3.3 templates).
-	const strengthMin = short ? 10 : Math.min(cap >= 40 ? cap - 10 : cap, 45);
+	const fullMin = Math.min(cap >= 40 ? cap - 10 : cap, 45);
+	const strengthMin = short ? 10 : fullMin;
+	// From one weekly gym day to the next is no time away: that session stays whole.
+	const shortOn = (d: Weekday) =>
+		short &&
+		(i.maintenance ||
+			!isGymDay(p, d) ||
+			(i.daysOff as number) >= HEALTH.reentryDays);
 	const budget = days.length * cap;
 	const need = strengthN * strengthMin + base + mobilityN * HEALTH.mobilityMin;
 	const target = base;
+	// Short of time the walks go into everyday life and home strength gets shorter. A trip to the
+	// gym keeps her minutes.
+	const minutesOn = (d: Weekday) => {
+		const m = shortOn(d) ? 10 : isGymDay(p, d) ? fullMin : strengthMin;
+		return need > budget && !isGymDay(p, d) ? Math.min(m, 20) : m;
+	};
 	if (need > budget) {
 		base = Math.max(
-			budget - strengthN * Math.min(strengthMin, 20) - mobilityN * 5,
+			budget -
+				sDays.reduce<number>((n, d) => n + minutesOn(d), 0) -
+				mobilityN * 5,
 			0,
 		);
 		reasons.push("AEROBIC_VIA_EVERYDAY");
@@ -238,10 +297,9 @@ export function planWeek(i: PlanInput): WeekPlan {
 	const room = (d: Weekday) => cap - (used.get(d) ?? 0);
 	const queue: QueueItem[] = [];
 
-	const sDays = spread(days, strengthN);
 	for (const [n, d] of sDays.entries()) {
 		const label = (["A", "B", "C"] as const)[n] ?? "A";
-		const m = need > budget ? Math.min(strengthMin, 20) : strengthMin;
+		const m = minutesOn(d);
 		queue.push({
 			id: `S-${label}`,
 			kind: "strength",
@@ -249,7 +307,7 @@ export function planWeek(i: PlanInput): WeekPlan {
 			minutes: m,
 			modality: null,
 			day: d,
-			version: short ? "short" : "full",
+			version: shortOn(d) ? "short" : "full",
 			status: "planned",
 		});
 		add(d, m);
@@ -346,14 +404,18 @@ export type Reshuffled = { queue: QueueItem[]; reasons: string[] };
  * Mid-week reshuffle (§3.4): when sessions were missed, fit what's left into the days that
  * are left. Compresses in this order: drop mobility, shorten aerobic, strength to its short
  * version, merge into shared days; keeps at least one strength session (two when possible).
- * Never two strength sessions on one day, never a double "catch-up" day.
+ * Never two strength sessions on one day, never a double "catch-up" day, and no strength the day
+ * after a heavy leg day: `rest` is that day when she has done one (a saved workout counts too).
+ * A session with no other day left then leaves the week; one she moved there herself stays. The
+ * gym session keeps its day and its length; what she missed at home is left out before it.
  */
 export function reshuffle(
 	queue: readonly QueueItem[],
 	done: ReadonlySet<string>,
 	today: Weekday,
-	p: Pick<HealthProfile, "days" | "minutes">,
+	p: Pick<HealthProfile, "days" | "minutes"> & GymWeek,
 	strengthDoneToday: boolean,
+	rest: ReadonlySet<number> = new Set(),
 ): Reshuffled {
 	const remaining = queue.filter(
 		(q) => !done.has(q.id) && q.status === "planned" && !q.dropped && !q.extra,
@@ -372,7 +434,10 @@ export function reshuffle(
 	const clash =
 		strengthDoneToday &&
 		remaining.some((q) => q.kind === "strength" && q.day === today);
-	if (!missed && !clash) return { queue: [...queue], reasons: [] };
+	const sore = remaining.some(
+		(q) => q.kind === "strength" && !q.edited && rest.has(q.day),
+	);
+	if (!missed && !clash && !sore) return { queue: [...queue], reasons: [] };
 
 	const days = [...new Set([today, ...p.days.filter((d) => d > today)])].sort(
 		(a, b) => a - b,
@@ -380,6 +445,11 @@ export function reshuffle(
 	const cap = p.minutes;
 	let items = remaining.map((q) => ({ ...q }));
 	const reasons: string[] = [];
+	let rested = false;
+	let full = false;
+	// A gym session stays on its gym day, as long as it is; the others find their days around it.
+	const fixed = (q: QueueItem) =>
+		q.kind === "strength" && isGymDay(p, q.day) && days.includes(q.day);
 
 	const assign = (list: QueueItem[]): QueueItem[] | null => {
 		const used = new Map<Weekday, number>();
@@ -390,19 +460,31 @@ export function reshuffle(
 			used.set(d, (used.get(d) ?? 0) + q.minutes);
 			out.push({ ...q, day: d });
 		};
-		for (const q of list.filter((x) => x.kind === "strength")) {
+		const after = new Set<number>(rest);
+		const strength = list.filter((x) => x.kind === "strength");
+		for (const q of [
+			...strength.filter(fixed),
+			...strength.filter((x) => !fixed(x)),
+		]) {
 			// Strength sessions a day apart where possible (soft), never two on one day (hard).
-			const ok = days.filter(
+			const open = days.filter(
 				(d) =>
 					!sDays.has(d) &&
 					!(strengthDoneToday && d === today) &&
 					room(d) >= q.minutes,
 			);
+			const ok = open.filter((d) => !after.has(d) || (q.edited && d === q.day));
 			const apart = ok.filter(
 				(d) => !sDays.has((d - 1) as Weekday) && !sDays.has((d + 1) as Weekday),
 			);
-			const d = apart[0] ?? ok[0];
+			const d = fixed(q) && ok.includes(q.day) ? q.day : (apart[0] ?? ok[0]);
+			if (d == null && (open.length > 0 || strength.some(fixed))) {
+				if (open.length > 0) rested = true;
+				else full = true;
+				continue;
+			}
 			if (d == null) return null;
+			if (isGymDay(p, d)) after.add(d + 1);
 			sDays.add(d);
 			put(q, d);
 		}
@@ -436,9 +518,11 @@ export function reshuffle(
 		[
 			"STRENGTH_TO_SHORT",
 			(l) =>
-				l.some((q) => q.kind === "strength" && q.version === "full")
+				l.some(
+					(q) => q.kind === "strength" && q.version === "full" && !fixed(q),
+				)
 					? l.map((q) =>
-							q.kind === "strength"
+							q.kind === "strength" && !fixed(q)
 								? { ...q, version: "short" as const, minutes: 10 }
 								: q,
 						)
@@ -469,6 +553,8 @@ export function reshuffle(
 		}
 		if (placed) break;
 	}
+	if (rested) reasons.push("REST_AFTER_LEGS");
+	if (full && !reasons.includes("DROP_STRENGTH")) reasons.push("DROP_STRENGTH");
 	const byId = new Map((placed ?? []).map((q) => [q.id, q]));
 	const out = queue.map((q) => {
 		if (done.has(q.id) || q.status !== "planned" || q.dropped || q.extra)
@@ -486,20 +572,28 @@ function dropLast(list: QueueItem[], kind: SessionKind): QueueItem[] {
 /**
  * "Next up": the first session not done, skipped or dropped, never a second strength today.
  * Runs keep the day the run plan gave them (never on consecutive days), so a run is only next
- * up on its own day, and so is a session she added on top of her week.
+ * up on its own day, and so is a session she added on top of her week. `legsRest`: yesterday was
+ * a heavy leg day, so today's is never strength; nothing else left means rest.
  */
 export function nextUp(
 	queue: readonly QueueItem[],
 	done: ReadonlySet<string>,
 	strengthDoneToday: boolean,
 	today?: Weekday,
+	legsRest = false,
 ): QueueItem | null {
 	const open = queue.filter(
 		(q) =>
 			!done.has(q.id) &&
 			q.status === "planned" &&
 			!q.dropped &&
-			((q.kind !== "run" && !q.extra) || q.day === today),
+			((q.kind !== "run" && !q.extra) || q.day === today) &&
+			// Her own extra or moved session for today stays hers to do.
+			!(
+				legsRest &&
+				q.kind === "strength" &&
+				!((q.extra || q.edited) && q.day === today)
+			),
 	);
 	return (
 		open.find((q) => !(strengthDoneToday && q.kind === "strength")) ??

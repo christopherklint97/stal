@@ -11,6 +11,7 @@ import {
 	strengthRefs,
 } from "#/engine/estimate.ts";
 import { GROUP_OF } from "#/engine/groups.ts";
+import { LADDERS, type Pattern } from "#/engine/health/ladders.ts";
 import type { PlannedExercise, SessionPlan } from "#/engine/health/session.ts";
 import { nextUp } from "#/engine/health/week.ts";
 import { LOWER_BODY } from "#/engine/muscles.ts";
@@ -621,11 +622,16 @@ export function startPlanned(
 			effort: null,
 		};
 		entries.push(entry);
+		const warmups = e.warmup ?? [];
+		for (const [j, w] of warmups.entries())
+			sets.push(
+				newSet(entry, j, { weightKg: w.kg, reps: w.reps }, ctx.now, "warmup"),
+			);
 		for (let j = 0; j < e.sets; j++)
 			sets.push({
 				...newSet(
 					entry,
-					j,
+					warmups.length + j,
 					{ weightKg: e.loadKg, reps: e.timed ? null : e.target },
 					ctx.now,
 				),
@@ -1534,6 +1540,9 @@ export function swapExercise(
 		supersetGroup: old.supersetGroup,
 		replacedExerciseId: old.exerciseId,
 		targetLoadKg: null,
+		...(sameGymSlot(old, exerciseId)
+			? { progression: "health" as const, slot: old.slot, targetReason: null }
+			: {}),
 	};
 	const entry = timed ? timedEntry(base, timed.text) : base;
 	const created = (timed?.sets ?? planned?.sets ?? []).map((g, i) =>
@@ -1569,6 +1578,16 @@ export function swapExercise(
 		],
 	};
 }
+
+/** Another version of the same gym movement: it stays in its slot, so what she lifts counts. */
+const sameGymSlot = (old: EntryRow, exerciseId: string) => {
+	const [pattern, level] = (old.slot ?? "").split("@");
+	return (
+		old.progression === "health" &&
+		level === "gym" &&
+		(LADDERS[pattern as Pattern]?.gym ?? []).some((r) => r.ex === exerciseId)
+	);
+};
 
 export function updateEntry(
 	s: ActiveSession,

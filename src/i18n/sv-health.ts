@@ -142,7 +142,8 @@ export const health: Messages["health"] = {
 			},
 			focusQ: "Vad ska styrkepassen lägga mest tid på?",
 			focus: { whole: "Hela kroppen", glutes: "Ben och rumpa först" },
-			focusHint: "Rygg, bröst och mage är med varje vecka oavsett.",
+			focusHint:
+				"Ben och rumpa hör till kroppens största muskler och gör mycket av jobbet i trappor, när du lyfter och när du går. Regelbunden träning ger ofta mer energi, vilket du än väljer. Rygg och bröst är med varje vecka.",
 			careful:
 				"Vid graviditet, tiden efter en förlossning, smärta eller en lätt plan börjar allt försiktigt ändå.",
 		},
@@ -152,6 +153,7 @@ export const health: Messages["health"] = {
 			minutesQ: "Minuter per pass",
 			minutes: { 20: "10–20", 30: "20–30", 45: "30–45", 60: "45+" },
 			gymDaysQ: "Vilka dagar är gymdagar?",
+			gymNoDay: "Ingen gymdag är vald, så alla pass planeras för hemma.",
 			tenMinuteQ: "Skulle en 10-minutersversion hjälpa på stressiga dagar?",
 		},
 		prefs: {
@@ -225,12 +227,17 @@ export const health: Messages["health"] = {
 		unskip: "Lägg tillbaka",
 		allDone: "Veckan är klar. Allt extra är en bonus.",
 		strengthTitle: "Styrka {label}",
+		gymTitle: "Gym helkropp",
 		mobilityTitle: "Rörlighet",
 		minutes: "{n} min",
 		exercises: "{n|# övning|# övningar}",
 		circuit: "Cirkel · {n|# varv|# varv}",
 		keepSome:
 			"Sluta varje set när du orkar 2–3 till. Du ska ha krafter kvar efter passet.",
+		gymWhy:
+			"De stora musklerna i ben och höfter gör mycket av jobbet i trappor, när du lyfter och när du går. Därför kommer de först.",
+		restDay:
+			"Benen fick jobba hårt i går, så i dag är det vila. En promenad eller lite rörlighet går bra.",
 		suggested: "Förslag: {day}",
 		today: "I dag",
 		why: "Varför",
@@ -412,6 +419,8 @@ export const health: Messages["health"] = {
 		DROP_AEROBIC: "En promenad ströks för att passa dagarna som är kvar.",
 		DROP_STRENGTH:
 			"Ett styrkepass ströks; ett pass är fortfarande en bra vecka.",
+		REST_AFTER_LEGS:
+			"Ingen styrka dagen efter ett tungt benpass: ta en promenad, lite rörlighet eller vila.",
 		NO_DAYS: "Inga träningsdagar kvar den här veckan.",
 		SCREEN_BLOCKED: "Ingen plan förrän du har pratat med en läkare.",
 		MODE_LIGHT: "Lätt plan tills du har fått klartecken.",
@@ -438,6 +447,10 @@ export const health: Messages["health"] = {
 		HOLD: "Ligger kvar den här veckan.",
 		SWAPPED: "Varianten du valde i stället.",
 		HARDER: "Den svårare varianten du bad om: hitta din nivå först.",
+		FIND_WEIGHT:
+			"Första gången handlar om att hitta vikten. Maskiner skiljer sig åt, så ändra fritt.",
+		MORE_REPS: "Samma vikt, någon repetition till.",
+		LESS_LOAD: "Lite lättare vikt efter förra gången.",
 	},
 	effort: {
 		q: "Hur kändes det?",

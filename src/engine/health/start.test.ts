@@ -2,6 +2,7 @@
 // changed ladders with old logs, and the "Legs and glutes first" sessions.
 import { describe, expect, test } from "bun:test";
 import {
+	gymStart,
 	isGluteExercise,
 	type LadderFilter,
 	ladderFor,
@@ -205,7 +206,9 @@ describe("the start test", () => {
 		for (const c of CAN_DO)
 			expect(PATTERNS.filter((p) => passedTest(p, [c]))).toEqual(
 				c === "hinge"
-					? ["hinge", "glute"]
+					? PATTERNS.filter((p) =>
+							["hinge", "glute", "abduct", "legcurl"].includes(p),
+						)
 					: c === "pull"
 						? ["pull", "carry"]
 						: [c],
@@ -240,12 +243,20 @@ describe("the start test", () => {
 		expect(placed("pull", { older: true })?.ex).toBe("One-Arm_Dumbbell_Row");
 	});
 
-	test("gym days: the same exercise where the gym ladder has it, otherwise as before", () => {
-		const o = { level: "gym" as const };
-		expect(placed("squat", o)?.ex).toBe("Goblet_Squat");
-		expect(placed("lunge", o)?.ex).toBe("Dumbbell_Rear_Lunge");
-		expect(placed("hinge", o)).toBeNull();
-		expect(placed("push", o)).toBeNull();
+	test("gym days start on one main exercise per slot, and the second version on its own", () => {
+		const on = (p: Pattern, second = false) => {
+			const l = ladderFor(p, "gym", filter());
+			return l[gymStart("gym", l, second)]?.ex;
+		};
+		expect(on("squat")).toBe("Leg_Press");
+		expect(on("lunge", true)).toBe("Dumbbell_Step_Ups");
+		for (const second of [false, true])
+			expect(on("hinge", second)).toBe("Stiff-Legged_Dumbbell_Deadlift");
+		expect(on("pull")).toBe("Seated_Cable_Rows");
+		expect(on("pull", true)).toBe("Wide-Grip_Lat_Pulldown");
+		expect(on("push")).toBe("Leverage_Chest_Press");
+		expect(on("push", true)).toBe("Incline_Dumbbell_Press");
+		expect(on("core")).toBeUndefined();
 	});
 
 	test("the row is only asked about with about 10 kg at home", () => {

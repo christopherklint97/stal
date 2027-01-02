@@ -2,7 +2,11 @@
 // harder lever (next load, next band, next rung, 20-rep cap, slow lowering, one more set).
 // State is not stored: it is replayed from the logged exposures of one pattern slot, so an
 // edited or deleted workout simply changes the result.
+
+import { localDay } from "../run/days.ts";
 import {
+	BAR_KG,
+	gymStart,
 	isLower,
 	nextStep,
 	type Pattern,
@@ -22,6 +26,8 @@ export type Exposure = {
 	kg: number | null;
 	band: string | null;
 	effort: Effort | null;
+	/** Done outside this slot (a saved workout, a home day): it only tells what she lifts. */
+	outside?: boolean;
 };
 
 export type Reason =
@@ -43,7 +49,11 @@ export type Reason =
 	| "REENTRY"
 	| "HOLD"
 	| "SWAPPED"
-	| "HARDER";
+	| "HARDER"
+	// At the gym
+	| "FIND_WEIGHT"
+	| "MORE_REPS"
+	| "LESS_LOAD";
 
 /**
  * She asked for the harder version of a slot (one rung up): from `at` the slot is on that rung,
@@ -77,6 +87,8 @@ export type PatternState = {
 	/** A long break never ends above this: the last rung she did, or passed by on an easy start. */
 	backRank: number | null;
 	exposures: number;
+	/** Gym: a few sessions over two weeks or more, so the first lift can take a third set. */
+	workedUp?: boolean;
 };
 
 export type ProgressCtx = {
@@ -103,6 +115,12 @@ export type ProgressCtx = {
 	bands: readonly string[];
 	/** Dumbbells she owns, kg (home levels); empty = any step. */
 	dumbbellsKg: readonly number[];
+	/** Gym: this is the second of the two versions that take turns. */
+	second?: boolean;
+	/** Gym: when she last trained anything at all. */
+	trainedAt?: number;
+	/** Gym: where her days begin and end; breaks are counted in calendar days. */
+	tz?: string;
 	loadOf: (exerciseId: string) => LoadKind;
 	now: number;
 };
@@ -191,8 +209,14 @@ export function swapTo(
 	ctx: ProgressCtx,
 	s: PatternState,
 	rank: number,
+	exposures: readonly Exposure[] = [],
 ): PatternState {
 	if (rank === s.rank) return s;
+	// At the gym every exercise keeps its own weight: what she last did on it.
+	if (gymStart(ctx.level, ctx.ladder) >= 0) {
+		const to = gymExercise(ctx, rank, exposures);
+		return to.exposures > 0 ? to : { ...to, reason: "SWAPPED" };
+	}
 	return { ...toRung(ctx, s, rank), justAdvanced: false, reason: "SWAPPED" };
 }
 
@@ -465,6 +489,307 @@ export function bump(ctx: ProgressCtx, s: PatternState, b: Bump): PatternState {
 	};
 }
 
+// --- the gym ---
+// One main exercise per slot and more weight on it. The exercise only changes when she changes it
+// (a swap, or the harder version), so each is replayed from its own logs.
+
+const GYM = {
+	reps: [8, 12] as const,
+	/** The small machines for the hips and the back of the thigh. */
+	extraReps: [12, 15] as const,
+	/** A next weight this much heavier waits for 15 reps (arms and small machines only). */
+	bigJump: 1.25,
+	/** "Easy" while she is finding her weight: that much more, and more for hip thrust and squat. */
+	easyUp: 0.15,
+	easyUpBig: 0.25,
+	/** Too heavy: that much less, the first time and after. */
+	downFirst: 0.2,
+	down: 0.1,
+	/** "Easy" only makes those bigger steps this many times. */
+	findings: 3,
+	/**
+	 * Days away from an exercise before its weight stays, then goes down. With one gym day a week
+	 * an exercise of one version comes every 14 days, so that is no break; two missed gym days
+	 * are one, also when she comes back a day or two early. `all`: days since she trained anything.
+	 */
+	same: { exercise: 18, all: HEALTH.reentryDays },
+	lighter: { exercise: 42, all: 28 },
+	/** Away from an exercise this long: back to its first weight. */
+	over: 84,
+	/** Worked up: this many sessions over at least this many days. */
+	workedUp: { sessions: 3, days: 14 },
+};
+
+const isExtra = (p: Pattern) => p === "abduct" || p === "legcurl";
+
+/** The hardest rung a swap may go to: where she is, and at the gym always back to the main one. */
+export const swapTop = (
+	level: EquipLevel,
+	ladder: readonly Rung[],
+	rank: number,
+) => Math.max(rank, gymStart(level, ladder));
+
+/** The two versions' own exercises count as one here: doing either is following the plan. */
+const PLAN = -1;
+
+/**
+ * The exercise the slot is on: the version's own, unless she asked for another or did the same
+ * other one two sessions in a row. Once is a busy machine, that day only. Two sessions back on
+ * the plan's own end it the same way.
+ */
+function gymRank(
+	ctx: ProgressCtx,
+	exposures: readonly Exposure[],
+	bumps: readonly Bump[],
+): number {
+	const start = gymStart(ctx.level, ctx.ladder, ctx.second);
+	const top = gymStart(ctx.level, ctx.ladder);
+	const keyOf = (ex: string) => {
+		const at = ctx.ladder.findIndex((r) => r.ex === ex);
+		const rung = ctx.ladder[at];
+		return rung?.main || rung?.turn ? PLAN : at;
+	};
+	/** What was done in the slot per session. */
+	const days = new Map<number, Set<number>>();
+	for (const e of exposures) {
+		// One without weight (a bridge on the floor) stands in for a day; it is no new level.
+		const rung = ctx.ladder.find((r) => r.ex === e.exerciseId);
+		if (e.outside || !rung?.kg) continue;
+		days.set(e.at, (days.get(e.at) ?? new Set()).add(keyOf(e.exerciseId)));
+	}
+	let chosen = PLAN;
+	let row = null as { key: number; n: number } | null;
+	const events = [
+		...bumps.map((b) => ({ at: b.at, ask: b.exerciseId, did: null })),
+		...[...days].map(([at, did]) => ({ at, ask: null, did })),
+	].sort(
+		(x, y) => x.at - y.at || Number(y.ask != null) - Number(x.ask != null),
+	);
+	for (const ev of events) {
+		if (ev.ask != null) {
+			const at = ctx.ladder.findIndex((r) => r.ex === ev.ask);
+			const from = chosen === PLAN ? start : chosen;
+			if (ctx.conservative || at <= from || at > Math.max(from, top) + 1)
+				continue;
+			chosen = keyOf(ev.ask);
+			row = null;
+			continue;
+		}
+		const [key] = ev.did;
+		if (key == null || ev.did.size > 1 || key === chosen) {
+			row = null;
+			continue;
+		}
+		row = { key, n: row?.key === key ? row.n + 1 : 1 };
+		if (row.n >= 2) {
+			chosen = key;
+			row = null;
+		}
+	}
+	return chosen === PLAN ? start : chosen;
+}
+
+/** One exercise at the gym, from what she has logged on it. */
+function gymExercise(
+	ctx: ProgressCtx,
+	rank: number,
+	exposures: readonly Exposure[],
+): PatternState {
+	const rung = ctx.ladder[rank] as Rung;
+	const load = ctx.loadOf(rung.ex);
+	const step = rung.step ?? (load.kind === "kg" ? load.step : 0);
+	const [lo, hi] = isExtra(ctx.pattern) ? GYM.extraReps : GYM.reps;
+	const light = ctx.conservative || ctx.lightest === true;
+	const big = ctx.pattern === "squat" || ctx.pattern === "glute";
+	const floor = rung.bar ? BAR_KG : step;
+	// On the legs and hips her own body is most of what moves, so a step there is a small one.
+	const top = (kg: number | null) =>
+		kg != null && !isLower(ctx.pattern) && (kg + step) / kg > GYM.bigJump
+			? 15
+			: hi;
+	const up = (kg: number, part: number) =>
+		Math.max(kg + step, Math.floor((kg * (1 + part)) / step) * step);
+	const down = (kg: number, part: number) =>
+		Math.max(
+			Math.min(floor, kg),
+			Math.min(kg - step, Math.floor((kg * (1 - part)) / step) * step),
+		);
+
+	const first = rung.kg ? rung.kg[ctx.tested && !light ? 1 : 0] : null;
+	let s: PatternState = {
+		pattern: ctx.pattern,
+		level: ctx.level,
+		rank,
+		rung,
+		sets: ctx.startSets,
+		repMin: lo,
+		repMax: rung.kg ? top(first) : 15,
+		target: isExtra(ctx.pattern) ? lo : lo + 2,
+		tempo: null,
+		band: null,
+		loadKg: first,
+		reason: rung.kg ? "FIND_WEIGHT" : "CALIBRATE",
+		calibrating: true,
+		atTop: 0,
+		misses: 0,
+		justAdvanced: false,
+		lastAt: null,
+		backRank: null,
+		exposures: 0,
+	};
+	/** A new weight: the harder the step, the fewer reps to begin with. */
+	const at = (kg: number, reason: Reason): PatternState => {
+		const max = top(kg);
+		const much = kg / Math.max(s.loadKg ?? kg, 0.5) > 1.2;
+		return {
+			...s,
+			loadKg: kg,
+			repMax: max,
+			target: reason !== "ADD_LOAD" || much ? lo : max - 2,
+			reason,
+		};
+	};
+
+	const own = exposures.filter((e) => e.exerciseId === rung.ex);
+	// What she lifts elsewhere gives the first weight, but not where the plan is kept light.
+	const logs = light ? own.filter((e) => !e.outside) : own;
+	const days = (from: number, to: number) =>
+		localDay(to, ctx.tz) - localDay(from, ctx.tz);
+	let since: number | null = null;
+	/** The weight she last had in her hands. */
+	let last: number | null = null;
+	/** She has done it in the plan since the last long break. */
+	let inPlan = false;
+	/** The last time went well enough for more work. */
+	let well = false;
+	for (const e of logs) {
+		if (e.reps.length === 0) continue;
+		const back =
+			s.lastAt != null && days(s.lastAt, e.at) >= GYM.lighter.exercise;
+		const weakest = Math.min(...e.reps);
+		const effort = e.effort ?? "good";
+		const fine = effort === "easy" || effort === "good";
+		const tooHard = weakest < 5 || (weakest < lo && !fine);
+		const planned = s.loadKg;
+		const kg = e.kg || planned;
+		if (rung.kg && kg != null && planned != null) {
+			// Without a weight nobody knows what it was: nothing to build on, only to ease from.
+			if (!e.kg && (!tooHard || back)) continue;
+			// Once the plan has her weight, a lighter workout elsewhere says nothing about it, and
+			// nor does a heavier one that was too much.
+			if (
+				e.outside &&
+				inPlan &&
+				!back &&
+				(tooHard ? kg > planned : kg < planned)
+			) {
+				if (!tooHard && last != null && kg >= last) s.lastAt = e.at;
+				continue;
+			}
+		}
+		if (since == null || back) {
+			since = e.at;
+			s.calibrating = true;
+			inPlan = false;
+		}
+		s = { ...s, lastAt: e.at, exposures: s.exposures + 1 };
+		inPlan ||= !e.outside;
+		well = fine && !tooHard;
+		if (!rung.kg || kg == null) {
+			s = {
+				...s,
+				target: Math.min(weakest + 1, HEALTH.repCap),
+				reason: weakest >= HEALTH.repCap ? "REPEAT" : "ADD_REP",
+			};
+			continue;
+		}
+		s.loadKg = kg;
+		last = kg;
+		s.repMax = top(kg);
+		const clamp = (n: number) => Math.max(lo, Math.min(n, s.repMax));
+		if (e.outside && !tooHard) {
+			s = { ...s, target: clamp(weakest), reason: "REPEAT" };
+			continue;
+		}
+		const finding = s.calibrating;
+		// "Easy" means the search goes on; anything else has found it.
+		s.calibrating =
+			finding && !tooHard && effort === "easy" && s.exposures < GYM.findings;
+		if (tooHard) {
+			const less = down(kg, finding ? GYM.downFirst : GYM.down);
+			s = at(less, less < kg ? "LESS_LOAD" : "REPEAT");
+		} else if (ctx.conservative) {
+			// Reps only, no heavier weight.
+			s = {
+				...s,
+				repMax: 15,
+				target: Math.max(lo, Math.min(weakest + 1, 15)),
+				reason: weakest >= 15 ? "CONSERVATIVE" : "ADD_REP",
+			};
+		} else if (
+			finding &&
+			effort === "easy" &&
+			weakest >= (s.repMax > hi ? s.repMax : lo)
+		) {
+			s = at(up(kg, big ? GYM.easyUpBig : GYM.easyUp), "ADD_LOAD");
+		} else if (fine && weakest >= s.repMax) {
+			s = at(kg + step, "ADD_LOAD");
+		} else {
+			s = {
+				...s,
+				target: clamp(fine ? weakest + 2 : weakest),
+				reason: fine ? "MORE_REPS" : "REPEAT",
+			};
+		}
+	}
+	if (s.lastAt == null) return s;
+
+	// A low-energy week, or pain anywhere, stays on the last weight.
+	const held = ctx.hold && s.reason === "ADD_LOAD" && last != null;
+	const sameAgain = (reason: Reason, target: number): PatternState => ({
+		...s,
+		loadKg: last == null ? s.loadKg : Math.min(last, s.loadKg ?? last),
+		target,
+		reason,
+	});
+	if (held) s = { ...sameAgain("HOLD", hi), repMax: top(last) };
+	const seen = s.lastAt as number;
+	const off = days(seen, ctx.now);
+	const idle = days(Math.max(ctx.trainedAt ?? 0, seen), ctx.now);
+	const away = (d: { exercise: number; all: number }) =>
+		off >= d.exercise || idle >= d.all;
+	if (away(GYM.same)) {
+		s = sameAgain("REENTRY", lo);
+		if (s.loadKg != null && first != null && away(GYM.lighter)) {
+			const anew = off >= GYM.over || light;
+			s.loadKg = anew
+				? Math.min(first, s.loadKg)
+				: down(s.loadKg, GYM.downFirst);
+		}
+		s.repMax = top(s.loadKg);
+	}
+	s.workedUp =
+		well &&
+		!ctx.conservative &&
+		!ctx.hold &&
+		!away(GYM.lighter) &&
+		s.exposures >= GYM.workedUp.sessions &&
+		days(since as number, ctx.now) >= GYM.workedUp.days;
+	if (s.workedUp) s.sets = Math.max(s.sets, 2);
+	return s;
+}
+
+function replayGym(
+	ctx: ProgressCtx,
+	exposures: readonly Exposure[],
+	bumps: readonly Bump[],
+): PatternState {
+	const rank = gymRank(ctx, exposures, bumps);
+	const s = gymExercise(ctx, rank, exposures);
+	const asked = bumps.some((b) => b.exerciseId === s.rung.ex);
+	return asked && s.exposures === 0 ? { ...s, reason: "HARDER" } : s;
+}
+
 /** The slot's state after all its exposures, as prescribed for a session starting `ctx.now`. */
 export function replay(
 	ctx: ProgressCtx,
@@ -472,6 +797,8 @@ export function replay(
 	bumps: readonly Bump[] = [],
 ): PatternState {
 	if (ctx.ladder.length === 0) throw new Error(`empty ladder: ${ctx.pattern}`);
+	if (gymStart(ctx.level, ctx.ladder) >= 0)
+		return replayGym(ctx, exposures, bumps);
 	let s = initial(ctx);
 	// A request made during a session carries the session's start: it comes before what was
 	// logged in that session.

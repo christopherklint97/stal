@@ -639,6 +639,11 @@ function OnboardingForm() {
 								value={p.gymDays}
 								onToggle={(d) => patch({ gymDays: toggle(p.gymDays, d) })}
 							/>
+							{!p.gymDays.some((d) => p.days.includes(d)) && (
+								<p className="mt-2 text-muted-foreground text-sm">
+									{o.schedule.gymNoDay}
+								</p>
+							)}
 						</Question>
 					)}
 					<Question label={o.schedule.tenMinuteQ}>
