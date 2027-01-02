@@ -85,9 +85,9 @@ export const STEP_WHY: Record<string, string> = {
 		"first time on it at the gym: a cautious suggestion, they find the weight themselves",
 	MORE_REPS: "the same weight for a rep or two more",
 	LESS_LOAD: "a little lighter, the last time was too heavy",
-	EMPTY_BAR: "first time on this barbell lift: the empty bar, 20 kg",
+	EMPTY_BAR: "first time on the barbell deadlift: the empty bar, 20 kg",
 	BAR_TOO_HEAVY:
-		"the empty bar was too heavy last time, so a lighter version of the same movement until that has grown to the bar, or they choose the bar again",
+		"the empty bar was too heavy last time, so the deadlift is with dumbbells until they have grown to the bar, or they choose the harder version",
 };
 
 const MOVEMENT: Record<Pattern, string> = {
@@ -227,6 +227,8 @@ function patterns(h: HealthDto, data: CoachData) {
 			if (["glute", "abduct", "legcurl"].includes(pattern) && !legsFirst(c))
 				continue;
 			if (level !== "gym" && !LADDERS[pattern].none) continue;
+			// Every gym day has the leg press; step-ups are a swap in that slot.
+			if (level === "gym" && pattern === "lunge") continue;
 			if (!s) {
 				out.push({ slot, movement: MOVEMENT[pattern], paused: true });
 				continue;
@@ -248,7 +250,7 @@ function patterns(h: HealthDto, data: CoachData) {
 				kg: e.loadKg,
 				nextTime: STEP_WHY[e.reason] ?? e.reason,
 				sameOrEasierOptions: ladder
-					.slice(0, swapTop(s) + 1)
+					.slice(0, swapTop(level, ladder, s.rank) + 1)
 					.map((r) => ({ exerciseId: r.ex, name: data.name(r.ex) })),
 				nextHarderVersion: harder ? data.name(harder.ex) : null,
 			});

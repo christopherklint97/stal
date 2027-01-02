@@ -1112,10 +1112,12 @@ export type StatesCtx = {
 	now: number;
 };
 
-/** The gym version that is next: they take turns, the one with the leg press first. */
+/** The gym version that is next: they take turns, one for every gym session done. */
 function gymTurn(logged: Logged): "A" | "B" {
-	const last = (p: Pattern) => logged.slots.get(`${p}@gym`)?.at(-1)?.at ?? 0;
-	return last("squat") > last("lunge") ? "B" : "A";
+	const done = new Set<number>();
+	for (const [slot, es] of logged.slots)
+		if (slot.endsWith("@gym")) for (const e of es) done.add(e.at);
+	return done.size % 2 === 1 ? "B" : "A";
 }
 
 /**
@@ -1169,7 +1171,7 @@ export const ladderFilter = (
 	noBarbell: conservativeMode(c.mode) || isSore(c.p, flags),
 });
 
-/** Something hurts, or a joint they named in the screen does. */
+/** Something hurts, or a joint named in the screen does. */
 const isSore = (p: HealthProfile, flags: readonly unknown[]) =>
 	flags.length > 0 || p.screen.regions.length > 0;
 
@@ -1283,7 +1285,8 @@ export function patternStates(
 		let s = replay(ctx, own, bumps[slot] ?? []);
 		const swap = swaps?.[slot];
 		const at = swap ? ladder.findIndex((r) => r.ex === swap) : -1;
-		if (at >= 0 && at <= swapTop(s)) s = swapTo(ctx, s, at, own);
+		if (at >= 0 && at <= swapTop(level, ladder, s.rank))
+			s = swapTo(ctx, s, at, own);
 		out.set(pattern, s);
 	}
 	return out;

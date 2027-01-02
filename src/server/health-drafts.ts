@@ -8,12 +8,7 @@ import {
 	isHealthSlot,
 	validateHealthDraft,
 } from "#/engine/health/drafts.ts";
-import {
-	LADDERS,
-	ladderFor,
-	nextStep,
-	type Pattern,
-} from "#/engine/health/ladders.ts";
+import { ladderFor, nextStep, type Pattern } from "#/engine/health/ladders.ts";
 import {
 	conservativeMode,
 	type EquipLevel,
@@ -82,7 +77,9 @@ export function healthCtx(now = Date.now()): HealthCtx | null {
 		rank: (slot) => {
 			const { pattern, level } = parseSlot(slot);
 			const s = statesAt(level).get(pattern);
-			return s ? swapTop(s) : null;
+			return s
+				? swapTop(level, ladderFor(pattern, level, filter), s.rank)
+				: null;
 		},
 		current: (slot) => {
 			const { pattern, level } = parseSlot(slot);
@@ -108,16 +105,6 @@ export function applyHealthDraft(d: HealthDraftPayload, now = Date.now()) {
 				{ p, mode: healthToday(now)?.mode ?? "normal", hold: false, now },
 				level,
 			).get(pattern);
-			// Back to the barbell: a request, which the logs can end again. Never pinned.
-			if (
-				s?.rung.ex !== d.toExerciseId &&
-				LADDERS[pattern][level]?.some(
-					(r) => r.ex === d.toExerciseId && r.barbell,
-				)
-			) {
-				addHarderRequest(d.slot, d.toExerciseId, now);
-				return;
-			}
 			// Back to the plan's own rung: drop the swap instead of pinning it.
 			setOverride(
 				d.slot,
@@ -225,7 +212,7 @@ export function harderVersion(
 		toTempo: next.tempo ?? null,
 	};
 	if (!input.apply) return { ...out, planned: null };
-	if (up > rank || next.barbell) {
+	if (up > rank) {
 		// Above the plan's rung: the slot moves up from the start given (a workout in progress:
 		// its start, within the last day), else now.
 		const start =

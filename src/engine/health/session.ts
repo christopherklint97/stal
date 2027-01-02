@@ -6,7 +6,6 @@ import {
 	BALANCE,
 	BAR_KG,
 	isLower,
-	LADDERS,
 	type LadderFilter,
 	MOBILITY,
 	type Pattern,
@@ -290,16 +289,10 @@ function legsFirstSession(input: {
 	};
 }
 
-/** Walking to the next machine, setting it and loading it; a barbell and its rack take longer. */
+/** Walking to the next machine, setting it and loading it. */
 const GYM_CHANGE_S = 45;
-const GYM_BARBELL_S = 45;
-const BARBELLS = new Set(
-	Object.values(LADDERS).flatMap((l) =>
-		(l.gym ?? []).filter((r) => r.barbell).map((r) => r.ex),
-	),
-);
 const GYM_REST = { lift: 90, small: 60, warmup: 45 };
-const LIFTS: readonly Pattern[] = ["glute", "squat", "lunge", "hinge"];
+const LIFTS: readonly Pattern[] = ["glute", "squat", "hinge"];
 
 const gymTotal = (es: PlannedExercise[]) =>
 	total(es) +
@@ -307,7 +300,6 @@ const gymTotal = (es: PlannedExercise[]) =>
 		(n, e) =>
 			n +
 			GYM_CHANGE_S +
-			(BARBELLS.has(e.exerciseId) ? GYM_BARBELL_S : 0) +
 			(e.warmup ?? []).reduce((m, w) => m + w.reps * 3 + GYM_REST.warmup, 0),
 		0,
 	);
@@ -330,10 +322,9 @@ function gymWarmup(s: PatternState): { kg: number; reps: number }[] {
  * A gym day: straight sets on one exercise after another, the heavy legs and hips while she is
  * fresh, then one pull and one push, then the small things if the minutes allow. Two sets each;
  * the first lift gets a third once she has worked up to it, and the small machines one until then.
- * Two versions take turns (label A and B): leg press or step-ups, row or pulldown, and so on.
+ * Two versions take turns, with another pull and another small machine; `states` has them.
  */
 function gymSession(input: {
-	label: "A" | "B" | "C";
 	minutes: number;
 	version: "full" | "short";
 	states: ReadonlyMap<Pattern, PatternState>;
@@ -345,9 +336,8 @@ function gymSession(input: {
 	const short = input.version === "short";
 	const has = (p: Pattern) => input.states.has(p);
 	const st = (p: Pattern) => input.states.get(p) as PatternState;
-	const leg = input.label === "B" ? "lunge" : "squat";
 	const legs: Pattern[] = (
-		input.glutes ? LEGS_FIRST[input.label] : ([leg, "hinge"] as Pattern[])
+		input.glutes ? LEGS_FIRST.A : (["squat", "hinge"] as Pattern[])
 	).filter(has);
 	const upper = (["pull", "push"] as Pattern[]).filter(has);
 	const small: Pattern[] = input.glutes

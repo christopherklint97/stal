@@ -248,14 +248,14 @@ describe("the start test", () => {
 			const l = ladderFor(p, "gym", filter());
 			return l[gymStart("gym", l, second)]?.ex;
 		};
-		expect(on("squat")).toBe("Leg_Press");
-		expect(on("lunge", true)).toBe("Dumbbell_Step_Ups");
-		for (const second of [false, true])
+		for (const second of [false, true]) {
+			expect(on("glute", second)).toBe("stal-hip-thrust-machine");
+			expect(on("squat", second)).toBe("Leg_Press");
 			expect(on("hinge", second)).toBe("Stiff-Legged_Dumbbell_Deadlift");
+			expect(on("push", second)).toBe("Leverage_Chest_Press");
+		}
 		expect(on("pull")).toBe("Seated_Cable_Rows");
 		expect(on("pull", true)).toBe("Wide-Grip_Lat_Pulldown");
-		expect(on("push")).toBe("Leverage_Chest_Press");
-		expect(on("push", true)).toBe("Incline_Dumbbell_Press");
 		expect(on("core")).toBeUndefined();
 	});
 

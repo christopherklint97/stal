@@ -8,7 +8,6 @@ export const EXERCISE_IMAGES: Readonly<Record<string, number>> = {
 	"Barbell_Bench_Press_-_Medium_Grip": 2,
 	Barbell_Deadlift: 2,
 	Barbell_Hip_Thrust: 2,
-	"Barbell_Incline_Bench_Press_-_Medium_Grip": 2,
 	Barbell_Squat: 2,
 	Bent_Over_Barbell_Row: 2,
 	"Bent_Over_Two-Dumbbell_Row": 2,
