@@ -454,9 +454,9 @@ export const health = {
 		BAR_TOO_HEAVY:
 			"The bar was too heavy last time, so here is the same lift with dumbbells. The weight is per hand.",
 		EASY_ELSEWHERE:
-			"A little more: this movement felt easy in your last workout.",
+			"A little more: this movement felt easy in another workout.",
 		HARD_ELSEWHERE:
-			"Taking it a little easier: this movement felt hard in your last workout.",
+			"Taking it a little easier: this movement felt hard in another workout.",
 	} as Record<string, string>,
 	effort: {
 		q: "How did it feel?",

@@ -175,6 +175,8 @@ function live(
 		from?: number;
 		skip?: (week: number, day: number) => boolean;
 		reps?: (e: PlannedExercise) => number;
+		/** How the gym day feels, if not like the rest. */
+		gym?: "easy" | "good" | "hard";
 	} = {},
 ): Trained[] {
 	const out: Trained[] = [];
@@ -216,7 +218,7 @@ function live(
 						reps: o.reps?.(e) ?? e.target,
 						seconds: e.timed ? e.target : undefined,
 						kg: e.loadKg,
-						effort,
+						effort: e.slot.endsWith("@gym") ? (o.gym ?? effort) : effort,
 					})),
 					item,
 				);
@@ -1395,20 +1397,113 @@ describe("how a movement felt in one workout steers the same one in the others",
 		expect([again.exerciseId, again.loadKg]).not.toEqual(["Goblet_Squat", 6]);
 	});
 
-	test("never done at home: it starts one step up, or with fewer reps", () => {
+	test("never done at home: hard elsewhere starts with fewer reps, easy changes nothing", () => {
 		const start = (o: Partial<Done> | null) => {
 			const u = user();
 			if (o) press(u, o);
 			return home(u, "squat");
 		};
-		const plain = start(null);
-		expect(level(plain)).toEqual(["Goblet_Squat", 6, 15]);
-		expect(level(start({ rir: [2, 2] }))).toEqual(level(plain));
-		const [easy, hard] = [start({ rir: [4, 4] }), start({ rir: [0, 0] })];
-		expect(easy.reason).toBe("EASY_ELSEWHERE");
-		expect(level(easy)).toEqual(["Dumbbell_Squat", 6, 15]);
+		const plain = level(start(null));
+		expect(plain).toEqual(["Goblet_Squat", 6, 15]);
+		expect(level(start({ rir: [2, 2] }))).toEqual(plain);
+		expect(level(start({ rir: [4, 4] }))).toEqual(plain);
+		const hard = start({ rir: [0, 0] });
 		expect(hard.reason).toBe("HARD_ELSEWHERE");
 		expect(level(hard)).toEqual(["Goblet_Squat", 6, 10]);
+	});
+
+	/**
+	 * Months of one gym day and one at home, all done as planned: per movement at home each new
+	 * exercise, weight or tempo with its week.
+	 */
+	const road = (gym: "easy" | "good" | "hard", feel: "easy" | "good") => {
+		const u = user({ days: [2, 5], gymDays: [5] });
+		const at = new Map<string, { week: number; what: string }[]>();
+		for (const s of live(u, 24, feel, { gym })) {
+			if (s.gym) continue;
+			for (const e of s.ex) {
+				const list = at.get(e.slot) ?? [];
+				const what = [e.exerciseId, e.loadKg, e.tempo].join(" ");
+				if (list.at(-1)?.what !== what) list.push({ week: s.week, what });
+				at.set(e.slot, list);
+			}
+		}
+		return at;
+	};
+
+	test("over months: hard weeks slow home down but never stop it, easy ones never go in circles", () => {
+		const [plain, slow, fast] = [
+			road("good", "good"),
+			road("hard", "good"),
+			road("easy", "good"),
+		];
+		for (const p of ["squat", "glute", "hinge", "push", "pull"]) {
+			const of = (r: typeof plain) => r.get(`${p}@db`) ?? [];
+			const second = (r: typeof plain) => of(r)[1]?.week ?? Infinity;
+			expect(second(fast)).toBeLessThan(second(plain));
+			expect(second(slow)).toBeGreaterThan(second(plain));
+			expect(second(slow)).toBeLessThan(8);
+			for (const r of [plain, slow, fast])
+				expect(new Set(of(r).map((x) => x.what)).size).toBe(of(r).length);
+		}
+		// "Easy" at home says more than a hard gym day.
+		expect(road("hard", "easy")).toEqual(road("good", "easy"));
+	}, 120_000);
+
+	test("after an easier swap, hard elsewhere stays with what she did last", () => {
+		const u = user();
+		squats(u, 15, 3);
+		log(u, SAT - DAY, [
+			{ ex: "Goblet_Squat", slot: "squat@db", reps: 15, kg: 4, effort: "good" },
+		]);
+		press(u, { rpe: 9.5 });
+		const e = home(u, "squat");
+		expect([e.exerciseId, e.loadKg]).toEqual(["Goblet_Squat", 4]);
+	});
+
+	test("pain anywhere: easy elsewhere changes nothing", () => {
+		const plan = (o: Partial<Done>) => {
+			const u = user();
+			squats(u, 9, 2);
+			press(u, o);
+			flag(u, "shoulder", "amber");
+			return level(home(u, "squat"));
+		};
+		expect(plan({ rir: [4, 4] })).toEqual(plan({ rir: [2, 2] }));
+	});
+
+	test("the harder version she asks for comes, also after an easy gym day", () => {
+		const u = user();
+		squats(u, 9, 2);
+		press(u, { rir: [4, 4] });
+		const from = home(u, "squat");
+		asUser(u, () => harderVersion({ slot: "squat@db", apply: true }, MON));
+		const to = home(u, "squat", MON + 1);
+		expect(to.exerciseId).not.toBe(from.exerciseId);
+		expect(to.reason).toBe("HARDER");
+	});
+
+	test("a hip thrust of her own steers the hip thrust at home, not the deadlift", () => {
+		const plan = (rir: number | null) => {
+			const u = user();
+			if (rir != null)
+				log(u, SAT, [
+					{ ex: "Barbell_Hip_Thrust", reps: 10, kg: 30, rir: [rir, rir] },
+				]);
+			const all = Object.values(today(u, MON).sessions).flatMap(
+				(x) => x.full?.exercises ?? [],
+			);
+			const of = (p: string) => {
+				const e = all.find((x) => x.slot === `${p}@db`);
+				return e && [...level(e), e.reason];
+			};
+			return [of("glute"), of("hinge")];
+		};
+		const [glute, hinge] = plan(null);
+		const [after, same] = plan(0);
+		expect(glute).toBeDefined();
+		expect(after?.[3]).toBe("HARD_ELSEWHERE");
+		expect(same).toEqual(hinge);
 	});
 
 	test("exercises she adds herself count by their main muscle, an old rating doesn't", () => {
@@ -1451,6 +1546,19 @@ describe("how a movement felt in one workout steers the same one in the others",
 		const [small] = gym("easy", 12, "hard") as [number, number];
 		expect(small).toBeGreaterThan(50);
 		expect(small).toBeLessThan(big);
+	});
+
+	test("a light leg press of her own doesn't pull the gym weight down", () => {
+		const u = user();
+		const at = (d: number) => GYM - d * DAY;
+		log(u, at(7), [
+			{ ex: "Leg_Press", slot: "squat@gym", reps: 12, kg: 50, effort: "easy" },
+		]);
+		log(u, at(4), [{ ex: "Leg_Press", reps: 12, kg: 30 }]);
+		log(u, at(2), [
+			{ ex: "Goblet_Squat", slot: "squat@db", reps: 10, kg: 6, effort: "hard" },
+		]);
+		expect(slotOf(u, GYM, "squat")?.loadKg as number).toBeGreaterThan(50);
 	});
 
 	test("kept light: easy elsewhere changes nothing", () => {

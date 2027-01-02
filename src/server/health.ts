@@ -1067,37 +1067,42 @@ function patternsOf(ids: string[]): (id: string) => Pattern | null {
 }
 
 /**
- * The last rating of a movement in the workouts that don't count in the slot itself. Squats and
- * lunges are the same legs, between the gym and home; within one place they take turns and each
- * goes by its own ratings.
+ * Her ratings of a movement in the workouts that don't count in the slot itself, oldest first.
+ * Squats and lunges are the same legs, between the gym and home; within one place they take turns
+ * and each goes by its own ratings. With `glutes`, hip thrusts are no hinge, whatever slot they
+ * were logged in.
  */
 function feltElsewhere(
 	pattern: Pattern,
 	level: EquipLevel,
-	inSlot: readonly Exposure[],
 	logged: Logged,
 	patternOf: (id: string) => Pattern | null,
-): Felt | null {
-	const counted = new Set(inSlot.map((e) => `${e.at} ${e.exerciseId}`));
-	let last: Felt | null = null;
+	glutes: boolean,
+): Felt[] {
+	const hips = (p: string | null | undefined, id: string) =>
+		p === "hinge" || p === "glute"
+			? glutes && (p === "glute" || isGluteExercise(id))
+				? "glute"
+				: "hinge"
+			: p;
+	const byTime = new Map<number, Felt>();
 	for (const { slot, e } of [...logged.exercises.values()].flat()) {
-		if (!e.effort || counted.has(`${e.at} ${e.exerciseId}`)) continue;
-		const [p, where] = slot?.split("@") ?? [patternOf(e.exerciseId)];
+		if (!e.effort) continue;
+		const [planned, where] = slot?.split("@") ?? [patternOf(e.exerciseId)];
+		const p = hips(planned, e.exerciseId);
+		if (where === level && p === pattern) continue;
 		const legs =
 			where !== level &&
 			((p === "squat" && pattern === "lunge") ||
 				(p === "lunge" && pattern === "squat"));
-		if ((p !== pattern && !legs) || e.at < (last?.at ?? 0)) continue;
+		if (p !== pattern && !legs) continue;
 		// In one workout the harder one counts.
-		if (
-			last &&
-			e.at === last.at &&
-			EFFORTS.indexOf(e.effort) < EFFORTS.indexOf(last.effort)
-		)
+		const known = byTime.get(e.at);
+		if (known && EFFORTS.indexOf(known.effort) >= EFFORTS.indexOf(e.effort))
 			continue;
-		last = { at: e.at, effort: e.effort };
+		byTime.set(e.at, { at: e.at, effort: e.effort });
 	}
-	return last;
+	return [...byTime.values()].sort((a, b) => a.at - b.at);
 }
 
 /** How far back a weight she lifted outside the gym slot still says what to start with. */
@@ -1395,7 +1400,13 @@ export function patternStates(
 			hold: gymAt >= 0 ? (c.gymHold ?? c.hold) || flags.length > 0 : c.hold,
 			tz: c.p.tz,
 			second,
-			elsewhere: feltElsewhere(pattern, level, inSlot, logged, patternOf),
+			elsewhere: feltElsewhere(
+				pattern,
+				level,
+				logged,
+				patternOf,
+				filter.glutes === true,
+			),
 			trainedAt,
 			// Placed at the bottom by her answers: an easy first time moves two rungs. Not at
 			// 65+ on the legs and hips, which already start one easier for a reason.
