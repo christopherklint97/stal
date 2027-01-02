@@ -1284,8 +1284,7 @@ export function deleteSet(s: ActiveSession, setId: string, now: number): Step {
 
 /**
  * One-tap effort for a whole exercise, as reps in reserve: Easy (4+ left), Good (2–3, read as
- * 2.5), Hard (1), Max (0). Plain words for the strength logger; the RPE/RIR scale stays in the
- * set menu.
+ * 2.5), Hard (1), Max (0). The RPE/RIR scale stays in the set menu.
  */
 export const QUICK_EFFORT = [
 	{ key: "easy", rir: 4 },
@@ -1295,57 +1294,17 @@ export const QUICK_EFFORT = [
 ] as const;
 export type QuickEffortKey = (typeof QUICK_EFFORT)[number]["key"];
 
-/** Who is logging, for the effort UI: the Health & energy goal, and plain words or detailed. */
-export type EffortUser = { healthGoal: boolean; plain: boolean };
-
-export const effortUserOf = (
-	boot: Pick<Bootstrap, "goal" | "health">,
-): EffortUser => ({
-	healthGoal: boot.goal === "health",
-	plain: !boot.health?.profile.detailed,
-});
-
 /**
- * Whether an entry shows the RPE/RIR scale (set menu, set labels, the "RIR?" hint). Not in plain
- * words on the Health & energy goal: that covers her planned entries and also exercises she adds
- * or swaps in, which get a strength mode (or none) but are still logged by her.
+ * Whether an exercise's effort can be rated in reps left: the RPE/RIR scale (set menu, the label
+ * under the set number, the "RIR?" hint) and the one-tap quick rating, for both goals. Timed
+ * exercises (holds and carries, src/engine/timed.ts isTimedEntry) get neither, wherever they are
+ * shown; a rating stored on a timed set anyway is never shown or used.
  */
-export const showsEffortScale = (
-	entry: Pick<EntryRow, "progression">,
-	user: EffortUser,
-) => !(user.plain && (user.healthGoal || entry.progression === "health"));
-
-/**
- * The one-tap quick rating: strength goal and strength entries only. The Health & energy goal
- * keeps its per-exercise effort chips and never gets an RIR row.
- */
-export const canQuickRate = (
-	entry: Pick<EntryRow, "progression">,
-	user: EffortUser,
-) =>
-	!user.healthGoal &&
-	entry.progression !== "health" &&
-	entry.progression !== "timed";
-
-/**
- * The effort UI an exercise gets, from one place: the RPE/RIR scale (set menu, the label under
- * the set number, the "RIR?" hint) and the one-tap quick rating. Timed exercises (holds and
- * carries, src/engine/timed.ts isTimedEntry) get neither, wherever they are shown; a rating
- * stored on a timed set anyway is never shown or used.
- */
-export function effortUiOf(
+export const canRate = (
 	entry: Pick<EntryRow, "progression">,
 	sets: readonly SetRow[],
 	exercise: ExerciseSummary | undefined,
-	user: EffortUser,
-): { scale: boolean; quick: boolean } {
-	if (isTimedEntry(sets, exercise, entry))
-		return { scale: false, quick: false };
-	return {
-		scale: showsEffortScale(entry, user),
-		quick: canQuickRate(entry, user),
-	};
-}
+): boolean => !isTimedEntry(sets, exercise, entry);
 
 /** Done working sets of an entry with no effort rating yet (warm-ups never count). */
 export function unratedDone(s: ActiveSession, entryId: string): SetRow[] {
@@ -1373,9 +1332,8 @@ export function rateEntry(
 	last: number | null = null,
 ): Step {
 	const entry = s.entries.find((e) => e.id === entryId);
-	if (!entry || entry.progression === "health" || entry.progression === "timed")
-		return { state: s, changes: [] };
-	// Holds and carries are never rated (effortUiOf).
+	if (!entry || entry.progression === "timed") return { state: s, changes: [] };
+	// Holds and carries are never rated (canRate).
 	const targets = setsOf(s, entryId).filter(
 		(x) =>
 			!isTimedSet(x) &&

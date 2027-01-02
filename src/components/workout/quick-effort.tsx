@@ -13,15 +13,18 @@ import { Chip } from "../ui.tsx";
  */
 export function QuickEffort({
 	sets,
+	initial = null,
 	onRate,
 }: {
 	/** The exercise's sets (warm-ups are ignored). */
 	sets: SetRow[];
+	/** An answer given for the whole exercise before sets were rated. */
+	initial?: number | null;
 	/** Rate the unrated sets, and those still at `last` (the previous tap's RIR, if any). */
 	onRate: (rir: number, last: number | null) => void;
 }) {
 	const t = useT();
-	const [picked, setPicked] = useState<number | null>(null);
+	const [picked, setPicked] = useState<number | null>(initial);
 	const [dismissed, setDismissed] = useState(false);
 	const work = sets.filter((s) => s.setType !== "warmup");
 	const done = work.filter((s) => s.completedAt != null);

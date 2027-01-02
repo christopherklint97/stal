@@ -14,11 +14,11 @@ export function SetMenu({
 	onOpenChange,
 	onChange,
 	onDelete,
-	plain = false,
+	unrated = false,
 }: {
 	set: SetRow | null;
-	/** Health & energy in plain words: no RPE/RIR scale (effort is a chip per exercise). */
-	plain?: boolean;
+	/** A hold or carry: no RPE/RIR scale. */
+	unrated?: boolean;
 	open: boolean;
 	onOpenChange: (o: boolean) => void;
 	onChange: (
@@ -55,7 +55,7 @@ export function SetMenu({
 						))}
 					</div>
 				</fieldset>
-				{!plain && (
+				{!unrated && (
 					<fieldset>
 						<legend className="mb-2 font-medium text-sm">
 							{t.workout.effortLabel}

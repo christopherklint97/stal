@@ -82,6 +82,9 @@ type Done = {
 	kg?: number | null;
 	sets?: number;
 	effort?: string | null;
+	/** Reps left per set, or an RPE for all of them. */
+	rir?: (number | null)[];
+	rpe?: number;
 	seconds?: number;
 	/** Put in by the user in the workout, in place of this one. */
 	instead?: string;
@@ -136,6 +139,8 @@ function log(
 					reps: e.seconds ? null : e.reps,
 					seconds: e.seconds ?? null,
 					weightKg: e.kg ?? null,
+					rir: e.rir?.[n] ?? null,
+					rpe: e.rpe ?? null,
 					completedAt: at + position,
 				})
 				.run();
@@ -1241,6 +1246,39 @@ test("a saved workout without the effort buttons: under 8 reps was too heavy", (
 		expect(after(8)[n]).toBe(kg);
 		expect(after(6, "good")[n]).toBe(kg);
 	}
+});
+
+describe("a rating in reps left counts like the old one per exercise", () => {
+	const next = (o: Partial<Done>, slot: string | null = "squat@gym") => {
+		const u = user();
+		for (const week of [2, 1])
+			log(u, GYM - 7 * week * DAY, [
+				// Outside the plan a rating only tells whether the weight was too heavy.
+				{ ex: "Leg_Press", slot, reps: slot ? 12 : 6, kg: 50, ...o },
+			]);
+		const s = slotOf(u, GYM, "squat");
+		return [s?.exerciseId, s?.loadKg, s?.target, s?.sets];
+	};
+
+	for (const slot of ["squat@gym", null])
+		test(slot ? "a planned exercise" : "one she put in herself", () => {
+			const easy = next({ effort: "easy" }, slot);
+			const good = next({ effort: "good" }, slot);
+			const hard = next({ effort: "hard" }, slot);
+			expect(easy).not.toEqual(hard);
+			expect(next({ rir: [4, 4] }, slot)).toEqual(easy);
+			expect(next({ rpe: 6 }, slot)).toEqual(easy);
+			expect(next({ rir: [2.5, 2.5] }, slot)).toEqual(good);
+			expect(next({ rpe: 8 }, slot)).toEqual(good);
+			expect(next({ rir: [1, 1] }, slot)).toEqual(hard);
+			expect(next({ rir: [0, 0] }, slot)).toEqual(
+				next({ effort: "couldnt_finish" }, slot),
+			);
+			// The hardest set speaks, and sets go before the old answer.
+			expect(next({ rir: [4, 1] }, slot)).toEqual(hard);
+			expect(next({ rir: [4, null] }, slot)).toEqual(easy);
+			expect(next({ rir: [1, 1], effort: "easy" }, slot)).toEqual(hard);
+		});
 });
 
 describe("whose turn it is", () => {

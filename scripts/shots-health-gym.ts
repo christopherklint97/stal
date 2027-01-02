@@ -131,5 +131,20 @@ for (const lang of LANGS) {
 	await page.waitForURL("**/workout**", { timeout: 60_000 });
 	await page.waitForTimeout(1500);
 	await shot("gym-03-workout", true);
+	// "How hard was it?" once the first exercise is done, and the scale in a set's menu.
+	const card = page.locator("main section[aria-label]").first();
+	const tick = card.locator(
+		`button[aria-label^="${m.workout.completeSet.replace("{n}", "")}"]`,
+	);
+	while (await tick.count()) await tick.first().click();
+	await card
+		.getByRole("button", { name: m.workout.quick.good, exact: true })
+		.waitFor();
+	await shot("gym-04-rating");
+	await card
+		.getByText(`${m.common.rir.replace("{n}", "").trim()}?`)
+		.first()
+		.click();
+	await shot("gym-05-set-menu");
 }
 await browser.close();

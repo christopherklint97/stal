@@ -19,7 +19,7 @@ import { exposureOf } from "./lift-state.ts";
 import {
 	addExercise,
 	type Ctx,
-	canQuickRate,
+	canRate,
 	setModeOf,
 	setsOf,
 	startSession,
@@ -190,9 +190,7 @@ describe("logging a timed exercise", () => {
 			sets.map((x) => [x.targetSeconds, x.targetWeightKg, x.targetReps]),
 		).toEqual(Array(3).fill([20, null, null]));
 		expect(setModeOf(sets, c.exercises.get("Plank"), false)).toBe("time");
-		expect(canQuickRate(plank, { healthGoal: false, plain: false })).toBe(
-			false,
-		);
+		expect(canRate(plank, sets, c.exercises.get("Plank"))).toBe(false);
 		// Done as shown: 20 s, no load, no reps, so no e1RM.
 		const done = toggleComplete(s, sets[0].id, tick()).state;
 		const row = setsOf(done, plank.id)[0];

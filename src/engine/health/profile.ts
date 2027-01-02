@@ -239,6 +239,9 @@ export const EFFORT_TO_RIR: Record<Effort, number> = {
 	hard: 1,
 	couldnt_finish: 0,
 };
+/** Reps left on a set, as the same words: 4+ easy, 2–3 good, fewer hard. */
+export const effortOf = (rir: number): Effort =>
+	rir >= 3.5 ? "easy" : rir >= 1.5 ? "good" : "hard";
 
 export type ActivityTier = "inactive" | "some" | "active";
 

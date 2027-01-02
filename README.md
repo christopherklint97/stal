@@ -76,8 +76,8 @@ behind a Cloudflare tunnel, and speaks English and Swedish.
   - **Progression ladders** per movement pattern and equipment (body weight, bands, dumbbells,
     gym), with Stål's own entries for the gaps (band rows, chair and wall variations, carries).
     Reps rise within 8–15, then the next band, a heavier dumbbell or a harder variation; holds
-    add 5 seconds. One effort chip per exercise (Easy / Good / Hard / Couldn't finish) drives
-    it. Sets log as reps, band × reps, kg × reps or seconds. Too easy? "Harder version" (in an
+    add 5 seconds. "How hard was it?" per exercise (Easy / Good / Hard / Max, in reps left), or
+    RPE or reps in reserve per set, drives it; holds have Easy / Good / Hard / Couldn't finish. Sets log as reps, band × reps, kg × reps or seconds. Too easy? "Harder version" (in an
     exercise's menu, the swap list or its how-to sheet on Today) moves that movement one step up
     from now on, after a plain-words confirmation; not while light, pregnancy or postpartum mode
     or a pain flag keeps it easy. Placed at the bottom by her answers, an easy first time at the
@@ -87,8 +87,8 @@ behind a Cloudflare tunnel, and speaks English and Swedish.
   - **Daily check-in** (energy, mood, sleep, feeling ill): a low day offers gentler options and
     never adds; ten low days in two weeks shows a fixed note to talk to a doctor or vårdcentral
     and keeps the week light. Walks and other activities are logged by hand.
-  - **Plain words:** no RIR, volume or record pop-ups unless you turn on training terms. The
-    coach has its own rules for this goal (no weight or diet talk, no pressure, referrals as
+  - **Plain words:** no volume or record pop-ups, and the coach says "reps left" rather than RIR
+    unless you turn on training terms. The coach has its own rules for this goal (no weight or diet talk, no pressure, referrals as
     fixed text) and can only propose easier swaps, moves, the short version or schedule changes.
 - **Runs in, workouts out:** FIT upload (several files or a zip), manual entry, or Garmin's
   official Personal API (optional, pull-only, the owner account only). Each planned run downloads as a structured FIT

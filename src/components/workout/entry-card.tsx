@@ -1,5 +1,9 @@
 import { Link2, MoreHorizontal, Plus } from "lucide-react";
-import { EFFORTS, type Effort } from "#/engine/health/profile.ts";
+import {
+	EFFORT_TO_RIR,
+	EFFORTS,
+	type Effort,
+} from "#/engine/health/profile.ts";
 import type { PlannedExercise } from "#/engine/health/session.ts";
 import { timedPlanText } from "#/engine/timed.ts";
 import { fmt, format, useT } from "#/i18n/index.ts";
@@ -17,7 +21,7 @@ import { QuickEffort } from "./quick-effort.tsx";
 import { RestControl } from "./rest-control.tsx";
 import { SET_GRID, type SetPatch, SetRowView } from "./set-row.tsx";
 
-/** Health & energy logging for one entry (research 05 §6.1): plain words and effort chips. */
+/** Health & energy logging for one entry (research 05 §6.1): plain words, and effort chips for holds. */
 export type HealthEntry = {
 	bands: string[];
 	/** Plain words (the default): no RIR, rest or set-type jargon. */
@@ -43,7 +47,6 @@ export function EntryCard({
 	rest,
 	hold,
 	health,
-	plainEffort = false,
 	onRate,
 	generalWarmup = false,
 }: {
@@ -69,9 +72,7 @@ export function EntryCard({
 		onCancel: () => void;
 	};
 	health?: HealthEntry;
-	/** No RPE/RIR scale on this entry's sets (src/lib/workout.ts showsEffortScale). */
-	plainEffort?: boolean;
-	/** Rate the exercise in one tap once its sets are done (strength only: canQuickRate). */
+	/** Rate the exercise in one tap once its sets are done; not for holds (canRate). */
 	onRate?: (rir: number, last: number | null) => void;
 	/** First exercise with warm-ups, nothing done yet: the general warm-up line. */
 	generalWarmup?: boolean;
@@ -206,7 +207,7 @@ export function EntryCard({
 							}
 							mode={mode}
 							bands={health?.bands}
-							plain={plainEffort}
+							plain={!onRate}
 							hold={{
 								startsAt:
 									hold.running?.setId === s.id ? hold.running.startsAt : null,
@@ -223,7 +224,13 @@ export function EntryCard({
 					);
 				})}
 			</ul>
-			{onRate && <QuickEffort sets={sets} onRate={onRate} />}
+			{onRate && (
+				<QuickEffort
+					sets={sets}
+					initial={entry.effort ? EFFORT_TO_RIR[entry.effort] : null}
+					onRate={onRate}
+				/>
+			)}
 			<div className="flex items-center gap-2 px-2 pt-1">
 				<button
 					type="button"
@@ -235,7 +242,7 @@ export function EntryCard({
 				</button>
 				<RestControl seconds={entry.restSeconds} {...rest} />
 			</div>
-			{health && (
+			{health && !onRate && (
 				<fieldset className="px-3 pt-2">
 					<legend className="mb-1.5 font-medium text-muted-foreground text-xs">
 						{t.health.effort.q}

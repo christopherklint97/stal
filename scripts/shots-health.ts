@@ -93,7 +93,7 @@ async function openLogger(m: Messages, tenMinute: boolean) {
 }
 
 async function loggerShots(m: Messages) {
-	// Tick the first set of each exercise and mark the first one "Good".
+	// Tick the first set of two exercises and mark the first one "Good".
 	const cards = page.locator("main section[aria-label]");
 	const n = await cards.count();
 	for (let i = 0; i < Math.min(n, 2); i++)
@@ -101,9 +101,14 @@ async function loggerShots(m: Messages) {
 			.nth(i)
 			.getByRole("button", { name: fill(m.workout.completeSet, { n: 1 }) })
 			.click();
+	// The rest of the first one, so it asks how hard it was.
+	const ticks = cards
+		.first()
+		.locator(`button[aria-label^="${fill(m.workout.completeSet, { n: "" })}"]`);
+	while (await ticks.count()) await ticks.first().click();
 	await cards
 		.first()
-		.getByRole("button", { name: m.health.effort.good, exact: true })
+		.getByRole("button", { name: m.workout.quick.good, exact: true })
 		.click();
 	await page.evaluate(() => window.scrollTo(0, 0));
 	await shot(page, "09-logger");

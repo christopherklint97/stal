@@ -29,6 +29,7 @@ import {
 	userProfiles,
 	userSettings,
 } from "#/db/schema/index.ts";
+import { rirOf } from "#/engine/e1rm.ts";
 import {
 	adjustToday,
 	type DailyCheckin,
@@ -58,6 +59,7 @@ import {
 	EFFORTS,
 	EQUIPMENT,
 	type EquipLevel,
+	effortOf,
 	FOCUSES,
 	HEALTH,
 	type HealthMode,
@@ -936,6 +938,8 @@ function exposures(): Logged {
 			seconds: setLogs.seconds,
 			kg: setLogs.weightKg,
 			band: setLogs.band,
+			rpe: setLogs.rpe,
+			rir: setLogs.rir,
 		})
 		.from(sessionExercises)
 		.innerJoin(sessions, eq(sessions.id, sessionExercises.sessionId))
@@ -953,27 +957,37 @@ function exposures(): Logged {
 		)
 		.orderBy(asc(sessions.startedAt), asc(setLogs.position))
 		.all();
-	const byEntry = new Map<string, { slot: string | null; e: Exposure }>();
+	const byEntry = new Map<
+		string,
+		{ slot: string | null; e: Exposure; left?: number }
+	>();
 	for (const r of rows) {
-		const cur = byEntry.get(r.entry) ?? {
-			slot: r.slot,
-			e: {
-				at: r.at,
-				exerciseId: r.exerciseId,
-				reps: [],
-				seconds: [],
-				kg: null,
-				band: null,
-				effort: (EFFORTS as readonly string[]).includes(r.effort ?? "")
-					? (r.effort as Exposure["effort"])
-					: null,
-				replaced: r.replaced,
-			},
-		};
+		const cur: { slot: string | null; e: Exposure; left?: number } =
+			byEntry.get(r.entry) ?? {
+				slot: r.slot,
+				e: {
+					at: r.at,
+					exerciseId: r.exerciseId,
+					reps: [],
+					seconds: [],
+					kg: null,
+					band: null,
+					effort: (EFFORTS as readonly string[]).includes(r.effort ?? "")
+						? (r.effort as Exposure["effort"])
+						: null,
+					replaced: r.replaced,
+				},
+			};
 		if (r.reps != null) cur.e.reps.push(r.reps);
 		if (r.seconds != null) cur.e.seconds.push(r.seconds);
 		if (r.kg != null) cur.e.kg = Math.max(cur.e.kg ?? 0, r.kg);
 		if (r.band) cur.e.band = r.band;
+		// The hardest rated set speaks for the exercise; a hold's rating is never used.
+		const left = r.seconds == null ? rirOf(r) : null;
+		if (left != null) {
+			cur.left = Math.min(cur.left ?? left, left);
+			cur.e.effort = effortOf(cur.left);
+		}
 		byEntry.set(r.entry, cur);
 	}
 	const slots = new Map<string, Exposure[]>();

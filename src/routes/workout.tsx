@@ -49,11 +49,10 @@ import {
 	addExercise,
 	addSet,
 	addWarmups,
+	canRate,
 	deleteSet,
 	discardSession,
 	editSet,
-	effortUiOf,
-	effortUserOf,
 	finishSession,
 	generalWarmupEntry,
 	prsFor,
@@ -174,7 +173,6 @@ function WorkoutPage() {
 	};
 	const profile = boot.health?.profile;
 	const plain = !profile?.detailed;
-	const effortUser = effortUserOf(boot);
 	const healthOf = (
 		entry: (typeof entries)[number],
 	): HealthEntry | undefined =>
@@ -192,21 +190,12 @@ function WorkoutPage() {
 						apply((s) => updateEntry(s, entry.id, { effort }, Date.now())),
 				}
 			: undefined;
-	// No RPE/RIR scale in the set menu: Health & energy in plain words, including exercises
-	// she added or swapped in (they get a strength mode).
 	const selectedEntryOfSet = active.entries.find(
 		(e) => e.id === selectedSet?.sessionExerciseId,
 	);
-	// Holds and carries get no RPE/RIR scale either (effortUiOf).
-	const effortUi = (entry: (typeof active.entries)[number]) =>
-		effortUiOf(
-			entry,
-			setsOf(active, entry.id),
-			exercises.get(entry.exerciseId),
-			effortUser,
-		);
-	const selectedHealth =
-		selectedEntryOfSet != null && !effortUi(selectedEntryOfSet).scale;
+	// Holds and carries get no RPE/RIR scale and no quick rating.
+	const rates = (entry: (typeof active.entries)[number]) =>
+		canRate(entry, setsOf(active, entry.id), exercises.get(entry.exerciseId));
 
 	function complete(setId: string) {
 		unlockAudio();
@@ -362,9 +351,8 @@ function WorkoutPage() {
 							onCancel: () => void cancelHold(),
 						}}
 						health={healthOf(entry)}
-						plainEffort={!effortUi(entry).scale}
 						onRate={
-							effortUi(entry).quick
+							rates(entry)
 								? (rir, last) =>
 										apply((s) => rateEntry(s, entry.id, rir, Date.now(), last))
 								: undefined
@@ -396,7 +384,7 @@ function WorkoutPage() {
 			<SetMenu
 				key={selectedSet?.id ?? "none"}
 				set={selectedSet}
-				plain={selectedHealth}
+				unrated={selectedEntryOfSet != null && !rates(selectedEntryOfSet)}
 				open={selectedSet != null}
 				onOpenChange={(o) => !o && setSetMenu(null)}
 				onChange={(patch) =>
