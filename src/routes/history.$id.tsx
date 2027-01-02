@@ -8,6 +8,7 @@ import { NumInput } from "#/components/workout/num-input.tsx";
 import { QuickEffort } from "#/components/workout/quick-effort.tsx";
 import { SetMenu } from "#/components/workout/set-menu.tsx";
 import { lastSetAt, workoutMs } from "#/engine/duration.ts";
+import { EFFORT_TO_RIR } from "#/engine/health/profile.ts";
 import { PR_PRIORITY } from "#/engine/records.ts";
 import { isBodyweightLoad } from "#/engine/settings.ts";
 import { isTimedEntry, isTimedSet, tonnageOf } from "#/engine/timed.ts";
@@ -253,6 +254,8 @@ function SessionPage() {
 									edit((s) => updateSet(s, setId, patch, Date.now()))
 								}
 								onMenu={setMenuSet}
+								rated={e.effort ? EFFORT_TO_RIR[e.effort] : null}
+								early={e.progression === "health"}
 								onRate={
 									rates(e)
 										? (rir, last) =>
@@ -361,6 +364,8 @@ function EditEntry({
 	mode,
 	onSet,
 	onMenu,
+	rated,
+	early,
 	onRate,
 }: {
 	name: string;
@@ -371,6 +376,9 @@ function EditEntry({
 		patch: Partial<Pick<SetRow, "weightKg" | "reps" | "seconds">>,
 	) => void;
 	onMenu: (setId: string) => void;
+	/** The answer given for the whole exercise before sets were rated, in reps left. */
+	rated: number | null;
+	early: boolean;
 	onRate?: (rir: number, last: number | null) => void;
 }) {
 	const t = useT();
@@ -463,7 +471,14 @@ function EditEntry({
 					);
 				})}
 			</ul>
-			{onRate && <QuickEffort sets={sets} onRate={onRate} />}
+			{onRate && (
+				<QuickEffort
+					sets={sets}
+					initial={rated}
+					early={early}
+					onRate={onRate}
+				/>
+			)}
 		</Card>
 	);
 }

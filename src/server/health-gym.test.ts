@@ -85,6 +85,7 @@ type Done = {
 	/** Reps left per set, or an RPE for all of them. */
 	rir?: (number | null)[];
 	rpe?: number;
+	type?: "drop";
 	seconds?: number;
 	/** Put in by the user in the workout, in place of this one. */
 	instead?: string;
@@ -141,6 +142,7 @@ function log(
 					weightKg: e.kg ?? null,
 					rir: e.rir?.[n] ?? null,
 					rpe: e.rpe ?? null,
+					setType: n > 0 && e.type ? e.type : "working",
 					completedAt: at + position,
 				})
 				.run();
@@ -1249,36 +1251,80 @@ test("a saved workout without the effort buttons: under 8 reps was too heavy", (
 });
 
 describe("a rating in reps left counts like the old one per exercise", () => {
-	const next = (o: Partial<Done>, slot: string | null = "squat@gym") => {
+	const next = (o: Partial<Done>) => {
 		const u = user();
 		for (const week of [2, 1])
 			log(u, GYM - 7 * week * DAY, [
-				// Outside the plan a rating only tells whether the weight was too heavy.
-				{ ex: "Leg_Press", slot, reps: slot ? 12 : 6, kg: 50, ...o },
+				{ ex: "Leg_Press", slot: "squat@gym", reps: 12, kg: 50, ...o },
 			]);
 		const s = slotOf(u, GYM, "squat");
 		return [s?.exerciseId, s?.loadKg, s?.target, s?.sets];
 	};
 
-	for (const slot of ["squat@gym", null])
-		test(slot ? "a planned exercise" : "one she put in herself", () => {
-			const easy = next({ effort: "easy" }, slot);
-			const good = next({ effort: "good" }, slot);
-			const hard = next({ effort: "hard" }, slot);
-			expect(easy).not.toEqual(hard);
-			expect(next({ rir: [4, 4] }, slot)).toEqual(easy);
-			expect(next({ rpe: 6 }, slot)).toEqual(easy);
-			expect(next({ rir: [2.5, 2.5] }, slot)).toEqual(good);
-			expect(next({ rpe: 8 }, slot)).toEqual(good);
-			expect(next({ rir: [1, 1] }, slot)).toEqual(hard);
-			expect(next({ rir: [0, 0] }, slot)).toEqual(
-				next({ effort: "couldnt_finish" }, slot),
-			);
-			// The hardest set speaks, and sets go before the old answer.
-			expect(next({ rir: [4, 1] }, slot)).toEqual(hard);
-			expect(next({ rir: [4, null] }, slot)).toEqual(easy);
-			expect(next({ rir: [1, 1], effort: "easy" }, slot)).toEqual(hard);
-		});
+	let easy: ReturnType<typeof next>;
+	let good: ReturnType<typeof next>;
+	let hard: ReturnType<typeof next>;
+	beforeAll(() => {
+		easy = next({ effort: "easy" });
+		good = next({ effort: "good" });
+		hard = next({ effort: "hard" });
+	});
+
+	test("reps left and RPE", () => {
+		expect(new Set([easy, good, hard].map(String)).size).toBe(3);
+		expect(next({ rir: [4, 4] })).toEqual(easy);
+		expect(next({ rpe: 6 })).toEqual(easy);
+		expect(next({ rir: [2.5, 2.5] })).toEqual(good);
+		expect(next({ rpe: 8 })).toEqual(good);
+		expect(next({ rir: [1, 1] })).toEqual(hard);
+		expect(next({ rir: [0, 0] })).toEqual(hard);
+		expect(next({ effort: "couldnt_finish" })).toEqual(hard);
+	});
+
+	test("the middle set speaks, easy only when all are rated, and sets go before the old answer", () => {
+		const three = (o: Partial<Done>) => next({ sets: 3, ...o });
+		expect(three({ rir: [3, 2, 1] })).toEqual(three({ effort: "good" }));
+		expect(three({ rir: [2, 1, 0] })).toEqual(three({ effort: "hard" }));
+		expect(next({ rir: [4, null] })).toEqual(good);
+		expect(next({ rir: [null, 1] })).toEqual(hard);
+		expect(next({ rir: [1, 1], effort: "easy" })).toEqual(hard);
+	});
+
+	test("a drop set to failure doesn't make the exercise hard", () => {
+		expect(next({ rir: [4, 0], type: "drop" })).toEqual(easy);
+	});
+
+	test("a hold's stored rating is ignored", () => {
+		const plank = (o: Partial<Done>) => {
+			const u = user();
+			for (const days of [6, 3])
+				log(u, MON - days * DAY, [
+					{ ex: "Plank", slot: "core@db", reps: 0, seconds: 60, ...o },
+				]);
+			const all = Object.values(today(u, MON).sessions);
+			const core = all
+				.flatMap((x) => x.full?.exercises ?? [])
+				.find((e) => e.slot === "core@db");
+			if (!core) throw new Error("no core exercise");
+			return [core.exerciseId, core.target, core.reason];
+		};
+		const easy = plank({ effort: "easy" });
+		expect(easy).not.toEqual(plank({ effort: "hard" }));
+		expect(plank({ effort: "easy", rir: [0, 0] })).toEqual(easy);
+	});
+
+	test("outside the plan: too heavy when the reps done and left don't reach eight", () => {
+		const after = (o: Partial<Done>) => {
+			const u = user();
+			log(u, GYM - 7 * DAY, [{ ex: "Leg_Press", reps: 5, kg: 50, ...o }]);
+			return slotOf(u, GYM, "squat")?.loadKg as number;
+		};
+		expect(after({ rir: [2, 2] })).toBeLessThan(50);
+		expect(after({ rir: [4, 4] })).toBe(50);
+		expect(after({ reps: 6, rpe: 8 })).toBe(50);
+		expect(after({ reps: 6, rpe: 9 })).toBeLessThan(50);
+		expect(after({ reps: 12, rpe: 9 })).toBe(50);
+	});
 });
 
 describe("whose turn it is", () => {

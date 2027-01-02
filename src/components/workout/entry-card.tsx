@@ -228,6 +228,7 @@ export function EntryCard({
 				<QuickEffort
 					sets={sets}
 					initial={entry.effort ? EFFORT_TO_RIR[entry.effort] : null}
+					early={health != null}
 					onRate={onRate}
 				/>
 			)}

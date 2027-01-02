@@ -57,6 +57,7 @@ import {
 	CAN_DO,
 	conservativeMode,
 	EFFORTS,
+	type Effort,
 	EQUIPMENT,
 	type EquipLevel,
 	effortOf,
@@ -919,6 +920,20 @@ export function removeExtraItem(id: string, now = Date.now()): void {
 
 // --- pattern states and sessions ---
 
+/**
+ * How an exercise felt, from the reps left on its sets: the middle one. Easy only when every set
+ * was rated, as a set that wasn't may have been the hard one. Null: none was.
+ */
+function ratedAs(left: readonly (number | null)[]): Effort | null {
+	const rated = left.filter((x) => x != null).sort((a, b) => a - b);
+	if (rated.length === 0) return null;
+	const mid = rated.length >> 1;
+	const hi = rated[mid] as number;
+	const middle = rated.length % 2 ? hi : ((rated[mid - 1] as number) + hi) / 2;
+	const effort = effortOf(middle);
+	return effort === "easy" && rated.length < left.length ? "good" : effort;
+}
+
 /** Her logged exercises: by health slot, and by exercise wherever they were done. */
 type Logged = {
 	slots: ReadonlyMap<string, Exposure[]>;
@@ -940,6 +955,7 @@ function exposures(): Logged {
 			band: setLogs.band,
 			rpe: setLogs.rpe,
 			rir: setLogs.rir,
+			type: setLogs.setType,
 		})
 		.from(sessionExercises)
 		.innerJoin(sessions, eq(sessions.id, sessionExercises.sessionId))
@@ -957,39 +973,41 @@ function exposures(): Logged {
 		)
 		.orderBy(asc(sessions.startedAt), asc(setLogs.position))
 		.all();
-	const byEntry = new Map<
-		string,
-		{ slot: string | null; e: Exposure; left?: number }
-	>();
+	/** `left`: reps left per set, null when not rated. */
+	type Entry = { slot: string | null; e: Exposure; left: (number | null)[] };
+	const byEntry = new Map<string, Entry>();
 	for (const r of rows) {
-		const cur: { slot: string | null; e: Exposure; left?: number } =
-			byEntry.get(r.entry) ?? {
-				slot: r.slot,
-				e: {
-					at: r.at,
-					exerciseId: r.exerciseId,
-					reps: [],
-					seconds: [],
-					kg: null,
-					band: null,
-					effort: (EFFORTS as readonly string[]).includes(r.effort ?? "")
-						? (r.effort as Exposure["effort"])
-						: null,
-					replaced: r.replaced,
-				},
-			};
+		const cur: Entry = byEntry.get(r.entry) ?? {
+			slot: r.slot,
+			left: [],
+			e: {
+				at: r.at,
+				exerciseId: r.exerciseId,
+				reps: [],
+				seconds: [],
+				kg: null,
+				band: null,
+				effort: (EFFORTS as readonly string[]).includes(r.effort ?? "")
+					? (r.effort as Exposure["effort"])
+					: null,
+				replaced: r.replaced,
+			},
+		};
 		if (r.reps != null) cur.e.reps.push(r.reps);
 		if (r.seconds != null) cur.e.seconds.push(r.seconds);
 		if (r.kg != null) cur.e.kg = Math.max(cur.e.kg ?? 0, r.kg);
 		if (r.band) cur.e.band = r.band;
-		// The hardest rated set speaks for the exercise; a hold's rating is never used.
-		const left = r.seconds == null ? rirOf(r) : null;
-		if (left != null) {
-			cur.left = Math.min(cur.left ?? left, left);
-			cur.e.effort = effortOf(cur.left);
+		// A hold's rating is never used, and a drop set is meant to be hard.
+		if (r.reps != null && r.seconds == null && r.type !== "drop") {
+			const left = rirOf(r);
+			cur.left.push(left);
+			if (left != null)
+				cur.e.most = Math.min(cur.e.most ?? Infinity, r.reps + left);
 		}
 		byEntry.set(r.entry, cur);
 	}
+	for (const { e, left } of byEntry.values())
+		e.effort = ratedAs(left) ?? e.effort;
 	const slots = new Map<string, Exposure[]>();
 	const exercisesDone = new Map<
 		string,

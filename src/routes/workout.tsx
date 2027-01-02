@@ -217,11 +217,9 @@ function WorkoutPage() {
 		if (!step.completed) return;
 		const set = step.state.sets.find((x) => x.id === setId);
 		if (!set) return;
-		// No record pop-ups for Health & energy entries (research 05 §4.2).
-		const healthEntry =
-			step.state.entries.find((e) => e.id === set.sessionExerciseId)
-				?.progression === "health";
-		const hit = healthEntry ? null : headline(prsFor(step.state, b, setId));
+		// No record pop-ups on the Health & energy goal (research 05 §4.2).
+		const hit =
+			b.goal === "health" ? null : headline(prsFor(step.state, b, setId));
 		if (hit)
 			showPr({
 				id: setId,

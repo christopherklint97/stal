@@ -6,7 +6,8 @@ import { QUICK_EFFORT } from "#/lib/workout.ts";
 import { Chip } from "../ui.tsx";
 
 /**
- * "How hard was it?" in one tap, once an exercise's working sets are all done. It never blocks
+ * "How hard was it?" in one tap, once an exercise's working sets are all done (`early`: once the
+ * first one is, so an exercise that had to be stopped gets its answer too). It never blocks
  * logging: it can be dismissed, and it only rates sets that have no rating yet. A second tap
  * corrects the sets that still carry the first tap's value and rates any ticked since
  * (src/lib/workout.ts rateEntry); ratings set by hand stay.
@@ -14,12 +15,15 @@ import { Chip } from "../ui.tsx";
 export function QuickEffort({
 	sets,
 	initial = null,
+	early = false,
 	onRate,
 }: {
 	/** The exercise's sets (warm-ups are ignored). */
 	sets: SetRow[];
 	/** An answer given for the whole exercise before sets were rated. */
 	initial?: number | null;
+	/** Ask from the first done set on: the Health & energy plan reads the answer. */
+	early?: boolean;
 	/** Rate the unrated sets, and those still at `last` (the previous tap's RIR, if any). */
 	onRate: (rir: number, last: number | null) => void;
 }) {
@@ -29,7 +33,8 @@ export function QuickEffort({
 	const work = sets.filter((s) => s.setType !== "warmup");
 	const done = work.filter((s) => s.completedAt != null);
 	const unrated = done.filter((s) => s.rir == null && s.rpe == null);
-	if (dismissed || done.length === 0 || done.length < work.length) return null;
+	if (dismissed || done.length === 0) return null;
+	if (!early && done.length < work.length) return null;
 	if (picked == null && unrated.length === 0) return null;
 	return (
 		<fieldset className="relative mx-2 mt-2 rounded-xl bg-muted/60 px-2.5 pt-2.5 pb-2.5">
